@@ -1,6 +1,8 @@
 cmake_minimum_required(VERSION 3.16)
 project(cbc-engine CXX ASM)
 
+find_package(Threads REQUIRED)
+
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 execute_process(COMMAND ${CMAKE_COMMAND} -E create_symlink
