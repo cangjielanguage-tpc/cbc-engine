@@ -57,12 +57,12 @@ static Type g_lastImplicitThrow = Type::Successful;
 constexpr auto STACK_ARG_SLOT_COUNT = 100;
 static void DoInterpretationLoop(
     Ectype* ectype, Frame frame, ThreadHandle th, LiteralTable* literals, Decoder::ByteReader& reader,
-    uintptr_t frameBot
+    uintptr_t frameBot, FunctionHandle* fuh = nullptr
 )
 {
     LOG_DEBUG(Log::interpretation, "Started interpration of mock method");
     while (true) {
-        auto thunk = InterpretationLoop(ectype, frame, th, literals, reader, frameBot);
+        auto thunk = InterpretationLoop(ectype, frame, th, literals, reader, frameBot, fuh);
         if (thunk.op == ThunkOp::None) {
             break;
         }
@@ -171,7 +171,7 @@ static void InterpreterI2CallTest(
     // volatile, so the caller never relies on its previous value.
     ectype->Put(IReg::TAIL_REG, Value::Primitive { .u64 = callerFrameBot });
     InterpretationStart(fuh, ectype);
-    DoInterpretationLoop(ectype, frame, handle, code.literals, s);
+    DoInterpretationLoop(ectype, frame, handle, code.literals, s, frameBot, &fuh->base);
     InterpretationEnd(fuh, ectype);
 
     for (auto i = 8; i != IReg::COUNT; i++) {
