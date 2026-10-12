@@ -1241,6 +1241,7 @@ LABEL(BFXZ) {
     NEXT;
 }
 LABEL(DIRECT_CALL_2I) {
+    auto* callSite = reader.Cursor();
     auto args = B3xi12::Decode(reader);
     uint16_t imm = args.xi12.imm12;
     auto newFuh = reinterpret_cast<FunctionHandle*>(literals->at(imm).uintptr);
@@ -1254,7 +1255,7 @@ LABEL(DIRECT_CALL_2I) {
 
     if (ectype->profile) {
         ectype->profile->RecordCall(
-            reinterpret_cast<uintptr_t>(fun), reinterpret_cast<uintptr_t>(newFuh)
+            reinterpret_cast<uintptr_t>(fun), reinterpret_cast<uintptr_t>(callSite)
         );
     }
 
