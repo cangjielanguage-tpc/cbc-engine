@@ -1,3 +1,4 @@
+#include "profiler/profiler.h"
 #include "rt_interface.h"
 
 #include "entrypoint.h"
@@ -20,7 +21,9 @@ void FiberDestroy(DYN_CJThreadSpecificData* data)
     }
 
     LOG_INFO(RTSupport::Log::rt, "fiber destroy, fsd: {}, ectype: {}", Stream::Hex(data), Stream::Hex(*data));
-    delete static_cast<Interpretation::Ectype*>(*data)->Checked();
+    auto* ectype = static_cast<Interpretation::Ectype*>(*data)->Checked();
+    Cbc::Profiler::DestroyFiberProfile(ectype->profile);
+    delete ectype;
 }
 
 void IterateFramesWithState(
