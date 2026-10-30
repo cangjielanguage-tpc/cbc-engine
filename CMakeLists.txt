@@ -290,6 +290,7 @@ endif()
 
 function(configure_cbc_core target enable_isa_formatting)
   add_library(${target} OBJECT ${LIB_SOURCES})
+  target_link_libraries(${target} PUBLIC Threads::Threads)
 
   set_target_properties(${target} PROPERTIES
     CXX_VISIBILITY_PRESET hidden
