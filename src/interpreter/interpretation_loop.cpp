@@ -9,6 +9,7 @@
 #include "interpreter/implicit_exceptions.h"
 #include "interpreter/loggers.h"
 #include "interpreter/platform_traits.h"
+#include "profiler/fiber_profile.h"
 #include "runtimesupport/adapters.h"
 #include "runtimesupport/runtime.h"
 #include "utils/assertion.h"
@@ -131,7 +132,8 @@ Interpretation::Thunk engine_interpretation_loop(
     Frame frame,
     RTSupport::ThreadHandle handle,
     Decoder::ByteReader& reader0,
-    uintptr_t frameBot
+    uintptr_t frameBot,
+    FunctionHandle* fuh
 )
 {
 #define NEXT goto* MAIN_TABLE[reader.PeekOpcode()]
@@ -1185,7 +1187,9 @@ LABEL(BFXZ) {
     NEXT;
 }
 LABEL(DIRECT_CALL_2I) {
+    auto* callSite = reader.Cursor();
     auto args = B9i64::Decode(reader);
+    auto newFuh = reinterpret_cast<FunctionHandle*>(args.imm64.imm);
     // For proper support of fibers, the following call MUST drop the current frame.
     // This can not be guaranteed by C++ compiler consistently, because TCO
     // is not guaranteed and `mustcall` attribute is not supported
@@ -1194,9 +1198,15 @@ LABEL(DIRECT_CALL_2I) {
     // Instead, the following call will drop the current frame manually
     // (outside of unit-test framework).
 
+    if (ectype->profile) {
+        ectype->profile->RecordCall(
+            reinterpret_cast<uintptr_t>(fuh), reinterpret_cast<uintptr_t>(callSite)
+        );
+    }
+
     reader0 = reader; // save current pc
 
-    return { ThunkOp::I2ICall, reinterpret_cast<void*>(args.imm64.imm) };
+    return { ThunkOp::I2ICall, reinterpret_cast<void*>(newFuh) };
 }
 LABEL(DIRECT_CALL_2C) {
     auto args = B9i64::Decode(reader);
@@ -1544,10 +1554,11 @@ Thunk Interpretation::InterpretationLoop(
     Frame frame,
     RTSupport::ThreadHandle handle,
     Decoder::ByteReader& reader0,
-    uintptr_t frameBot
+    uintptr_t frameBot,
+    FunctionHandle* function
 )
 {
-    return engine_interpretation_loop(ectype, frame, handle, reader0, frameBot);
+    return engine_interpretation_loop(ectype, frame, handle, reader0, frameBot, function);
 }
 
 void Interpretation::InterpretationStart(DynamicFunctionHandle* handle, Ectype* ectype)

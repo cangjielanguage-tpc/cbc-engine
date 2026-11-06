@@ -16,6 +16,8 @@
 
 namespace Interpretation {
 
+struct DynamicFunctionHandle;
+
 struct Code {
     std::size_t const bytecodeSize;
     uint8_t* const bytecode;
@@ -142,6 +144,10 @@ struct ExecBytecodeInfo {
     StackPtrsInfo stackPtrsInfo;
     Cbc::InstructionOffsetsIndex offsetsIndex; // TODO: remove, use bcPositionsForExceptions
     std::vector<std::pair<uint32_t, uint32_t>> bcPositionsForExceptions;
+
+    // for profiling
+    uint64_t version = 0;
+    DynamicFunctionHandle* ownerFuh = nullptr;
 
     friend Stream::Output& operator<<(Stream::Output& out, const ExecBytecodeInfo& bc);
 };

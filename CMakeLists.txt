@@ -1,6 +1,8 @@
 cmake_minimum_required(VERSION 3.16)
 project(cbc-engine CXX ASM)
 
+find_package(Threads REQUIRED)
+
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 execute_process(COMMAND ${CMAKE_COMMAND} -E create_symlink
@@ -289,6 +291,7 @@ endif()
 
 function(configure_cbc_core target enable_isa_formatting)
   add_library(${target} OBJECT ${LIB_SOURCES})
+  target_link_libraries(${target} PUBLIC Threads::Threads)
 
   set_target_properties(${target} PROPERTIES
     CXX_VISIBILITY_PRESET hidden

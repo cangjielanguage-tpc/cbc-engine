@@ -23,6 +23,7 @@
 #include "interpreter/ectype.h"
 #include "interpreter/function_handle.h"
 #include "rt_interface.h"
+#include "profiler/profiler.h"
 #include "runtimesupport/adapters.h"
 #include "runtimesupport/impl/rt_syms.h"
 #include "runtimesupport/typeinfo_factory.h"
@@ -210,6 +211,10 @@ extern "C" Interpretation::Ectype* engine_fiber_data_init(DYN_CJThreadSpecificDa
     auto ectype = new Interpretation::Ectype();
     if (!ectype) {
         FATAL("Ectype allocation error");
+    }
+
+    if (Cbc::Profiler::enabled) {
+        ectype->profile = Cbc::Profiler::CreateFiberProfile();
     }
 
     *data = ectype;

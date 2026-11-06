@@ -436,6 +436,8 @@ FUNC_START perform_2i_call
 // +------------------------------------+ <-- FP
 // | FuH (rdi)                          |
 // +------------------------------------+
+// | Pinned ExecBytecodeInfo            |
+// +------------------------------------+
 // | ECTYPE_REG                         |
 // +------------------------------------+
 // | EXTRA_REG                          |
@@ -450,10 +452,11 @@ FUNC_START perform_2i_call
 // +------------------------------------+ <-- SP
   push  rbp
   mov   rbp, rsp
-  push  rdi          // rbp - 0x8 : FunctionHandle for frame scanning
-  push  ECTYPE_REG   // rbp - 0x10
-  push  EXTRA_REG    // rbp - 0x18
-  push  rdi          // rbp - 0x20 : check sum
+  push  rdi          // rbp - 0x08: FunctionHandle for frame scanning
+  push  rdi          // rbp - 0x10: reserved for pinned ExecBytecodeInfo
+  push  ECTYPE_REG   // rbp - 0x18
+  push  EXTRA_REG    // rbp - 0x20
+  push  rdi          // rbp - 0x28: check sum
 
   // reserve slots and align stack
   sub   rsp, LOCAL_SLOTS_OFFSET - CHECK_SUM_OFFSET
@@ -483,6 +486,7 @@ FUNC_START perform_2i_call
   mov   rax, [rax + FUNCTION_HANDLE_BYTECODE_OFFSET]
 
 .Lhave_bytecode:
+  mov   [rbp - PINNED_BYTECODE_SLOT_OFFSET], rax
 
   mov   rsi, [rax + EXEC_BYTECODE_INFO_BYTECODE_OFFSET]
 
@@ -503,8 +507,7 @@ FUNC_START perform_2i_call
 #endif
 
 .Lcontinue_after_stack_expand: // just repeat stack overflow check again after stack expansion
-  mov   rax, [rbp - FUH_SLOT_OFFSET] // load Function Handle
-  mov   rax, [rax + FUNCTION_HANDLE_BYTECODE_OFFSET]
+  mov   rax, [rbp - PINNED_BYTECODE_SLOT_OFFSET]
 
   // current rsp is 16-byte aligned
   mov   r8d, [rax + EXEC_BYTECODE_INFO_FRAME_SIZE_OFFSET]
@@ -560,8 +563,7 @@ FUNC_START perform_2i_call
   call  engine_log_int_end
 #endif
 
-  mov   rax, [rbp - FUH_SLOT_OFFSET]
-  mov   rax, [rax + FUNCTION_HANDLE_BYTECODE_OFFSET]
+  mov   rax, [rbp - PINNED_BYTECODE_SLOT_OFFSET]
 
   mov   edx, [rax + EXEC_BYTECODE_INFO_FRAME_SIZE_OFFSET]
   mov   r8d, edx
@@ -884,6 +886,7 @@ engine_soe_landing_pad:
 
   mov   rdi, QWORD PTR [rbp - FUH_SLOT_OFFSET]
   lea   rsi, QWORD PTR [rbp - READER_SLOT_OFFSET] // reader
+  mov   rdx, QWORD PTR [rbp - PINNED_BYTECODE_SLOT_OFFSET]
   call  engine_get_exception_handler
 
   lea   rcx, [rip + .Lexception_handlers]
@@ -902,8 +905,7 @@ engine_soe_landing_pad:
 
 .Lunwind_top_frame:
   // Restore spilled non-volatile regs before clearing the frame
-  mov   rax, QWORD PTR [rbp - FUH_SLOT_OFFSET]
-  mov   rax, [rax + FUNCTION_HANDLE_BYTECODE_OFFSET]
+  mov   rax, QWORD PTR [rbp - PINNED_BYTECODE_SLOT_OFFSET]
   mov   edx, [rax + EXEC_BYTECODE_INFO_FRAME_SIZE_OFFSET]
   add   rdx, rsp // start of saved regs area
 

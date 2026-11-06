@@ -47,7 +47,8 @@ void InterpretationStart(DynamicFunctionHandle* handle, Ectype* ectype);
 void InterpretationEnd(DynamicFunctionHandle* handle, Ectype* ectype);
 
 Thunk InterpretationLoop(
-    Ectype* ectype, Frame frame, RTSupport::ThreadHandle handle, Decoder::ByteReader& reader0, uintptr_t frameBot
+    Ectype* ectype, Frame frame, RTSupport::ThreadHandle handle, Decoder::ByteReader& reader0,
+    uintptr_t frameBot, FunctionHandle* function = nullptr
 );
 
 } // namespace Interpretation
