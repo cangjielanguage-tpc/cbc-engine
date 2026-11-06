@@ -717,6 +717,9 @@ CFI_LABEL .Lthunk_op_NewObject
   str   x0, [ECTYPE_REG, #(ECTYPE_IREGS_OFFSET + ECTYPE_REG_SIZE)]
   restore_tls
 
+  // restore_tls clobbers x0, so reload the allocation result.
+  ldr   x0, [ECTYPE_REG, #(ECTYPE_IREGS_OFFSET + ECTYPE_REG_SIZE)]
+  cbz   x0, common_landing_pad
   b     .Lrestart_interpretation
 
 .balign 16
@@ -733,6 +736,9 @@ CFI_LABEL .Lthunk_op_NewObjectPinned
   str   x0, [ECTYPE_REG, #(ECTYPE_IREGS_OFFSET + ECTYPE_REG_SIZE)]
   restore_tls
 
+  // restore_tls clobbers x0, so reload the allocation result.
+  ldr   x0, [ECTYPE_REG, #(ECTYPE_IREGS_OFFSET + ECTYPE_REG_SIZE)]
+  cbz   x0, common_landing_pad
   b     .Lrestart_interpretation
 
 .balign 16
@@ -748,6 +754,9 @@ CFI_LABEL .Lthunk_op_NewObjectAcc
   str   x0, [ECTYPE_REG, #ECTYPE_IACC_OFFSET]
   restore_tls
 
+  // restore_tls clobbers x0, so reload the allocation result.
+  ldr   x0, [ECTYPE_REG, #ECTYPE_IACC_OFFSET]
+  cbz   x0, common_landing_pad
   b     .Lrestart_interpretation
 
 .balign 16
@@ -764,6 +773,9 @@ CFI_LABEL .Lthunk_op_NewArray
   str   x0, [ECTYPE_REG, #(ECTYPE_IREGS_OFFSET + ECTYPE_REG_SIZE)]
   restore_tls
 
+  // restore_tls clobbers x0, so reload the allocation result.
+  ldr   x0, [ECTYPE_REG, #(ECTYPE_IREGS_OFFSET + ECTYPE_REG_SIZE)]
+  cbz   x0, common_landing_pad
   b     .Lrestart_interpretation
 
 .balign 16

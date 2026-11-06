@@ -736,6 +736,9 @@ engine_after_stack_grow:
   call  [rip + engine_newobject_function]
   mov   [ECTYPE_REG + ECTYPE_IREGS_OFFSET + ECTYPE_REG_SIZE], rax
   restore_tls
+  // Allocation can return null with a pending native exception.
+  cmp   QWORD PTR [ECTYPE_REG + ECTYPE_IREGS_OFFSET + ECTYPE_REG_SIZE], 0
+  je    common_landing_pad
   jmp   .Lrestart_interpretation
 
 .balign 16
@@ -748,6 +751,9 @@ engine_after_stack_grow:
   call  [rip + engine_newobject_pinned_function]
   mov   [ECTYPE_REG + ECTYPE_IREGS_OFFSET + ECTYPE_REG_SIZE], rax
   restore_tls
+  // Allocation can return null with a pending native exception.
+  cmp   QWORD PTR [ECTYPE_REG + ECTYPE_IREGS_OFFSET + ECTYPE_REG_SIZE], 0
+  je    common_landing_pad
   jmp   .Lrestart_interpretation
 
 .balign 16
@@ -759,6 +765,9 @@ engine_after_stack_grow:
   call  [rip + engine_newobject_function]
   mov   [ECTYPE_REG + ECTYPE_IREGS_OFFSET + ECTYPE_REG_SIZE * ECTYPE_IACC_NUM], rax // move to acc register
   restore_tls
+  // Allocation can return null with a pending native exception.
+  cmp   QWORD PTR [ECTYPE_REG + ECTYPE_IREGS_OFFSET + ECTYPE_REG_SIZE * ECTYPE_IACC_NUM], 0
+  je    common_landing_pad
   jmp   .Lrestart_interpretation
 
 .balign 16
@@ -771,6 +780,9 @@ engine_after_stack_grow:
   call  [rip + engine_newarray_function]
   mov   [ECTYPE_REG + ECTYPE_IREGS_OFFSET + ECTYPE_REG_SIZE], rax
   restore_tls
+  // Allocation can return null with a pending native exception.
+  cmp   QWORD PTR [ECTYPE_REG + ECTYPE_IREGS_OFFSET + ECTYPE_REG_SIZE], 0
+  je    common_landing_pad
   jmp   .Lrestart_interpretation
 
 .balign 16
