@@ -534,6 +534,7 @@ CFI_LABEL .Lrestart_interpretation
   mov   x2, TLS_REG
   sub   x3, x29, #READER_SLOT_OFFSET
   mov   x4, sp
+  ldr   x5, [x29, #-FUH_SLOT_OFFSET]
 
   bl    engine_interpretation_loop
 
