@@ -749,7 +749,7 @@ static MethodTableMember GetTableMember(
     auto& manager = Interpretation::FunctionHandleManager::Of(session);
     if (flags.Is(Image::MethodFlag::ABSTRACT)) {
         return dynamicMember(manager.GetHelper(Interpretation::Helper::ThrowAbstractMethodCallError));
-    } else if (flags.Is(Image::MethodFlag::AOT)) {
+    } else if (flags.Is(Image::MethodFlag::CJN_AOT)) {
         // target must be present with aot flag
         auto fuh       = manager.AcquireTagged(session, methodId);
         auto staticFuh = std::get<Interpretation::StaticFunctionHandle*>(fuh);
@@ -1285,7 +1285,7 @@ static std::optional<TypeInfo> BuildTypeDef(TypeInfoBuilder& builder, bool needG
 {
     auto ident = Engine::ExtractTypeDefIdentifier(builder.targetTerm);
     auto def   = Decode::Read(builder.session, ident);
-    bool isAot = def.GetFlags().Is(Image::TypeFlag::AOT);
+    bool isAot = def.GetFlags().Is(Image::TypeFlag::CJN_AOT);
     auto name  = Decode::Read(builder.session, def.GetName());
 
     bool mustBeCJNativeComputed = false

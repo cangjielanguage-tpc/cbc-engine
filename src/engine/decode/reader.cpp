@@ -130,7 +130,7 @@ template <> MethodReference Reader::Read(Engine::Session& session, Identifier<Me
     if (parsedFlags & 0x4)
         flags = flags.Or(MethodRefFlag::HAS_FTVARS);
     if (parsedFlags & 0x40)
-        flags = flags.Or(MethodRefFlag::AOT);
+        flags = flags.Or(MethodRefFlag::CJN_AOT);
 
     auto abiKindMask      = parsedFlags & 0x38;
     MethodAbiKind abiKind = [abiKindMask]() {
@@ -331,7 +331,7 @@ template <> TypeDefinition Reader::Read(Engine::Session& session, Image::FileId 
     if (test(0x040))
         flags = flags.With(TypeKind::RECORD);
     if (test(0x080))
-        flags = flags.Or(TypeFlag::AOT);
+        flags = flags.Or(TypeFlag::CJN_AOT);
     if (test(0x100))
         flags = flags.Or(TypeFlag::PATCH);
     if (test(0x200))
@@ -405,7 +405,7 @@ template <> FieldDefinition Reader::Read(Engine::Session& session, Image::FileId
     if (test(0x08))
         flags = flags.Or(FieldFlag::FINAL);
     if (test(0x20))
-        flags = flags.Or(FieldFlag::AOT);
+        flags = flags.Or(FieldFlag::CJN_AOT);
 
     FieldDefinition::Content content {
         .identifier = Image::Identifier(offset, fileId),
@@ -452,7 +452,7 @@ MethodDefinition Reader::Read(Engine::Session& session, Image::FileId fileId, Of
     if (test(0x0080))
         flags = flags.Or(MethodFlag::VIRTUAL);
     if (test(0x0100))
-        flags = flags.Or(MethodFlag::AOT);
+        flags = flags.Or(MethodFlag::CJN_AOT);
     if (test(0x0200))
         flags = flags.Or(MethodFlag::PKG_INIT);
     if (test(0x0400))
