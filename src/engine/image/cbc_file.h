@@ -634,6 +634,9 @@ public:
         std::optional<Identifier<String>> sourceFile     = std::nullopt;
         std::optional<Identifier<String>> sourceFullName = std::nullopt;
         std::optional<Identifier<String>> linkageName    = std::nullopt;
+
+        /// The method's body is machine code in the object file corresponding to CBC.
+        bool hasAotCode = false;
     };
 
     inline Identifier<String> Name() const { return Identifier(content.nameOffset, content.identifier.GetFileId()); }
@@ -652,6 +655,8 @@ public:
     std::optional<Identifier<String>> SourceFullName() const { return content.sourceFullName; }
 
     std::optional<Identifier<String>> LinkageName() const { return content.linkageName; }
+
+    bool HasAotCode() const { return content.hasAotCode; }
 
     inline Image::FileId FileId() const { return content.identifier.GetFileId(); }
 

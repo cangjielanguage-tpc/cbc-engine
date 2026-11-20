@@ -33,7 +33,8 @@ namespace Image {
     X(PKG_INIT)                                                                                                        \
     X(LIT_INIT)                                                                                                        \
     X(SRET)                                                                                                            \
-    X(HAS_OUTER_TI)
+    X(HAS_OUTER_TI)                                                                                                    \
+    X(AOT)
 
 #define METHOD_REF_FLAGS(X)                                                                                            \
     X(SRET)                                                                                                            \
