@@ -16,6 +16,7 @@
 #include "cbc_engine.h"
 #include "cbc_loader.h"
 #include "cjnative.h"
+#include "engine/aot_units.h"
 #include "engine/engine.h"
 #include "engine/image/io/filesystem.h"
 #include "engine/options.h"
@@ -111,7 +112,12 @@ static CbcStatus LoadEngine()
         }
     }
 
-    loader.Build();
+    auto& engine = loader.Build();
+
+    {
+        Engine::Session session(engine);
+        Engine::Aot::BindUnits(session);
+    }
 
     {
         Engine::Session session(Engine::GetEngineInstance());
