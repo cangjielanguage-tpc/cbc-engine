@@ -583,6 +583,13 @@ void Log(Stream::Output& stream, ConstIndexGeneric args)
     formatter.Format();
 }
 
+void Log(Stream::Output& stream, FrameRange args)
+{
+    Operand operands[] = { static_cast<uint32_t>(args.offset), args.size };
+    Formatter formatter(stream, format_strings[args.opc], operands);
+    formatter.Format();
+}
+
 void LogInstruction(Stream::Output& stream, Decoder::ByteReader& reader, uint8_t* start)
 {
     stream.PrintFmt("0x%03lx: ", reader.Cursor() - start);
