@@ -5,7 +5,7 @@
 namespace Interpretation {
 
 /// Acquire trampoline to the interpreter for given function handle.
-void* GetDirectCallTrampoline(DynamicFunctionHandle* fuh);
+void* GetDirectCallTrampoline(FunctionHandle* fuh);
 
 /// Returns appropriate I2Call adapter for given method.
 /// Expects that method is dynamic (cbc).

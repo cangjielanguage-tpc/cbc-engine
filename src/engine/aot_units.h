@@ -22,9 +22,8 @@ struct RegisteredUnit {
     /// stable after loading, so a pointer is enough.
     Image::CbcFile const* file = nullptr;
 
-    /// Set when the tables below have been, or are being, filled. A machine-code
-    /// method calls another one through those tables, so filling walks the call
-    /// graph and must not enter a unit twice.
+    /// Set when the tables below have been, or are being, filled. Filling is
+    /// per unit and runs once; a unit is never entered twice.
     mutable std::atomic<bool> filling {false};
 };
 
@@ -69,9 +68,9 @@ void** FuncSlot(RegisteredUnit const& unit, uint32_t index);
 void** FuhSlot(RegisteredUnit const& unit, uint32_t index);
 
 /// Reports whether the unit's tables still have to be filled, and marks them
-/// as filling. Filling walks the call graph -- a machine-code method may call
-/// another one, in this unit or in another -- so a unit that is already being
-/// entered must not be entered again.
+/// as filling. Filling runs once per unit and only covers that unit: a method
+/// that calls into another unit relies on that unit being filled when its own
+/// first call is resolved.
 bool BeginFill(RegisteredUnit const& unit);
 } // namespace Aot
 } // namespace Engine

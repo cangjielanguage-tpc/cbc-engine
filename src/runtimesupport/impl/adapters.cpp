@@ -44,7 +44,7 @@ static void* GetAddressOfDirectCallTrampoline(int i)
     return start + i * DIRECT_CALL_TRAMPOLINE_SIZE;
 }
 
-void* Adapters::TryGetDirectCallTrampoline(Interpretation::DynamicFunctionHandle* fuh)
+void* Adapters::TryGetDirectCallTrampoline(Interpretation::FunctionHandle* fuh)
 {
     std::lock_guard guard(g_directCallFuhsMutex);
     int i = 0;
@@ -62,7 +62,7 @@ void* Adapters::TryGetDirectCallTrampoline(Interpretation::DynamicFunctionHandle
     return GetAddressOfDirectCallTrampoline(i);
 }
 
-void* Adapters::GetDirectCallTrampoline(Interpretation::DynamicFunctionHandle* fuh)
+void* Adapters::GetDirectCallTrampoline(Interpretation::FunctionHandle* fuh)
 {
     auto trampoline = TryGetDirectCallTrampoline(fuh);
     if (trampoline == nullptr) {

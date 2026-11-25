@@ -284,7 +284,7 @@ CbcStatus FillQueryResult(
     rloc->fuh    = reinterpret_cast<struct FunctionHandle*>(&dynFuh->base);
 
     if (needTrampoline) {
-        auto trampoline = RTSupport::Adapters::TryGetDirectCallTrampoline(dynFuh);
+        auto trampoline = RTSupport::Adapters::TryGetDirectCallTrampoline(&dynFuh->base);
         if (trampoline == nullptr) {
             LOG_ERROR(RTSupport::Log::rt, "trampoline pool exhausted for query {}", methodDef.Pack());
             return CBC_TRAMPOLINES_EXHAUSTED;

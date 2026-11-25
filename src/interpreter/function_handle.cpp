@@ -29,6 +29,7 @@ bool engine_store_debug_names;
 namespace Interpretation {
 
 static_assert(offsetof(DynamicFunctionHandle, c2call) == FUNCTION_HANDLE_C2CALL_OFFSET);
+static_assert(offsetof(StaticFunctionHandle, function) == FUNCTION_HANDLE_C2CALL_OFFSET);
 static_assert(offsetof(DynamicFunctionHandle, bytecode) == FUNCTION_HANDLE_BYTECODE_OFFSET);
 
 using namespace Engine;
@@ -244,12 +245,10 @@ ExecBytecodeInfo* FunctionHandleManager::Prepare(Session& session, DynamicFuncti
 
 void* FunctionHandleManager::GetFunctionPtrForDirectCall(TaggedFunctionHandle fuh)
 {
-    if (auto* staticFuh = std::get_if<StaticFunctionHandle*>(&fuh)) {
-        return (*staticFuh)->function;
-    } else {
-        auto dynFuh = std::get<DynamicFunctionHandle*>(fuh);
-        return GetDirectCallTrampoline(dynFuh);
-    }
+    // Every direct call goes back through the engine, including calls between
+    // machine-code methods, so that the engine keeps control of the transfer.
+    auto* handle = std::visit([](auto* fuh) -> FunctionHandle* { return &fuh->base; }, fuh);
+    return GetDirectCallTrampoline(handle);
 }
 
 } // namespace Interpretation

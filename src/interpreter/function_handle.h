@@ -130,7 +130,8 @@ public:
     // Note that result is neither `I2Call` nor `C2Call` and must be invoked from compiled code
     // with correspondig ABI.
     //
-    // This function returns trampoline that is needed for direct call, usually for main method.
+    // This function always returns a trampoline: even a target that has a fixed
+    // address of its own is entered through the engine.
     void* GetFunctionPtrForDirectCall(TaggedFunctionHandle fuh);
 
 private:
