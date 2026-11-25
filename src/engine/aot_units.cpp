@@ -91,12 +91,11 @@ bool RegisterUnit(char const* descriptor)
         }
     }
 
-    units[slot] = RegisteredUnit {
-        descriptor,
-        ReadPackageName(descriptor),
-        FindModule(descriptor),
-        nullptr,
-    };
+    auto& entry       = units[slot];
+    entry.descriptor  = descriptor;
+    entry.packageName = ReadPackageName(descriptor);
+    entry.module      = FindModule(descriptor);
+    entry.file        = nullptr;
     return true;
 }
 
@@ -121,25 +120,27 @@ static std::string_view PackageNameOf(Image::CbcFile const& file)
 
 /// Number of machine-code methods the file declares. Both in-line and
 /// extension methods can carry machine code, and `def_table` holds both.
-static size_t CountAotMethods(Session& session, Image::CbcFile const& file)
+std::vector<Image::Identifier<Image::MethodDefinition>> CollectAotMethods(
+    Session& session, Image::CbcFile const& file
+)
 {
-    size_t count = 0;
+    std::vector<Image::Identifier<Image::MethodDefinition>> methods;
 
     for (auto typeId : Decode::AllEntries(session, file.GetTypeIndex())) {
         for (auto methodId : Decode::AllEntries(session, Decode::Read(session, typeId).GetMethods())) {
             if (Decode::Read(session, methodId).HasAotCode()) {
-                count++;
+                methods.push_back(methodId);
             }
         }
     }
     for (auto extId : Decode::Reader::Resolve(session, file.extensions)) {
         for (auto methodId : Decode::Reader::Resolve(session, Decode::Read(session, extId).GetVirtualMethods())) {
             if (Decode::Read(session, methodId).HasAotCode()) {
-                count++;
+                methods.push_back(methodId);
             }
         }
     }
-    return count;
+    return methods;
 }
 
 void BindUnits(Session& session)
@@ -165,7 +166,7 @@ void BindUnits(Session& session)
         }
 
         auto declared = static_cast<size_t>(ReadW32(unit.descriptor, DefCount));
-        auto actual   = CountAotMethods(session, *match);
+        auto actual   = CollectAotMethods(session, *match).size();
         if (declared != actual) {
             LOG_WARN(
                 RTSupport::Log::rt,
@@ -203,6 +204,24 @@ char const* BodyAddress(RegisteredUnit const& unit, uint32_t defIndex)
 {
     auto defTable = unit.descriptor + ReadW32(unit.descriptor, DefTable);
     return defTable + ReadW32(defTable, defIndex * sizeof(int32_t));
+}
+
+/// Table `field` of the descriptor, as the address of its first entry.
+template <Field field> static void** TableOf(RegisteredUnit const& unit)
+{
+    return reinterpret_cast<void**>(
+        const_cast<char*>(unit.descriptor) + ReadW32(unit.descriptor, field)
+    );
+}
+
+void** FuncSlot(RegisteredUnit const& unit, uint32_t index) { return TableOf<FuncTable>(unit) + index; }
+
+void** FuhSlot(RegisteredUnit const& unit, uint32_t index) { return TableOf<FuhTable>(unit) + index; }
+
+bool BeginFill(RegisteredUnit const& unit)
+{
+    bool expected = false;
+    return unit.filling.compare_exchange_strong(expected, true, std::memory_order_acq_rel);
 }
 
 } // namespace Engine::Aot

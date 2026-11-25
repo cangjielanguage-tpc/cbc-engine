@@ -1,4 +1,5 @@
 #include "resolution.h"
+#include "engine/aot_units.h"
 #include "engine/decode/decoder.h"
 #include "engine/engine.h"
 #include "engine/field_layout.h"
@@ -15,6 +16,7 @@
 #include "utils/assertion.h"
 #include "utils/logger.h"
 #include "utils/ostream.h"
+#include "utils/rt_logger.h"
 #include "utils/span.h"
 #include "utils/vector.h"
 #include <cstdint>
@@ -668,6 +670,106 @@ struct ResolverProxy {
         }
         return true;
     }
+    /// The definition a method reference names: looked up among the type's own
+    /// methods, then among the methods it inherits.
+    ///
+    /// FIXME: search in hierarchy.
+    static std::optional<Image::Identifier<Image::MethodDefinition>> FindTargetMethod(
+        Resolver& resolver, ResolvedMethodReference& ref, MethodSignature const& methodSig
+    )
+    {
+        auto type = Decode::Read(resolver, ExtractTypeDefIdentifier(ref.refType));
+
+        for (auto m : Decode::FindBucket(resolver, type.GetMethods(), ref.name)) {
+            auto def = Decode::Read(resolver, m);
+            auto sig = InstantiateABISignature(resolver, TermManager::Resolve(resolver, def.Signature()), ref.refType);
+
+            if (sig == ref.signature) {
+                return m;
+            }
+            if (methodSig.isVarArg && IsVarArgSigCompatible(sig, ref.signature)) {
+                return m;
+            }
+        }
+
+        for (auto m : Decode::Resolve(resolver, type.GetVirtualMethods())) {
+            auto def  = Decode::Read(resolver, m);
+            auto name = Decode::Read(resolver, def.Name());
+            auto sig  = InstantiateABISignature(resolver, TermManager::Resolve(resolver, def.Signature()), ref.refType);
+            if (name == ref.name && sig == ref.signature) {
+                return m;
+            }
+        }
+
+        LOGS_ERROR(log, resolver, "Failed to resolve method {}.{}{}", ref.refType, ref.name, ref.signature);
+        return std::nullopt;
+    }
+
+    /// Turns one entry of a machine-code method's reference list into the method
+    /// it denotes.
+    ///
+    /// A machine-code method has no body, so its references are not reachable by
+    /// walking the unit: they are listed in its `AotCode` metadata, and this is
+    /// how one of them is read back.
+    static std::optional<Image::Identifier<Image::MethodDefinition>> ResolveAotTarget(
+        Resolver& resolver, Image::FileId fileId, uint32_t refIndex
+    )
+    {
+        auto ident = RefIdentifier<Image::MethodReference>(Image::RefId<Image::MethodReference>(refIndex), fileId);
+        auto ref   = ResolveReference(resolver.session, resolver.termManager, ident);
+        if (!ref.isResolved) {
+            return std::nullopt;
+        }
+
+        auto method = FindTargetMethod(resolver, ref, ConstructSignature(resolver, ref));
+        if (!method.has_value()) {
+            LOGS_ERROR(log, resolver, "Failed to resolve method {}.{}{}", ref.refType, ref.name, ref.signature);
+        }
+        return method;
+    }
+
+    /// Writes every slot the machine-code methods of `unit` read.
+    ///
+    /// A machine-code body runs only after a reference to a method of its unit
+    /// was resolved, so filling at first resolution is early enough: the slots
+    /// are written before the first body that reads them can start. Filling is
+    /// per unit, not per method, because the table is shared by every body of
+    /// the unit, and one body may call another.
+    static void FillAotTables(Resolver& resolver, Image::FileId fileId)
+    {
+        auto unit = Aot::FindUnit(fileId);
+        if (unit == nullptr || unit->file == nullptr || !Aot::BeginFill(*unit)) {
+            return;
+        }
+
+        auto& fuhs = Interpretation::FunctionHandleManager::Of(resolver.session);
+
+        for (auto methodId : Aot::CollectAotMethods(resolver.session, *unit->file)) {
+            auto aot = Decode::Read(resolver.session, methodId).GetAotCode();
+            if (!aot.has_value()) {
+                continue;
+            }
+
+            for (auto& entry : aot->funcs) {
+                auto target = ResolveAotTarget(resolver, fileId, entry.refIndex);
+                if (!target.has_value()) {
+                    continue;
+                }
+                auto fuh = fuhs.AcquireTagged(resolver.session, *target);
+                *Aot::FuncSlot(*unit, entry.nativeIndex) = fuhs.GetFunctionPtrForDirectCall(fuh);
+                *Aot::FuhSlot(*unit, entry.nativeIndex)  = std::visit(
+                    [](auto* handle) -> void* { return &handle->base; }, fuh
+                );
+                LOG_TRACE(
+                    RTSupport::Log::rt,
+                    "aot: unit \"{}\" slot {} -> reference {}",
+                    unit->packageName,
+                    entry.nativeIndex,
+                    entry.refIndex
+                );
+            }
+        }
+    }
 
     static std::optional<DirectCall::Content> ResolveAotDirectCall(Resolver& resolver, ResolvedMethodReference& ref)
     {
@@ -693,6 +795,7 @@ struct ResolverProxy {
         };
 
         auto refType = resolver.Wrap(ref.refType);
+        FillAotTables(resolver, ref.identifier.GetFileId());
         return DirectCall::Content { refType, ref.name, std::move(sig), callData };
     }
 
@@ -707,40 +810,14 @@ struct ResolverProxy {
             return ResolveAotDirectCall(resolver, ref);
         }
 
-        auto termIdent = ExtractTypeDefIdentifier(ref.refType);
-        auto type      = Decode::Read(resolver, termIdent);
         auto methodSig = ConstructSignature(resolver, ref);
-
-        // FIXME: search in hierarchy
-        auto method = [&]() -> std::optional<Identifier<Image::MethodDefinition>> {
-            for (auto m : Decode::FindBucket(resolver, type.GetMethods(), ref.name)) {
-                auto def = Decode::Read(resolver, m);
-                auto sig = InstantiateABISignature(resolver, TermManager::Resolve(resolver, def.Signature()), ref.refType);
-
-                if (sig == ref.signature) {
-                    return m;
-                }
-                if (methodSig.isVarArg && IsVarArgSigCompatible(sig, ref.signature)) {
-                    return m;
-                }
-            }
-
-            for (auto m : Decode::Resolve(resolver, type.GetVirtualMethods())) {
-                auto def  = Decode::Read(resolver, m);
-                auto name = Decode::Read(resolver, def.Name());
-                auto sig  = InstantiateABISignature(resolver, TermManager::Resolve(resolver, def.Signature()), ref.refType);
-                if (name == ref.name && sig == ref.signature) {
-                    return m;
-                }
-            }
-
-            LOGS_ERROR(log, resolver, "Failed to resolve method {}.{}{}", ref.refType, ref.name, ref.signature);
-            return std::nullopt;
-        }();
+        auto method = FindTargetMethod(resolver, ref, methodSig);
 
         if (!method.has_value()) {
             return std::nullopt;
         }
+
+        FillAotTables(resolver, method.value().GetFileId());
 
         auto defFlags = Decode::Read(resolver, method.value()).GetFlags();
         auto fuh = Interpretation::FunctionHandleManager::Of(resolver.session).AcquireTagged(resolver, method.value());
