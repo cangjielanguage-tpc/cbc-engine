@@ -199,4 +199,10 @@ RegisteredUnit const* FindUnit(Image::FileId file)
     return nullptr;
 }
 
+char const* BodyAddress(RegisteredUnit const& unit, uint32_t defIndex)
+{
+    auto defTable = unit.descriptor + ReadW32(unit.descriptor, DefTable);
+    return defTable + ReadW32(defTable, defIndex * sizeof(int32_t));
+}
+
 } // namespace Engine::Aot

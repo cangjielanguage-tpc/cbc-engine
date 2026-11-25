@@ -38,5 +38,11 @@ void BindUnits(Session& session);
 
 /// The unit associated with `file`, or null.
 RegisteredUnit const* FindUnit(Image::FileId file);
+
+/// The body of the `defIndex`-th machine-code method of `unit`. Entries of
+/// `def_table` are 32-bit offsets from the start of that table, so the whole
+/// path is descriptor-relative and fixed at link time: no relocation, no
+/// symbol lookup by name.
+char const* BodyAddress(RegisteredUnit const& unit, uint32_t defIndex);
 } // namespace Aot
 } // namespace Engine

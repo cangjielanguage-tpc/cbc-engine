@@ -9,6 +9,7 @@
 
 #include "adapters.h"
 #include "cbc/isa_rewriter.h"
+#include "engine/aot_units.h"
 #include "engine/engine.h"
 #include "engine/image/flags.h"
 #include "engine/resolving_output.h"
@@ -127,6 +128,19 @@ TaggedFunctionHandle FunctionHandleManager::AcquireTagged(
     auto flags = method.GetFlags();
     ASSERTION(!flags.Is(MethodFlag::ABSTRACT), "Only methods that can be actually called can have FUH");
 
+    auto makeStaticFuh = [](void* target) -> StaticFunctionHandle* {
+        StaticFunctionHandle fuh {
+            .function = target,
+        };
+        auto mem = new (std::nothrow) StaticFunctionHandle(fuh);
+        if (mem == nullptr) {
+            FATAL("out of memory");
+        }
+        // public content of `mem`.
+        std::atomic_thread_fence(std::memory_order_seq_cst);
+        return mem;
+    };
+
     auto newStaticFuh = [&]() -> StaticFunctionHandle* {
         auto& deps       = session.GetEngine().Dependencies().At(methodDef.GetFileId());
         auto& fLibs      = session.GetEngine().ForeignLibs().At(methodDef.GetFileId());
@@ -141,16 +155,23 @@ TaggedFunctionHandle FunctionHandleManager::AcquireTagged(
             target = reinterpret_cast<void*>(&UnresolvedAotMethodCalled);
         }
 
-        StaticFunctionHandle fuh {
-            .function = target,
-        };
-        auto mem = new (std::nothrow) StaticFunctionHandle(fuh);
-        if (mem == nullptr) {
-            FATAL("out of memory");
+        return makeStaticFuh(target);
+    };
+
+    // A self-AOT body has no symbol to find: it lives in the shared object that
+    // registered the unit, at an offset fixed at link time, so the address comes
+    // from `def_table`.
+    auto newAotFuh = [&]() -> StaticFunctionHandle* {
+        auto unit = Aot::FindUnit(methodDef.GetFileId());
+        auto aot  = method.GetAotCode();
+
+        if (unit == nullptr || !aot.has_value()) {
+            LOGS_ERROR(Log::preparation, session, "failed to locate machine code of method {}", method);
+            // TODO: put stub trampoline that throws exception
+            return makeStaticFuh(reinterpret_cast<void*>(&UnresolvedAotMethodCalled));
         }
-        // public content of `mem`.
-        std::atomic_thread_fence(std::memory_order_seq_cst);
-        return mem;
+
+        return makeStaticFuh(const_cast<char*>(Aot::BodyAddress(*unit, aot->defIndex)));
     };
 
     auto newDynFuh = [&]() -> DynamicFunctionHandle* {
@@ -170,7 +191,9 @@ TaggedFunctionHandle FunctionHandleManager::AcquireTagged(
         return mem;
     };
 
-    auto fuh = flags.Is(MethodFlag::CJN_AOT) ? TaggedFunctionHandle(newStaticFuh()) : TaggedFunctionHandle(newDynFuh());
+    auto fuh = flags.Is(MethodFlag::AOT)      ? TaggedFunctionHandle(newAotFuh())
+               : flags.Is(MethodFlag::CJN_AOT) ? TaggedFunctionHandle(newStaticFuh())
+                                               : TaggedFunctionHandle(newDynFuh());
 
     impl->fuhMap.insert({ methodDef.Pack(), fuh });
     return fuh;

@@ -487,7 +487,21 @@ MethodDefinition Reader::Read(Engine::Session& session, Image::FileId fileId, Of
             case 0x3: def.sourceFile = Image::Identifier(Offset<String>(reader.ReadULEB()), fileId); break;
             case 0x4: def.linkageName = Image::Identifier(Offset<String>(reader.ReadULEB()), fileId); break;
             case 0x5: def.arity = reader.ReadULEB(); break; // TODO: check range
-            case 0x6: def.hasAotCode = true; break; // payload-less, for now
+            case 0x6: {
+                AotCode aot { .defIndex = static_cast<uint32_t>(reader.ReadULEB()) };
+                for (auto* list : { &aot.funcs, &aot.gvs, &aot.types }) {
+                    auto count = reader.ReadULEB();
+                    list->Reserve(count);
+                    for (uint32_t i = 0; i < count; i++) {
+                        list->PushBack(AotCodeRef {
+                            .refIndex    = static_cast<uint32_t>(reader.ReadULEB()),
+                            .nativeIndex = static_cast<uint32_t>(reader.ReadULEB()),
+                        });
+                    }
+                }
+                def.aotCode = std::move(aot);
+                break;
+            }
             default:  FATAL("unexpected tag: %d", tag);
         }
     }
