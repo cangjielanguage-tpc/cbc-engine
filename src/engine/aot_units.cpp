@@ -9,6 +9,7 @@
 #include <atomic>
 #include <cstdint>
 #include <cstring>
+#include <mutex>
 #include <string_view>
 
 #if defined(_WIN32) || defined(_WIN64)
@@ -25,6 +26,7 @@ namespace Engine::Aot {
 static constexpr size_t MaxUnits = 64;
 static RegisteredUnit units[MaxUnits];
 static std::atomic<size_t> unitCount {0};
+static std::mutex registrationLock;
 
 /// Descriptor field offsets. Every field is 32-bit and relative to the
 /// descriptor start; tables are read as `descriptor + offset`.
@@ -79,16 +81,11 @@ bool RegisterUnit(char const* descriptor)
         return false;
     }
 
+    std::lock_guard guard(registrationLock);
+
     auto slot = unitCount.load(std::memory_order_relaxed);
-    while (true) {
-        if (slot == MaxUnits) {
-            return false;
-        }
-        if (unitCount.compare_exchange_weak(
-                slot, slot + 1, std::memory_order_acq_rel, std::memory_order_relaxed
-            )) {
-            break;
-        }
+    if (slot == MaxUnits) {
+        return false;
     }
 
     auto& entry       = units[slot];
@@ -96,10 +93,13 @@ bool RegisterUnit(char const* descriptor)
     entry.packageName = ReadPackageName(descriptor);
     entry.module      = FindModule(descriptor);
     entry.file        = nullptr;
+
+    unitCount.store(slot + 1, std::memory_order_release);
     return true;
 }
 
-/// An entry is filled before the count that publishes it, so a reader that
+/// The release store in `RegisterUnit` happens after the entry is written and
+/// the acquire load here happens before the count is used, so a reader that
 /// observes the count also observes the entry.
 static Utils::Span<RegisteredUnit> RegisteredUnits()
 {
