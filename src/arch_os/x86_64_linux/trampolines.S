@@ -44,6 +44,10 @@
     #define engine_stack_grow_stub _engine_stack_grow_stub
     #define engine_i2n_stub _engine_i2n_stub
     #define engine_after_stack_grow _engine_after_stack_grow
+    #define engine_interpreted_start _engine_interpreted_start
+    #define engine_interpreted_end _engine_interpreted_end
+    #define engine_exception_start _engine_exception_start
+    #define engine_exception_end _engine_exception_end
 #endif
 
 .macro declare_hidden sym
@@ -105,6 +109,10 @@ declare_hidden engine_cjthread_specific_offset
 declare_hidden engine_stack_grow_stub
 declare_hidden engine_i2n_stub
 declare_hidden engine_after_stack_grow
+declare_hidden engine_interpreted_start
+declare_hidden engine_interpreted_end
+declare_hidden engine_exception_start
+declare_hidden engine_exception_end
 declare_hidden engine_future_execute_function
 declare_hidden engine_set_runtime_cjthread_handle_function
 
@@ -415,6 +423,7 @@ engine_c2i_call_pc_end:
 .balign 16
 // expects: (ECTYPE_REG: ectype, TLS_REG: th, rdi: fuh)
 // preserved: TLS_REG, ECTYPE_REG, rbp
+engine_interpreted_start:
 perform_2i_call:
 FUNC_START perform_2i_call
 // The final layout of the frame is following:
@@ -813,6 +822,7 @@ engine_after_stack_grow:
 
 // TREAT SYMBOLS ABOVE AS PART OF perform_2i_call
 FUNC_END perform_2i_call
+engine_interpreted_end:
 
 // Thunk dispatch table. Entry order must match the C++ ThunkOp enum in int_thunk.h.
 #define THUNK_OP_ENTRY(name) .long .Lthunk_op_##name - .Lthunk_ops_table
@@ -850,6 +860,7 @@ engine_fake_execute_closure:
 // interpreter exception handling starts here
 // TODO obtain exception using PostThrowException from RT interface
 .balign 16
+engine_exception_start:
 common_landing_pad:
   call engine_get_and_clear_pending_exception
   mov rdi, rax
@@ -949,6 +960,7 @@ common_landing_pad:
 // (rdi: ectype, rsi: stack arguments pointer, rdx: stack arguments area size, rcx: target).
 // Fills C argument registers from ectype, pushes stack arguments and calls the target.
 // Preserved: callee-saved registers (ECTYPE_REG among them).
+engine_exception_end:
 engine_c_abi_adapter_start:
 engine_c_abi_adapter:
   // TODO: fix I2NStub in runtime and do not construct frame here

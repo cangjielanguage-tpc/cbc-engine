@@ -111,8 +111,8 @@ struct INT_InterpreterInterface;
 // Collection of callbacks implemented by CJNative. See detailed description below.
 struct DYN_CJNativeInterface;
 
-#define INT_INTERPRETER_INTERFACE_VERSION 2
-#define DYN_CJNATIVE_INTERFACE_VERSION 4
+#define INT_INTERPRETER_INTERFACE_VERSION 3
+#define DYN_CJNATIVE_INTERFACE_VERSION 5
 
 // region interpreter interface
 
@@ -613,6 +613,13 @@ typedef void (*DYN_StackGrowStubFn)();
 // implementation.
 typedef void (*DYN_I2NStubFn)();
 
+// Publish and clear the managed unwind context around an interpreter-to-native call.
+typedef void (*DYN_SaveI2NContextFn)(const void* pc, void* fa, DYN_ThreadLocalData threadLocalData);
+typedef void (*DYN_DeleteI2NContextFn)(DYN_ThreadLocalData threadLocalData);
+// Return nonzero when the saferegion state changed.
+typedef int (*DYN_EnterSaferegionFn)(int updateUnwindContext);
+typedef int (*DYN_LeaveSaferegionFn)();
+
 // Retrieves the current ExceptionWrapper.
 // return: pointer to ExceptionWrapper
 typedef DYN_ExceptionWrapper (*DYN_GetExceptionWrapperFn)();
@@ -668,17 +675,25 @@ typedef int (*DYN_AtomicCompareAndSwapRef)(DYN_ObjRef oldRef, DYN_ObjRef newRef,
 
 // region Interfaces
 
+enum {
+    INT_ILLEGAL = 0,
+    INT_INTERPRETED = 1,
+    INT_C2I = 2,
+    INT_I2I = 3,
+    INT_I2N = 4,
+    INT_N2I = 5
+};
+
+typedef int INT_FrameKind;
+typedef INT_FrameKind (*INT_ClassifyFrameFn)(void* fa, void* pc);
+
 struct INT_InterpreterInterface {
     // current supported version is INT_INTERPRETER_INTERFACE_VERSION
     int64_t version;
 
     size_t cjThreadSpecificDataSize;
 
-    uintptr_t c2iStubStartAddr;
-    uintptr_t c2iStubEndAddr;
-
-    uintptr_t i2iAdapterStartAddr;
-    uintptr_t i2iAdapterEndAddr;
+    INT_ClassifyFrameFn classifyFrame;
 
     INT_IterateFramesWithStateFn iterateFramesWithState;
     INT_VisitFrameRootsExpansionFn visitFrameRootsExpansion;
@@ -755,6 +770,10 @@ struct DYN_CJNativeInterface {
     DYN_IsActiveGcPhaseFn isActiveGcPhase;
     DYN_StackGrowStubFn stackGrowStub;
     DYN_I2NStubFn i2nStub;
+    DYN_SaveI2NContextFn saveI2NContext;
+    DYN_DeleteI2NContextFn deleteI2NContext;
+    DYN_EnterSaferegionFn enterSaferegion;
+    DYN_LeaveSaferegionFn leaveSaferegion;
 
     DYN_NativeLoggerFn nativeLogger;
 
