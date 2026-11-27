@@ -336,6 +336,8 @@ static void N2IGetUnwind(void* fa, void* pc, void** faSaved, void** pcSaved)
 
 static INT_FrameKind ClassifyFrame(void* fa, void* pc)
 {
+    static_assert(UNWIND_STATE_NORMAL == DYN_UNWIND_NORMAL);
+    static_assert(UNWIND_STATE_NATIVE == DYN_UNWIND_NATIVE);
     auto address = reinterpret_cast<uintptr_t>(pc);
     auto inRange = [address](void (*start)(), void (*end)()) {
         return reinterpret_cast<uintptr_t>(start) <= address && address < reinterpret_cast<uintptr_t>(end);
