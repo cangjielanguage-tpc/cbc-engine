@@ -326,6 +326,13 @@ std::optional<Image::Identifier<Image::MethodDefinition>> FindMethodByName(
 
 } // namespace
 
+static void N2IGetUnwind(void* fa, void* pc, void** faSaved, void** pcSaved)
+{
+    auto* frame = static_cast<uint8_t*>(fa);
+    *faSaved    = *reinterpret_cast<void**>(frame - N2I_SAVED_FA_OFFSET);
+    *pcSaved    = *reinterpret_cast<void**>(frame - N2I_SAVED_PC_OFFSET);
+}
+
 static INT_FrameKind ClassifyFrame(void* fa, void* pc)
 {
     auto address = reinterpret_cast<uintptr_t>(pc);
@@ -582,6 +589,7 @@ CBC_EXPORT int interpreter_bridge_init(
     interpInterf->version                  = INT_INTERPRETER_INTERFACE_VERSION;
     interpInterf->cjThreadSpecificDataSize = sizeof(Interpretation::Ectype);
     interpInterf->classifyFrame            = &ClassifyFrame;
+    interpInterf->n2iGetUnwind             = &N2IGetUnwind;
     interpInterf->cjThreadOnStart          = &FiberStart;
     interpInterf->cjThreadOnDestroy        = &FiberDestroy;
 
@@ -606,8 +614,6 @@ CBC_EXPORT int interpreter_bridge_init(
     Asm::engine_newobject_pinned_function = g_CJNativeInterfaceInstance.newPinnedObject;
     Asm::engine_newarray_function         = g_CJNativeInterfaceInstance.arrayAlloc;
     Asm::engine_stack_grow_stub           = g_CJNativeInterfaceInstance.stackGrowStub;
-    Asm::engine_save_i2n_context          = g_CJNativeInterfaceInstance.saveI2NContext;
-    Asm::engine_delete_i2n_context        = g_CJNativeInterfaceInstance.deleteI2NContext;
 
     Asm::engine_i2n_stub = g_CJNativeInterfaceInstance.i2nStub;
 
