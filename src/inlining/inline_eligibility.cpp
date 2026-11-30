@@ -1,5 +1,6 @@
 #include "inline_eligibility.h"
 
+#include "cbc/abi.h"
 #include "engine/decode/reader.h"
 #include "inlining/runtime_bytecode.h"
 #include "inlining/runtime_frame.h"
@@ -7,6 +8,19 @@
 #include "utils/ostream.h"
 
 namespace Cbc {
+
+bool HasSupportedInlineAbi(const Interpretation::ExecBytecodeInfo& callee)
+{
+    const auto& abi = callee.abiInfo;
+    uint16_t supportedStackPtrs = 0;
+    if (abi.hasTailReg) {
+        supportedStackPtrs |= 1U << IReg::TAIL_REG;
+    }
+    if (abi.isSRet) {
+        supportedStackPtrs |= 1U << AbiAssigner().ConsumeSret().IRegIdx();
+    }
+    return abi.derivedPairs == 0 && (abi.stackPtrParams & ~supportedStackPtrs) == 0;
+}
 
 InlineRejectionReason CheckInlineEligibility(
     Engine::Session& session,
@@ -41,8 +55,7 @@ InlineRejectionReason CheckInlineEligibility(
     if (code.rawExTable.start != code.rawExTable.end) {
         return InlineRejectionReason::EXCEPTION_REGIONS;
     }
-    const auto& abi = expectedCalleeBytecode->abiInfo;
-    if (abi.isSRet || abi.hasTailReg || abi.stackPtrParams != 0 || abi.derivedPairs != 0) {
+    if (!HasSupportedInlineAbi(*expectedCalleeBytecode)) {
         return InlineRejectionReason::UNSUPPORTED_ABI;
     }
     const auto instructions = DecodeRuntimeBytecode(calleeCode);

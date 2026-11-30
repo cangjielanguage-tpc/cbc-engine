@@ -3,6 +3,7 @@
 #include "cbc/emitter/emitter.h"
 #include "cbc/frame.h"
 #include "cbc/offsets_index.h"
+#include "inlining/inline_eligibility.h"
 #include "inlining/inline_plan.h"
 #include "inlining/runtime_bytecode.h"
 #include "inlining/runtime_frame.h"
@@ -68,7 +69,7 @@ struct InlineFrameCode {
     Utils::Vector<uint8_t> restore;
 };
 
-InlineFrameCode MakeInlineFrameCode(const InlineFramePlacement& placement)
+InlineFrameCode MakeInlineFrameCode(const InlineFramePlacement& placement, bool hasTailReg)
 {
     Emitter::Emitter entry;
     Emitter::Emitter restore;
@@ -95,6 +96,9 @@ InlineFrameCode MakeInlineFrameCode(const InlineFramePlacement& placement)
             // The caller's frame-wide GC map still visits this area after the inline body returns.
             restore.ZeroFrame(placement.localsOffset, placement.localsSize);
         }
+    }
+    if (hasTailReg) {
+        entry.LeaStackParam(IReg::TAIL_REG, 0);
     }
     return { entry.FinishWithoutFixups(), restore.FinishWithoutFixups() };
 }
@@ -138,8 +142,8 @@ std::optional<PreparedInlineSite> PrepareSite(
 
     auto* callee        = site.expectedCalleeBytecode;
     auto* currentCallee = site.calleeFuh->bytecode.load();
-    if (currentCallee != callee || callee->version != site.expectedCalleeVersion ||
-        callee->ownerFuh != site.calleeFuh) {
+    if (currentCallee != callee || callee->version != site.expectedCalleeVersion || callee->ownerFuh != site.calleeFuh ||
+        !HasSupportedInlineAbi(*callee) || (callee->abiInfo.hasTailReg && caller.frameSize == caller.staticFrameSize)) {
         return std::nullopt;
     }
     const auto calleeInstructions = DecodeRuntimeBytecode(callee->code);
@@ -151,7 +155,7 @@ std::optional<PreparedInlineSite> PrepareSite(
         return std::nullopt;
     }
 
-    auto frameCode = MakeInlineFrameCode(placement);
+    auto frameCode = MakeInlineFrameCode(placement, callee->abiInfo.hasTailReg);
     return PreparedInlineSite {
         .callee      = callee,
         .oldBegin    = site.runtimeCallSiteOffset,
@@ -318,7 +322,8 @@ bool AppendInlineStatePoints(
     const auto callerMap   = std::find_if(callerMaps.begin(), callerMaps.end(), [callEnd](const auto& map) {
         return map.rewrittenPos == callEnd;
     });
-    if (callerMap == callerMaps.end() || !callerMap->paramRefSlots.Empty() || !callerMap->paramRecSlots.Empty()) {
+    if (callerMap == callerMaps.end() || !callerMap->paramRecSlots.Empty() ||
+        (!callee.abiInfo.hasTailReg && !callerMap->paramRefSlots.Empty())) {
         return false;
     }
 
@@ -361,6 +366,7 @@ bool AppendInlineStatePoints(
         }
         map.rewrittenPos = inlineStart + site.entryCode.Size() + *position;
         ShiftGCSlots(map, calleeSlotShift);
+        map.paramRefSlots = callerRoots.paramRefSlots;
         map.regMask |= callerRoots.regMask;
         for (auto slot : callerRoots.untypedRefSlots) {
             map.untypedRefSlots.PushBack(slot);
@@ -369,10 +375,12 @@ bool AppendInlineStatePoints(
             map.mutPairs.PushBack(pair);
         }
         auto stackPtrs = callerStackPtrs;
-        while (calleeStackMap != calleeStackMaps.end() && calleeStackMap->resources.Empty()) {
+        while (calleeStackMap != calleeStackMaps.end() && calleeStackMap->rewrittenPos < oldPosition) {
             ++calleeStackMap;
         }
-        if (calleeStackMap != calleeStackMaps.end() && calleeStackMap->rewrittenPos == oldPosition) {
+        const bool hasCalleeStackMap =
+            calleeStackMap != calleeStackMaps.end() && calleeStackMap->rewrittenPos == oldPosition;
+        if (hasCalleeStackMap) {
             for (auto resource : calleeStackMap->resources) {
                 ShiftSlot(resource, calleeSlotShift);
                 stackPtrs.PushBack(resource);

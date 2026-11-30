@@ -129,7 +129,7 @@ AbiInfo BuildAbiInfo(Engine::Session& session, Engine::Term signature, AbiInfoFl
         abi.Consume(Cbc::CbcTypeKind::I64);
     }
 
-    bool hasTailReg = (totalIntArgs > IREG_PARAM_PASSING_AMOUNT || totalFloatArgs > FREG_ABI_AMOUNT);
+    const bool hasTailReg = abi.MaxStackSlot() != 0;
     if (hasTailReg) {
         stackPtrParams |= (1u << IReg::TAIL_REG);
     }
