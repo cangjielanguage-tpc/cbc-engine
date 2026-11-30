@@ -597,11 +597,23 @@ bool HasSupportedInlineGC(
             return false;
         }
     }
-    return nextMap == maps.Size() && std::none_of(
-                                         callee.stackPtrsInfo.positionalInfo.begin(),
-                                         callee.stackPtrsInfo.positionalInfo.end(),
-                                         [](const auto& map) { return !map.resources.Empty(); }
-                                     );
+    if (nextMap != maps.Size()) {
+        return false;
+    }
+
+    nextMap = 0;
+    for (const auto& stackMap : callee.stackPtrsInfo.positionalInfo) {
+        if (stackMap.resources.Empty()) {
+            continue;
+        }
+        while (nextMap < maps.Size() && maps[nextMap].rewrittenPos < stackMap.rewrittenPos) {
+            ++nextMap;
+        }
+        if (nextMap == maps.Size() || maps[nextMap++].rewrittenPos != stackMap.rewrittenPos) {
+            return false;
+        }
+    }
+    return true;
 }
 
 std::optional<RelocatedInlineBody> RelocateInlineBody(
