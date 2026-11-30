@@ -17,11 +17,10 @@ using Options::SetBoolValue;
 using Options::SetIntValue;
 using Options::SetLogLevelValue;
 using Options::SetStringValue;
-using Options::Table;
 
 bool Engine::useShortGCTib = true;
 
-constexpr Option globalOptionsArray[] = {
+constexpr Option options[] = {
     { "cbc.use.short.gctib", &Engine::useShortGCTib, &SetBoolValue },
     { "cbc.log.resolution", &Resolution::log, &SetLogLevelValue },
     { "cbc.log.int", &Interpretation::Log::interpretation, &SetLogLevelValue },
@@ -40,13 +39,14 @@ constexpr Option globalOptionsArray[] = {
     { "cbc.debug.method.names", &engine_store_debug_names, &SetBoolValue },
 };
 
+Options::Table g_table(options);
+
+// zero-initialized
 namespace Engine {
+Options::Table* g_tables;
 
-Table const g_table(globalOptionsArray);
-
-void InitEnvOptions()
-{
-    Options::InitFromEnv(g_table);
+OPTIONS_CONSTRUCTOR
+static void Init() {
+    Options::AddTable(&g_tables, &g_table);
 }
-
-} // namespace Engine
+}

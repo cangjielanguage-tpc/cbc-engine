@@ -1,5 +1,4 @@
 #include "utils/options.h"
-#include "engine/options.h"
 #include "utils/assertion.h"
 #include "utils/logger.h"
 #include "utils/ostream.h"
@@ -183,14 +182,21 @@ void InitFromString(std::string_view optStr, const Table& opts)
     SetOptions(parsedOpts, opts);
 }
 
-void InitFromEnv(const Table& opts)
+void AddTable(Table** head, Table* t)
 {
-    auto _optStr = std::getenv("CBCOPT");
-    if (_optStr == nullptr) {
-        return;
-    }
+    t->next = *head;
+    *head = t;
+}
 
-    InitFromString(std::string_view(_optStr), opts);
+Table::Status SetOption(Table* head, std::string_view key, std::string_view value)
+{
+    for (auto t = head; t; t = t->next) {
+        auto status = t->Set(key, value);
+        if (status != Table::Status::UNKNOWN_OPTION) {
+            return status;
+        }
+    }
+    return Table::Status::UNKNOWN_OPTION;
 }
 
 } // namespace Options
