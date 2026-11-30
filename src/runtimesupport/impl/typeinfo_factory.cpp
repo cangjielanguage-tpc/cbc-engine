@@ -17,21 +17,42 @@
 #include "runtimesupport/runtime.h"
 #include "utils/assertion.h"
 #include "utils/logger.h"
+#include "utils/options.h"
 #include "utils/ostream.h"
 #include "utils/rt_logger.h"
 #include "utils/span.h"
 #include <algorithm>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <iterator>
 #include <optional>
 #include <string_view>
 
+namespace Options {
+namespace {
+
+bool cbc_only = false;
+
+constexpr Options::Option options[] = {
+    { "ti.cbc.only", &cbc_only, &Options::SetBoolValue },
+};
+
+Options::Table optTable(options);
+
+OPTIONS_CONSTRUCTOR void Init()
+{
+    Options::AddTable(&Engine::g_tables, &optTable);
+}
+
+} // namespace
+} // namespace Options
+
 namespace RTSupport {
 
 namespace {
-
 enum {
     ERR_OK = 0,
     ERR_RESOLUTION = -1,
@@ -57,7 +78,54 @@ constexpr std::string_view CORE_FUTURE_TYPE_NAME      = "std.core:Future";
 constexpr std::string_view STD_REF_WEAK_REF_TYPE_NAME = "std.ref:WeakRef";
 
 int64_t FakeWhereCond() { return -1; }
+
+static void* closureField() {
+    return Interpretation::builtinTypeInfos[Interpretation::BUILTIN_I64].Raw();
 }
+
+// FIXME: use RTTypes.h
+struct TypeTemplate {
+    char const* name;
+    int8_t type;
+    int8_t flag;
+    uint16_t fieldNum;
+    uint16_t typeArgNum;
+    uint16_t uuid;
+    void* const* fieldFns;
+    void* superFn;
+    void* finalizer;
+    void* info;
+    void** extensionDatas;
+    uint16_t validInheritNum;
+};
+
+static constexpr void* closureFieldFns[] = { (void*) &closureField, (void*) &closureField };
+
+enum {
+    TT_CPointer,
+    TT_RawArray,
+    TT_VArray,
+    TT_Tuple,
+    TT_CFunc,
+    TT_Closure,
+    TT_COUNT,
+};
+
+// Allocated in .bss.
+// The memory must have RW flags (runtime assigns uuids to each instance), so this array is not `constexpr` or `const`.
+static TypeTemplate templates[TT_COUNT];
+
+__attribute__((constructor)) __attribute__((used))
+static void InitTemplates() {
+    templates[TT_CPointer] = { .name = "CPointer", .type = TYPE_KIND_CPOINTER, .typeArgNum = 1 };
+    templates[TT_RawArray] = { .name = "RawArray", .type = TYPE_KIND_RAWARRAY, .typeArgNum = 1 };
+    templates[TT_VArray] = { .name = "VArray", .type = TYPE_KIND_VARRAY };
+    templates[TT_Tuple] = { .name = "Tuple", .type = TYPE_KIND_TUPLE };
+    templates[TT_CFunc] = { .name = "CFunc", .type = TYPE_KIND_CFUNC, .typeArgNum = 1 };
+    templates[TT_Closure] = { .name = "Closure", .type = TYPE_KIND_FUNC, .fieldNum = 2, .typeArgNum = 1, .fieldFns = closureFieldFns };
+}
+
+} // namespace
 
 template <typename T> static T* Alloc(size_t cnt = 1) { return reinterpret_cast<T*>(std::malloc(sizeof(T) * cnt)); }
 
@@ -209,12 +277,6 @@ struct TypeInfoBuilder {
     CbcTypeInfo* typeInfo;
 
     bool built = false;
-
-    std::string_view aotTypeDefName = "";
-    bool isAot                      = false;
-    bool needExtDefs                = false;
-    bool needFields                 = false;
-    bool isLambda                   = false;
 
     int errorCode = ERR_OK;
 
@@ -582,31 +644,16 @@ struct TypeInfoBuilder {
         }
     }
 
-    void FixupAotGenericType(char const* typeDefName, int typeArgsNum)
+    void FixupAotGenericType(char const* typeDefName, int typeArgsNum, TypeTemplate* tt)
     {
         if (errorCode != ERR_OK) return;
         if (targetTerm.GetLength() == 0) return; // Only generic types are processed
 
         this->typeArgsNum = typeArgsNum;
-        auto typeTemplate = QueryTypeTemplate(session, typeDefName);
-
-        // FIXME: use RTTypes.h
-        struct TypeTemplate {
-            char* name;
-            int8_t type;
-            int8_t flag;
-            uint16_t fieldNum;
-            uint16_t typeArgNum;
-            uint16_t uuid;
-            void** fieldFns;
-            void* superFn;
-            void* finalizer;
-            void* info;
-            void** extensionDatas;
-            uint16_t validInheritNum;
-        };
-
-        auto tt = (TypeTemplate*)typeTemplate;
+        if (!tt) {
+            auto typeTemplate = QueryTypeTemplate(session, typeDefName);
+            tt = (TypeTemplate*)typeTemplate;
+        }
 
         if (tt->type == TYPE_KIND_TEMP_ENUM) {
             // Workaround for #159.
@@ -623,7 +670,7 @@ struct TypeInfoBuilder {
             ASSERT(tt->fieldNum == this->fieldNum);
         }
 
-        this->typeTemplateOrFinalizer = typeTemplate;
+        this->typeTemplateOrFinalizer = tt;
         this->validInheritNum         = this->type == TYPE_KIND_VARRAY ? (1 << 15) : tt->validInheritNum;
 
         this->extDefs = this->type == TYPE_KIND_VARRAY ? nullptr : (DYN_ExtensionData**)tt->extensionDatas;
@@ -928,18 +975,13 @@ static std::optional<TypeInfo> QueryFunctional(
     }
     infos[0] = retType;
 
-    struct Templates {
-        void* cfunc;
-        void* closure;
-    };
+    void* cfunc   = (void*) &templates[TT_CFunc];
+    void* closure = (void*) &templates[TT_Closure];
 
-    static auto templates =
-        Templates { .cfunc = QueryTypeTemplate(session, "CFunc"), .closure = QueryTypeTemplate(session, "Closure") };
-
-    auto cfuncTypeInfo = g_CJNativeInterfaceInstance.getOrCreateTypeInfo(templates.cfunc, infos.Size(), infos.Data());
+    auto cfuncTypeInfo = g_CJNativeInterfaceInstance.getOrCreateTypeInfo(cfunc, infos.Size(), infos.Data());
     DYN_TypeInfo* cfuncTIBox[1] = { cfuncTypeInfo };
 
-    auto closureTypeInfo = g_CJNativeInterfaceInstance.getOrCreateTypeInfo(templates.closure, 1, cfuncTIBox);
+    auto closureTypeInfo = g_CJNativeInterfaceInstance.getOrCreateTypeInfo(closure, 1, cfuncTIBox);
     return TypeInfo(closureTypeInfo);
 }
 
@@ -1310,9 +1352,9 @@ static std::optional<TypeInfo> BuildTypeDef(TypeInfoBuilder& builder, bool needG
     builder.InitTypeArgs();
     if (!isAot) {
         builder.InitMethodTable();
-    } else {
+    } else if (!Options::cbc_only) {
         std::string cname(name);
-        builder.FixupAotGenericType(cname.c_str(), builder.targetTerm.GetLength());
+        builder.FixupAotGenericType(cname.c_str(), builder.targetTerm.GetLength(), nullptr);
     }
     return std::nullopt;
 }
@@ -1360,7 +1402,7 @@ static void BuildRawArray(TypeInfoBuilder& builder)
     builder.instanceSize = 8;
 
     builder.InitTypeArgs();
-    builder.FixupAotGenericType("RawArray", 1);
+    builder.FixupAotGenericType("RawArray", 1, &templates[TT_RawArray]);
 }
 
 static void BuildTuple(TypeInfoBuilder& builder)
@@ -1368,7 +1410,7 @@ static void BuildTuple(TypeInfoBuilder& builder)
     builder.type = TYPE_KIND_TUPLE;
     builder.InitFields(true);
     builder.InitTypeArgs();
-    builder.FixupAotGenericType("Tuple", builder.targetTerm.GetLength());
+    builder.FixupAotGenericType("Tuple", builder.targetTerm.GetLength(), &templates[TT_Tuple]);
 }
 
 static void BuildVArray(TypeInfoBuilder& builder)
@@ -1376,7 +1418,7 @@ static void BuildVArray(TypeInfoBuilder& builder)
     builder.type          = TYPE_KIND_VARRAY;
     builder.InitSuperAsSubterm0();
     builder.InitVArrayFields();
-    builder.FixupAotGenericType("VArray", 0);
+    builder.FixupAotGenericType("VArray", 0, &templates[TT_VArray]);
 }
 
 static void BuildCPointer(TypeInfoBuilder& builder)
@@ -1389,7 +1431,7 @@ static void BuildCPointer(TypeInfoBuilder& builder)
     builder.instanceSize = 8;
 
     builder.InitTypeArgs();
-    builder.FixupAotGenericType("CPointer", 1);
+    builder.FixupAotGenericType("CPointer", 1, &templates[TT_CPointer]);
 }
 
 static std::optional<TypeInfo> CreateTypeInfoDyn(
@@ -1444,7 +1486,17 @@ static std::optional<TypeInfo> CreateTypeInfoDyn(
     }
 
     if (builder.errorCode == ERR_OK) {
-        return TypeInfo(builder.Build());
+        auto result = TypeInfo(builder.Build());
+        if (Options::cbc_only) {
+            // All `TypeInfo` instances created in cbc_only mode are unique.
+            // To prevent potential clashes with uuids, we are counting backwards.
+            static std::atomic_uint32_t uuidCounter;
+            auto ti = (DYN_TypeInfo*) result.Raw();
+
+            ti->uuid = UINT32_MAX - uuidCounter++;
+            manager.RegisterUUID(term, ti->uuid);
+        }
+        return result;
     }
     return std::nullopt;
 }
