@@ -186,7 +186,6 @@ struct TypeInfoBuilder {
 
     // holds uint32_t
     int64_t instanceSize  = -1;
-    int64_t componentSize = -1;
 
     DYN_GCTib gctib { .raw = GCTIB_SIGN_BIT };
     StdGCTib* longgctib = nullptr;
@@ -642,10 +641,8 @@ struct TypeInfoBuilder {
 
         if (instanceSize != -1) {
             result->instanceSize = instanceSize;
-        } else if (componentSize != -1) {
-            result->componentSize = componentSize;
         } else {
-            ASSERTION(false, "neither of instance or component size was set");
+            ASSERTION(false, "instance or component size was set");
         }
 
         result->uuid            = 0;
@@ -1320,17 +1317,19 @@ static std::optional<TypeInfo> BuildTypeDef(TypeInfoBuilder& builder, bool needG
     return std::nullopt;
 }
 
-static void BuildOption(TypeInfoBuilder& builder)
+static std::optional<TypeInfo> BuildOption(TypeInfoBuilder& builder)
 {
     auto term = builder.targetTerm;
     bool isRefOption = term.GetKind() == Engine::TermKind::OPTION && term.IsReference();
-    BuildTypeDef(builder, !isRefOption);
+    auto res = BuildTypeDef(builder, !isRefOption);
+    if (res) return res;
     if (isRefOption) {
         // options has insconsistent .offsets property and gctib in cjnative
         // why??
         builder.flag |= HAS_REF_FIELD;
         builder.gctib = {.raw = (1ull << 63) | 1 };
     }
+    return std::nullopt;
 }
 
 static void BuildGenericContext(TypeInfoBuilder& builder)
@@ -1433,9 +1432,13 @@ static std::optional<TypeInfo> CreateTypeInfoDyn(
             }
             break;
         }
-        case Engine::TermKind::OPTION:
-            BuildOption(builder);
+        case Engine::TermKind::OPTION: {
+            auto res = BuildOption(builder);
+            if (res) {
+                return res;
+            }
             break;
+        }
         default:
             return std::nullopt;
     }
