@@ -116,7 +116,7 @@ AbiInfo BuildAbiInfo(Engine::Session& session, Engine::Term signature, AbiInfoFl
         visit
     );
 
-    bool hasTailReg = (totalIntArgs > IREG_PARAM_PASSING_AMOUNT || totalFloatArgs > FREG_ABI_AMOUNT);
+    const bool hasTailReg = abi.MaxStackSlot() != 0;
     if (hasTailReg) {
         stackPtrParams |= (1u << IReg::TAIL_REG);
     }

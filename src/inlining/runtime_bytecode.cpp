@@ -54,6 +54,7 @@ bool IsSupportedInstruction(const Interpretation::Code& code, const RuntimeInstr
             return RT::B7xrrri32::Decode(reader).xr.imm.STK() != Format::StoreAccessKind::ST_REF;
         case Opcode::LOAD_ADDR:  return RT::B4xri16::Decode(reader).xr.imm.LDK() != Format::LoadAccessKind::LD_REF;
         case Opcode::STORE_ADDR: return RT::B4xri16::Decode(reader).xr.imm.STK() != Format::StoreAccessKind::ST_REF;
+        case Opcode::COPY_FROM_TYPESLOT: return RT::CopyFromTypeSlot::Decode(reader).dst.x.IR() == IReg::IRZ;
         // Calls, allocations, safepoints and exceptional control flow need inline metadata.
         case Opcode::NEWOBJ:
         case Opcode::NEWOBJ_PINNED:
@@ -124,7 +125,6 @@ bool IsSupportedInstruction(const Interpretation::Code& code, const RuntimeInstr
         case Opcode::COPY_TO_LOCAL_GENERIC:
         case Opcode::COPY_FROM_LOCAL_GENERIC:
         case Opcode::COPY_TO_TYPESLOT:
-        case Opcode::COPY_FROM_TYPESLOT:
         case Opcode::COPY_TO_TYPESLOT_GENERIC:
         case Opcode::COPY_FROM_TYPESLOT_GENERIC: return false;
         case Opcode::HALT:

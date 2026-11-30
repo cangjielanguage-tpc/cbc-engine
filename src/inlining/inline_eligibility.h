@@ -31,6 +31,8 @@ enum class InlineRejectionReason {
     UNSUPPORTED_INSTRUCTION,
 };
 
+bool HasSupportedInlineAbi(const Interpretation::ExecBytecodeInfo& callee);
+
 InlineRejectionReason CheckInlineEligibility(
     Engine::Session& session,
     Interpretation::DynamicFunctionHandle* callerFuh,
