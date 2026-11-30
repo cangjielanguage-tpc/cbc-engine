@@ -27,8 +27,8 @@ ArgTarget AbiAssigner::StackArg(CbcTypeKind kind, uint32_t width)
 {
     int offset  = AlignStackCursor(width);
     stackBytes += static_cast<int>(width);
-    auto stk     = kind == CbcTypeKind::REC || kind == CbcTypeKind::REF ? Format::StoreAccessKind::ST_64 : Stk(kind);
-    return ArgTarget::Stack(offset / STACK_SLOT_SIZE, stk, static_cast<uint32_t>(offset % STACK_SLOT_SIZE));
+    auto storeKind  = kind == CbcTypeKind::REC || kind == CbcTypeKind::REF ? CbcTypeKind::U64 : kind;
+    return ArgTarget::Stack(offset / STACK_SLOT_SIZE, Stk(storeKind), static_cast<uint32_t>(offset % STACK_SLOT_SIZE));
 }
 
 int AbiAssigner::AlignStackCursor(uint32_t align)
