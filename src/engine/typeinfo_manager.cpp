@@ -1,9 +1,12 @@
 #include "typeinfo_manager.h"
 #include "engine/engine.h"
+#include "engine/resolving_output.h"
 #include "engine/terms.h"
 #include "runtimesupport/runtime.h"
 #include "runtimesupport/typeinfo_factory.h"
 #include "utils/assertion.h"
+#include "utils/logger.h"
+#include "utils/ostream.h"
 #include <mutex>
 #include <optional>
 #include <variant>
@@ -81,15 +84,28 @@ struct BasicTypeInfoManager : public RTSupport::TypeInfoManager {
         storage.insert_or_assign(term, Pending { typeInfo });
     }
 
-    void HandleUUIDs()
+    void RegisterUUID(GlobalTerm term, RTSupport::TypeInfoUUID uuid) override
+    {
+        uuidMap.insert_or_assign(uuid, term);
+    }
+
+    void HandleUUIDs(Session& session)
     {
         for (auto [t, ti] : typesWithoutUUID) {
             auto uuid = RTSupport::MetaInfo::GetUUID(ti);
-            if (auto it = uuidMap.find(uuid); it != uuidMap.end()) {
+            if (auto it = uuidMap.find(uuid); it != uuidMap.end() && it->second != t) {
                 // The `result` Typeinfo already been created before,
                 // which is possible only if we incorrectly reconstructed term
                 // from TypeInfo.
-                FATAL("Unexpected UUID associated term.");
+                GlobalTerm term = it->second;
+                Stream::StringBuffer buf;
+                Stream::ResolvingOutput out(session, buf);
+                out << term;
+                auto found = buf.ToCString();
+                buf.Clear();
+                out << t;
+                auto added = buf.ToCString();
+                FATAL("Unexpected UUID associated term. uuid=%d, ti=%s, found=%s", uuid, added, found);
             }
             uuidMap.insert_or_assign(uuid, t);
         }
@@ -107,7 +123,7 @@ struct LockedTypeInfoManager : public TypeInfoManager {
     {
         std::lock_guard guard(lock);
         auto ti = unsafe.AcquireTypeInfo(session, term);
-        unsafe.HandleUUIDs();
+        unsafe.HandleUUIDs(session);
         return ti;
     }
 

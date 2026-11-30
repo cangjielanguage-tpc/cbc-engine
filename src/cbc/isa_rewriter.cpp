@@ -13,6 +13,7 @@
 #include "engine/image/flags.h"
 #include "engine/resolving_output.h"
 #include "engine/terms.h"
+#include "engine/typeinfo_manager.h"
 #include "interpreter/code.h"
 #include "interpreter/function_handle.h"
 #include "interpreter/interpretation_loop.h"
@@ -2060,7 +2061,12 @@ public:
             FATAL("out of memory"); // FIXME: rewrite to throwing stub
         }
 
-        auto storage = new (mem) Interpretation::StringStorage { RTSupport::MetaInfo::ByteArrayTypeInfo(), size };
+        Engine::Term typeByte = Engine::Term::Predefined(Engine::TermKind::U8);
+        auto typeByteArray = Engine::TermManager::NewTermWithId(session, Engine::TagTermId(Engine::TermKind::CANGJIE_ARRAY), true, Utils::Span(&typeByte, 1));
+        auto& manager = Engine::TypeInfoManager::Of(session);
+        auto ti = manager.AcquireTypeInfo(session, typeByteArray);
+
+        auto storage = new (mem) Interpretation::StringStorage { *ti, size };
         std::memcpy(storage->string, str.data(), size);
         storage->string[size] = 0;
         emit.StringLit(storage, TypedSlotOffset(ts));
