@@ -24,6 +24,7 @@ namespace {
 using Interpretation::ExecBytecodeInfo;
 using Interpretation::GCPositionalInfo;
 using Interpretation::Resource;
+using Interpretation::StackPtrsPositionalInfo;
 
 struct PreparedInlineSite {
     const ExecBytecodeInfo* callee;
@@ -265,24 +266,41 @@ std::optional<AssembledBytecode> EmitBytecode(
     return assembled;
 }
 
-void ShiftGCSlots(GCPositionalInfo& map, uint32_t byteShift)
+void ShiftSlot(Resource& resource, uint32_t slotShift)
 {
-    const auto slotShift = byteShift / STACK_SLOT_SIZE;
+    if (!resource.IsReg()) {
+        resource.idx += slotShift;
+    }
+}
+
+void ShiftGCSlots(GCPositionalInfo& map, uint32_t slotShift)
+{
     for (auto& slot : map.untypedRefSlots) {
         slot += slotShift;
     }
     for (auto& [base, derived] : map.mutPairs) {
-        if (!base.IsReg()) {
-            base.idx += slotShift;
-        }
-        if (!derived.IsReg()) {
-            derived.idx += slotShift;
-        }
+        ShiftSlot(base, slotShift);
+        ShiftSlot(derived, slotShift);
     }
 }
 
-bool AppendInlineGCPoints(
-    Utils::Vector<GCPositionalInfo>& points,
+uint32_t SavedRegisterSlot(const ExpandedFrameLayout& layout, const InlineFramePlacement& placement, uint32_t reg)
+{
+    const int64_t offset = static_cast<int64_t>(layout.staticFrameSize) + placement.iRegSaveOffsets[reg];
+    ASSERT(offset >= 0 && offset % STACK_SLOT_SIZE == 0);
+    return static_cast<uint32_t>(offset / STACK_SLOT_SIZE);
+}
+
+void MoveSpilledResource(Resource& resource, const ExpandedFrameLayout& layout, const InlineFramePlacement& placement)
+{
+    if (resource.IsReg() && placement.iRegSaveOffsets[resource.idx] != 0) {
+        resource.idx = IReg::COUNT_ISA_ONLY + SavedRegisterSlot(layout, placement, resource.idx);
+    }
+}
+
+bool AppendInlineStatePoints(
+    Interpretation::GcInfo& gcInfo,
+    Interpretation::StackPtrsInfo& stackPtrsInfo,
     const ExecBytecodeInfo& caller,
     const PreparedInlineSite& site,
     const ExpandedFrameLayout& layout,
@@ -300,45 +318,49 @@ bool AppendInlineGCPoints(
     const auto callerMap   = std::find_if(callerMaps.begin(), callerMaps.end(), [callEnd](const auto& map) {
         return map.rewrittenPos == callEnd;
     });
-    const auto& stackMaps  = caller.stackPtrsInfo.positionalInfo;
-    if (callerMap == callerMaps.end() || !callerMap->paramRefSlots.Empty() || !callerMap->paramRecSlots.Empty() ||
-        std::any_of(stackMaps.begin(), stackMaps.end(), [callEnd](const auto& map) {
-            return map.rewrittenPos == callEnd && !map.resources.Empty();
-        })) {
+    if (callerMap == callerMaps.end() || !callerMap->paramRefSlots.Empty() || !callerMap->paramRecSlots.Empty()) {
         return false;
     }
 
+    const auto callerSlotShift = layout.inlineAreaSize / STACK_SLOT_SIZE;
+    const auto calleeSlotShift = placement.gcSlotByteShift / STACK_SLOT_SIZE;
     auto callerRoots = *callerMap;
-    ShiftGCSlots(callerRoots, layout.inlineAreaSize);
-    const auto spillSlot = [&](uint32_t index) {
-        const int64_t offset = static_cast<int64_t>(layout.staticFrameSize) + placement.iRegSaveOffsets[index];
-        ASSERT(offset >= 0 && offset % STACK_SLOT_SIZE == 0);
-        return static_cast<uint32_t>(offset / STACK_SLOT_SIZE);
-    };
-    const auto moveSpilledResource = [&](Resource& resource) {
-        if (resource.IsReg() && placement.iRegSaveOffsets[resource.idx] != 0) {
-            resource.idx = IReg::COUNT_ISA_ONLY + spillSlot(resource.idx);
-        }
-    };
+    ShiftGCSlots(callerRoots, callerSlotShift);
     for (uint32_t reg = 0; reg < IReg::COUNT; ++reg) {
         const auto bit = 1U << reg;
         if ((callerRoots.regMask & bit) != 0 && placement.iRegSaveOffsets[reg] != 0) {
             callerRoots.regMask &= ~bit;
-            callerRoots.untypedRefSlots.PushBack(spillSlot(reg));
+            callerRoots.untypedRefSlots.PushBack(SavedRegisterSlot(layout, placement, reg));
         }
     }
     for (auto& [base, derived] : callerRoots.mutPairs) {
-        moveSpilledResource(base);
-        moveSpilledResource(derived);
+        MoveSpilledResource(base, layout, placement);
+        MoveSpilledResource(derived, layout, placement);
     }
 
+    const auto& callerStackMaps = caller.stackPtrsInfo.positionalInfo;
+    const auto callerStackMap = std::find_if(callerStackMaps.begin(), callerStackMaps.end(), [callEnd](const auto& map) {
+        return map.rewrittenPos == callEnd;
+    });
+    Utils::Vector<Resource> callerStackPtrs;
+    if (callerStackMap != callerStackMaps.end()) {
+        callerStackPtrs = callerStackMap->resources;
+        for (auto& resource : callerStackPtrs) {
+            ShiftSlot(resource, callerSlotShift);
+            MoveSpilledResource(resource, layout, placement);
+        }
+    }
+
+    const auto& calleeStackMaps = callee.stackPtrsInfo.positionalInfo;
+    auto calleeStackMap = calleeStackMaps.begin();
     for (auto map : callee.gcInfo.positionalInfo) {
+        const auto oldPosition = map.rewrittenPos;
         const auto position = RelocateRewrittenPosition(map.rewrittenPos, site.body.edits);
         if (!position.has_value()) {
             return false;
         }
         map.rewrittenPos = inlineStart + site.entryCode.Size() + *position;
-        ShiftGCSlots(map, placement.gcSlotByteShift);
+        ShiftGCSlots(map, calleeSlotShift);
         map.regMask |= callerRoots.regMask;
         for (auto slot : callerRoots.untypedRefSlots) {
             map.untypedRefSlots.PushBack(slot);
@@ -346,7 +368,26 @@ bool AppendInlineGCPoints(
         for (const auto& pair : callerRoots.mutPairs) {
             map.mutPairs.PushBack(pair);
         }
-        points.PushBack(std::move(map));
+        auto stackPtrs = callerStackPtrs;
+        while (calleeStackMap != calleeStackMaps.end() && calleeStackMap->resources.Empty()) {
+            ++calleeStackMap;
+        }
+        if (calleeStackMap != calleeStackMaps.end() && calleeStackMap->rewrittenPos == oldPosition) {
+            for (auto resource : calleeStackMap->resources) {
+                ShiftSlot(resource, calleeSlotShift);
+                stackPtrs.PushBack(resource);
+            }
+            ++calleeStackMap;
+        }
+        if (!stackPtrs.Empty()) {
+            std::sort(stackPtrs.begin(), stackPtrs.end(), [](Resource lhs, Resource rhs) { return lhs.idx < rhs.idx; });
+            const auto end = std::unique(stackPtrs.begin(), stackPtrs.end(), [](Resource lhs, Resource rhs) {
+                return lhs.idx == rhs.idx;
+            });
+            stackPtrs.Resize(end - stackPtrs.begin());
+            stackPtrsInfo.positionalInfo.PushBack(StackPtrsPositionalInfo { map.rewrittenPos, std::move(stackPtrs) });
+        }
+        gcInfo.positionalInfo.PushBack(std::move(map));
     }
     return true;
 }
@@ -368,9 +409,10 @@ std::optional<RelocatedMetadata> RelocateMetadata(
     const auto& layout   = framePlan.layout;
     const auto slotShift = layout.inlineAreaSize / STACK_SLOT_SIZE;
     Interpretation::GcInfo gcInfo { .refOffsets = framePlan.inlineRefOffsets };
+    Interpretation::StackPtrsInfo stackPtrsInfo;
     for (size_t i = 0; i < sites.size(); ++i) {
-        if (!AppendInlineGCPoints(
-                gcInfo.positionalInfo, source, sites[i], layout, framePlan.placements[i], assembled.inlineStarts[i]
+        if (!AppendInlineStatePoints(
+                gcInfo, stackPtrsInfo, source, sites[i], layout, framePlan.placements[i], assembled.inlineStarts[i]
             )) {
             return std::nullopt;
         }
@@ -393,25 +435,25 @@ std::optional<RelocatedMetadata> RelocateMetadata(
             continue;
         }
         RelocateMetadataPosition(info.rewrittenPos, assembled.edits);
-        ShiftGCSlots(info, layout.inlineAreaSize);
+        ShiftGCSlots(info, slotShift);
         gcInfo.positionalInfo.PushBack(std::move(info));
     }
     std::sort(gcInfo.positionalInfo.begin(), gcInfo.positionalInfo.end(), [](const auto& lhs, const auto& rhs) {
         return lhs.rewrittenPos < rhs.rewrittenPos;
     });
-    Interpretation::StackPtrsInfo stackPtrsInfo;
     for (auto info : source.stackPtrsInfo.positionalInfo) {
         if (wasRemovedCall(info.rewrittenPos)) {
             continue;
         }
         RelocateMetadataPosition(info.rewrittenPos, assembled.edits);
         for (auto& resource : info.resources) {
-            if (!resource.IsReg()) {
-                resource.idx += slotShift;
-            }
+            ShiftSlot(resource, slotShift);
         }
         stackPtrsInfo.positionalInfo.PushBack(std::move(info));
     }
+    std::sort(stackPtrsInfo.positionalInfo.begin(), stackPtrsInfo.positionalInfo.end(), [](const auto& lhs, const auto& rhs) {
+        return lhs.rewrittenPos < rhs.rewrittenPos;
+    });
     auto bcPositionsForExceptions = source.bcPositionsForExceptions;
     for (auto& [rewrittenPosition, originalPosition] : bcPositionsForExceptions) {
         static_cast<void>(originalPosition);
