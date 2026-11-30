@@ -418,16 +418,33 @@ struct IsaParserImpl {
         parser.CBinaryImm(op, width, dst, lhs, static_cast<uint64_t>(MergeLowHi(low4, hibits)));
     }
 
-    static void Convert(IsaParser& parser)
+    // Compiler-ISA cast layout: the four nibbles are (toType, fromType, to, from).
+    // The engine's own RT form encodes a dense index into the cast pair table
+    // instead (see `RT::CastInstruction`).
+    static auto ReadCastOperands(IsaParser& parser)
     {
         auto [toType, fromType, to, from] = ByteReaderM(parser.reader).ReadU4().ReadU4().ReadU4().ReadU4().Get();
-        parser.Convert(Format::ConvertType(toType), Format::ConvertType(fromType), to, from);
+        return std::tuple { CastPair(fromType, toType), to, from };
     }
 
-    static void CheckedConvert(IsaParser& parser)
+    static void Cast(IsaParser& parser)
     {
-        auto [toType, fromType, to, from] = ByteReaderM(parser.reader).ReadU4().ReadU4().ReadU4().ReadU4().Get();
-        parser.CheckedConvert(Format::ConvertType(toType), Format::ConvertType(fromType), to, from);
+        auto [cast, to, from] = ReadCastOperands(parser);
+        parser.Cast(cast, to, from);
+    }
+
+    static void CheckedCast(IsaParser& parser)
+    {
+        auto [cast, to, from] = ReadCastOperands(parser);
+        parser.CheckedCast(cast, to, from);
+    }
+
+    static CastType::Pair CastPair(Value fromType, Value toType)
+    {
+        return CastType::Pair {
+            static_cast<CastType::Code>(static_cast<uint8_t>(fromType)),
+            static_cast<CastType::Code>(static_cast<uint8_t>(toType)),
+        };
     }
 
     static void NewArr(IsaParser& parser)
