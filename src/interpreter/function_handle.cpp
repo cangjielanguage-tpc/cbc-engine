@@ -9,7 +9,6 @@
 #include <variant>
 
 #include "adapters.h"
-#include "cbc/formater_rt.h"
 #include "cbc/isa_rewriter.h"
 #include "engine/decode/reader.h"
 #include "engine/engine.h"
@@ -280,17 +279,6 @@ ExecBytecodeInfo* FunctionHandleManager::RebuildAndPublish(Session& session, con
         fuh->bytecode.store(published);
     }
 
-    Log::preparation.Log(Logging::Level::TRACE, [&](Stream::Output& out) {
-        out.PrintLn(
-            "Inlined bytecode version {} for {}: {}+{}",
-            published->version,
-            ResolveFunctionName(session, *fuh),
-            static_cast<const void*>(published->code.bytecode),
-            published->code.bytecodeSize
-        );
-        out << *published;
-        Cbc::RT::Log(published->code, out);
-    });
     return published;
 }
 
