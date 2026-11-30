@@ -481,6 +481,7 @@ CFI_LABEL .Lafter_patch
   add sp, sp, #16
 
 CFI_LABEL .Lhave_bytecode
+  str   x9, [x29, #-PINNED_BYTECODE_SLOT_OFFSET]
 
   ldr   LITERALS_REG, [x9, #EXEC_BYTECODE_INFO_LITERALS_OFFSET]
   ldr   x1, [x9, #EXEC_BYTECODE_INFO_BYTECODE_OFFSET]
@@ -826,8 +827,7 @@ CFI_LABEL .Lend_interpretation
   bl    engine_log_int_end
 #endif
 
-  ldr   x9, [x29, #-FUH_SLOT_OFFSET] // load Function Handle
-  ldr   x9, [x9, #FUNCTION_HANDLE_BYTECODE_OFFSET]
+  ldr   x9, [x29, #-PINNED_BYTECODE_SLOT_OFFSET]
 
   ldr   w1, [x9, #EXEC_BYTECODE_INFO_FRAME_SIZE_OFFSET]
   mov   x2, sp
