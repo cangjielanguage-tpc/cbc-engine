@@ -1,5 +1,6 @@
 #include "profiler.h"
 
+#include "cbc/formater_rt.h"
 #include "cbc/isa_rt.h"
 #include "inlining/inline_eligibility.h"
 #include "inlining/inline_plan.h"
@@ -258,6 +259,19 @@ private:
             });
 
             auto* published = manager.RebuildAndPublish(session, plan);
+            if (published != nullptr) {
+                Log::profiler.Log(Logging::Level::TRACE, [&](Stream::Output& out) {
+                    out.PrintLn(
+                        "Inlined bytecode version {} for {}: {}+{}",
+                        published->version,
+                        ResolveFunctionName(session, *plan.callerFuh),
+                        static_cast<const void*>(published->code.bytecode),
+                        published->code.bytecodeSize
+                    );
+                    out << *published;
+                    RT::Log(published->code, out);
+                });
+            }
             Log::profiler.Log(Logging::Level::DEBUG, [&](Stream::Output& out) {
                 if (published != nullptr) {
                     out.PrintLn(
