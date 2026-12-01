@@ -41,6 +41,8 @@ static constexpr uint8_t HAS_REFLECTION   = 0b01000000;
 static constexpr uint8_t HAS_EXT_PART     = 0b10000000;
 
 static constexpr std::string_view CORE_FUTURE_TYPE_NAME = "std.core:Future";
+// The Cangjie runtime reserves this much space for synchronization objects, including the header.
+static constexpr uint32_t SYNC_OBJECT_SLOT_SIZE = 168;
 
 static constexpr std::string_view STD_REF_WEAK_REF_TYPE_NAME = "std.ref:WeakRef";
 
@@ -844,6 +846,12 @@ static std::optional<TypeInfo> CreateTypeInfoDyn(
         }
         builder.instanceSize  = native->instanceSize;
         builder.flag         |= native->flag & (MUTEX_CLASS | MONITOR_CLASS | WAIT_QUEUE_CLASS);
+    }
+
+    if (!builder.isAot && typeName == CORE_FUTURE_TYPE_NAME) {
+        // CBC fields omit the completion state and wait queue used by native Future operations.
+        builder.instanceSize  = SYNC_OBJECT_SLOT_SIZE - MetaInfo::ObjectHeaderSize();
+        builder.flag         |= FUTURE_CLASS;
     }
 
     return TypeInfo(builder.Build());
