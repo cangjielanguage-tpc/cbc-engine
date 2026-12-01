@@ -6,10 +6,53 @@
 #include "platform_traits.h"
 #include "utils/assertion.h"
 #include "utils/ostream.h"
+#include <algorithm>
 #include <cstdint>
 #include <string_view>
 
 namespace Interpretation {
+
+static std::optional<uint32_t> FindSourcePosition(
+    const std::vector<std::pair<uint32_t, uint32_t>>& positions, uint32_t rtPos
+)
+{
+    const auto found = std::lower_bound(positions.begin(), positions.end(), rtPos, [](const auto& entry, uint32_t pos) {
+        return entry.first < pos;
+    });
+    if (found != positions.end() && found->first == rtPos) {
+        return found->second;
+    }
+    return std::nullopt;
+}
+
+std::optional<uint32_t> ExecBytecodeInfo::FindSourcePosition(uint32_t rtPos) const
+{
+    return Interpretation::FindSourcePosition(bcPositionsForExceptions, rtPos);
+}
+
+std::vector<StackTraceFrame> ExecBytecodeInfo::GetStackTraceFrames(uint32_t rtPos) const
+{
+    if (rtPos != 0) {
+        const auto instructionPos = rtPos - 1;
+        const auto innermost = std::find_if(inlineFrames.rbegin(), inlineFrames.rend(), [instructionPos](const auto& frame) {
+            return frame.begin <= instructionPos && instructionPos < frame.end;
+        });
+        if (innermost != inlineFrames.rend()) {
+            std::vector<StackTraceFrame> frames {
+                { innermost->callee, Interpretation::FindSourcePosition(innermost->sourcePositions, rtPos) },
+            };
+            const auto* frame = &*innermost;
+            while (frame->parent) {
+                const auto& parent = inlineFrames[*frame->parent];
+                frames.push_back({ parent.callee, frame->callerSourcePos });
+                frame = &parent;
+            }
+            frames.push_back({ ownerFuh, frame->callerSourcePos });
+            return frames;
+        }
+    }
+    return { { ownerFuh, FindSourcePosition(rtPos) } };
+}
 
 Stream::Output& operator<<(Stream::Output& out, const ExecBytecodeInfo& bc)
 {
