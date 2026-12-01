@@ -5,7 +5,7 @@
 
 namespace Options {
 
-class Table;
+struct Table;
 
 struct Option {
     std::string_view name;
