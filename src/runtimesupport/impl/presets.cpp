@@ -75,6 +75,9 @@ CBC_EXPORT CbcStatus engine_preset_cjnative_builtins(CbcDlsym resolver)
 CBC_EXPORT CbcStatus engine_preset_cbc_builtins(void)
 {
     CjBuiltins builtins {};
+    // SpawnFuture calls the setter with live interpreter registers. Prefer the native
+    // setter when the host exports it so the call does not re-enter the interpreter.
+    builtins.setRuntimeCJThreadHandle.code = dlsym(RTLD_DEFAULT, threadHandleSetterName);
     struct BuiltinQuery {
         char const* typeName;
         char const* mangledName;
@@ -98,6 +101,9 @@ CBC_EXPORT CbcStatus engine_preset_cbc_builtins(void)
     };
 
     for (auto const& query : queries) {
+        if (*query.slot != nullptr) {
+            continue;
+        }
         CbcFunction fn {};
         CbcStatus status = engine_query_function(&fn, query.typeName, query.mangledName, 1);
         if (status == CBC_RESOLUTION_ERROR) {
