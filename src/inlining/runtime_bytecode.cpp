@@ -54,7 +54,6 @@ bool IsSupportedInstruction(const Interpretation::Code& code, const RuntimeInstr
             return RT::B7xrrri32::Decode(reader).xr.imm.STK() != Format::StoreAccessKind::ST_REF;
         case Opcode::LOAD_ADDR:  return RT::B4xri16::Decode(reader).xr.imm.LDK() != Format::LoadAccessKind::LD_REF;
         case Opcode::STORE_ADDR: return RT::B4xri16::Decode(reader).xr.imm.STK() != Format::StoreAccessKind::ST_REF;
-        case Opcode::COPY_FROM_TYPESLOT: return RT::CopyFromTypeSlot::Decode(reader).dst.x.IR() == IReg::IRZ;
         // Calls, allocations, safepoints and exceptional control flow need inline metadata.
         case Opcode::NEWOBJ:
         case Opcode::NEWOBJ_PINNED:
@@ -97,14 +96,11 @@ bool IsSupportedInstruction(const Interpretation::Code& code, const RuntimeInstr
         case Opcode::THROW:
         case Opcode::CATCH:                  return false;
         // Frame operands whose relocation or ABI semantics still need support.
-        case Opcode::STRING_INIT:
-        case Opcode::UNBOX_T:
         case Opcode::STK_PARAM:
         case Opcode::STK_PARAM_F:
         case Opcode::STK_PARAM_S16:
         case Opcode::STK_PARAM_S32:
         case Opcode::LEA_STACK_PARAM: return false;
-        // Runtime helpers or managed barriers, including copies with a dynamic storage kind.
         case Opcode::STORE_GENERIC:
         case Opcode::STORE_GENERIC_1:
         case Opcode::STORE_GENERIC_4:
@@ -114,19 +110,8 @@ bool IsSupportedInstruction(const Interpretation::Code& code, const RuntimeInstr
         case Opcode::IOF:
         case Opcode::IOF_GENERIC:
         case Opcode::ASSIGN_GENERIC:
-        case Opcode::READ_STRUCT_FIELD:
-        case Opcode::WRITE_STRUCT_FIELD:
         case Opcode::CAS_REF:
-        case Opcode::ATOMIC_SWAP_REF:
-        case Opcode::COPY_DERIVED:
-        case Opcode::COPY_DERIVED_GENERIC:
-        case Opcode::COPY_TO_LOCAL:
-        case Opcode::COPY_FROM_LOCAL:
-        case Opcode::COPY_TO_LOCAL_GENERIC:
-        case Opcode::COPY_FROM_LOCAL_GENERIC:
-        case Opcode::COPY_TO_TYPESLOT:
-        case Opcode::COPY_TO_TYPESLOT_GENERIC:
-        case Opcode::COPY_FROM_TYPESLOT_GENERIC: return false;
+        case Opcode::ATOMIC_SWAP_REF: return false;
         case Opcode::HALT:
         case Opcode::OPCODE_NUM:                 return false;
         default:                                 return true;
