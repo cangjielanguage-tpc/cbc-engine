@@ -24,6 +24,7 @@ namespace {
 
 using Interpretation::ExecBytecodeInfo;
 using Interpretation::GCPositionalInfo;
+using Interpretation::InlineFrame;
 using Interpretation::Resource;
 using Interpretation::StackPtrsPositionalInfo;
 
@@ -51,6 +52,7 @@ struct RelocatedMetadata {
     Interpretation::GcInfo gcInfo;
     Interpretation::StackPtrsInfo stackPtrsInfo;
     std::vector<std::pair<uint32_t, uint32_t>> bcPositionsForExceptions;
+    std::vector<InlineFrame> inlineFrames;
     InstructionOffsetsIndex offsetsIndex;
 };
 
@@ -408,6 +410,62 @@ void RelocateMetadataPosition(uint32_t& position, const std::vector<RewrittenCod
     position = *relocated;
 }
 
+void RelocateSourcePositions(
+    std::vector<std::pair<uint32_t, uint32_t>>& positions, const std::vector<RewrittenCodeEdit>& edits, uint32_t base
+)
+{
+    for (auto& entry : positions) {
+        RelocateMetadataPosition(entry.first, edits);
+        entry.first += base;
+    }
+}
+
+void RelocateInlineFrame(InlineFrame& frame, const std::vector<RewrittenCodeEdit>& edits, uint32_t base)
+{
+    RelocateMetadataPosition(frame.begin, edits);
+    RelocateMetadataPosition(frame.end, edits);
+    RelocateMetadataPosition(frame.callerCallEnd, edits);
+    frame.begin += base;
+    frame.end += base;
+    frame.callerCallEnd += base;
+    RelocateSourcePositions(frame.sourcePositions, edits, base);
+}
+
+std::vector<InlineFrame> RelocateInlineFrames(
+    const ExecBytecodeInfo& source,
+    const std::vector<PreparedInlineSite>& sites,
+    const AssembledBytecode& assembled
+)
+{
+    auto frames = source.inlineFrames;
+    for (auto& frame : frames) {
+        RelocateInlineFrame(frame, assembled.edits, 0);
+    }
+    for (size_t i = 0; i < sites.size(); ++i) {
+        const auto& site = sites[i];
+        const auto rootIndex = frames.size();
+        const auto begin = static_cast<uint32_t>(assembled.inlineStarts[i] + site.entryCode.Size());
+        const auto end = static_cast<uint32_t>(begin + site.body.bytecode.Size());
+        auto sourcePositions = site.callee->bcPositionsForExceptions;
+        RelocateSourcePositions(sourcePositions, site.body.edits, begin);
+        frames.push_back(InlineFrame {
+            .begin = begin,
+            .end = end,
+            .callerCallEnd = static_cast<uint32_t>(end + site.restoreCode.Size()),
+            .callee = site.callee->ownerFuh,
+            .parent = std::nullopt,
+            .callerSourcePos = source.FindSourcePosition(site.oldEnd),
+            .sourcePositions = std::move(sourcePositions),
+        });
+        for (auto child : site.callee->inlineFrames) {
+            RelocateInlineFrame(child, site.body.edits, begin);
+            child.parent = child.parent ? rootIndex + 1 + *child.parent : rootIndex;
+            frames.push_back(std::move(child));
+        }
+    }
+    return frames;
+}
+
 std::optional<RelocatedMetadata> RelocateMetadata(
     const ExecBytecodeInfo& source,
     const InlineFramePlan& framePlan,
@@ -464,15 +522,13 @@ std::optional<RelocatedMetadata> RelocateMetadata(
         return lhs.rewrittenPos < rhs.rewrittenPos;
     });
     auto bcPositionsForExceptions = source.bcPositionsForExceptions;
-    for (auto& [rewrittenPosition, originalPosition] : bcPositionsForExceptions) {
-        static_cast<void>(originalPosition);
-        RelocateMetadataPosition(rewrittenPosition, assembled.edits);
-    }
+    RelocateSourcePositions(bcPositionsForExceptions, assembled.edits, 0);
 
     return RelocatedMetadata {
         .gcInfo                   = std::move(gcInfo),
         .stackPtrsInfo            = std::move(stackPtrsInfo),
         .bcPositionsForExceptions = std::move(bcPositionsForExceptions),
+        .inlineFrames             = RelocateInlineFrames(source, sites, assembled),
         .offsetsIndex             = source.offsetsIndex.RelocateRewrittenOffsets(assembled.edits),
     };
 }
@@ -569,6 +625,7 @@ InlineResult Rebuild(const InlinePlan& plan, Memory::Heap& heap)
         .stackPtrsInfo            = std::move(metadata.stackPtrsInfo),
         .offsetsIndex             = std::move(metadata.offsetsIndex),
         .bcPositionsForExceptions = std::move(metadata.bcPositionsForExceptions),
+        .inlineFrames             = std::move(metadata.inlineFrames),
         .version                  = source->version,
         .ownerFuh                 = source->ownerFuh,
     };
