@@ -118,7 +118,7 @@ public:
 private:
     struct ForeignStructCopy {
         Location srcAddr; // location of caller-owned struct
-        ArgTarget ptrLoc; // where the pointer to the callee-owned copy is saved
+        Location ptrLoc;  // where the pointer to the callee-owned copy is saved
         uint32_t size;
         uint32_t dstOffset = 0; // byte offset of the copy from the frame bottom
     };

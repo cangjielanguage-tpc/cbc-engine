@@ -1099,8 +1099,8 @@ TEST_P(StagerTest, PassingAreaBeyondSixteenSlots)
 TEST(RegsAndSlots, AddressLoadsKeepByteOffsetAndStoreWidth)
 {
     RegsAndSlots sink;
-    sink.AssignSlotFromAddr(16, SlotLoc(0), 12, Format::LoadAccessKind::LD_32, 4);
     auto index = 16 * STACK_SLOT_SIZE + 4;
+    sink.AssignSlotFromAddr(index, SlotLoc(0), 12, Format::LoadAccessKind::LD_32);
     EXPECT_EQ(sink.paramBytes[index], Cell::Load(StValue(0), 12, Format::LoadAccessKind::LD_32));
     EXPECT_EQ(sink.storeKinds[index], static_cast<uint8_t>(Format::StoreAccessKind::ST_32));
     EXPECT_TRUE(sink.writtenBytes[index + 3]);
@@ -1111,8 +1111,8 @@ TEST(RegsAndSlots, AddressLoadsKeepByteOffsetAndStoreWidth)
 TEST(RegsAndSlots, OverlappingWritesAreDetected)
 {
     RegsAndSlots sink;
-    sink.AssignSlotFromIReg(0, IReg::IR1, Format::StoreAccessKind::ST_64, 0);
-    sink.AssignSlotFromFReg(0, FReg::FR0, Format::StoreAccessKind::ST_F32, 4);
+    sink.AssignSlotFromIReg(0, IReg::IR1, Format::StoreAccessKind::ST_64);
+    sink.AssignSlotFromFReg(4, FReg::FR0, Format::StoreAccessKind::ST_F32);
     EXPECT_TRUE(sink.overlappingWrites);
 }
 

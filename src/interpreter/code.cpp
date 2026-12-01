@@ -66,8 +66,8 @@ AbiInfo BuildAbiInfo(Engine::Session& session, Engine::Term signature, AbiInfoFl
     for (auto arg : Cbc::ManagedArgSequence(callSig, { flags.isSRet, flags.hasOuterTi, flags.abiKind }, false)) {
         auto target = arg.role == Cbc::ManagedArg::Role::Sret ? abi.ConsumeSret() : abi.Consume(arg.kind);
         if (arg.role == Cbc::ManagedArg::Role::Derived) {
-            ASSERT(target.loc.Kind() == Cbc::Location::IREG);
-            derivedPairs |= (1u << target.loc.IRegIdx());
+            ASSERT(target.Kind() == Cbc::Location::IREG);
+            derivedPairs |= (1u << target.IRegIdx());
         }
     }
 

@@ -90,28 +90,28 @@ struct TestAbiBuilder {
     Location Consume(Location loc, CbcTypeKind kind)
     {
         auto target = assigner.Consume(kind);
-        moves.AddMove(target, loc);
-        track(target.loc, kind);
-        return target.loc;
+        moves.AddMove(target, loc, kind);
+        track(target, kind);
+        return target;
     }
 
     Location ConsumeSret(Location loc)
     {
         auto target = assigner.ConsumeSret();
-        moves.AddMove(target, loc);
-        track(target.loc, CbcTypeKind::REC);
-        return target.loc;
+        moves.AddMove(target, loc, CbcTypeKind::REC);
+        track(target, CbcTypeKind::REC);
+        return target;
     }
 
     Location ConsumeReceiverMut(Location loc0, Location loc1)
     {
         auto t0 = assigner.Consume(CbcTypeKind::I64);
         auto t1 = assigner.Consume(CbcTypeKind::REF);
-        moves.AddMove(t0, loc0);
-        moves.AddMove(t1, loc1);
-        track(t0.loc, CbcTypeKind::I64);
-        track(t1.loc, CbcTypeKind::REF);
-        return t0.loc;
+        moves.AddMove(t0, loc0, CbcTypeKind::I64);
+        moves.AddMove(t1, loc1, CbcTypeKind::REF);
+        track(t0, CbcTypeKind::I64);
+        track(t1, CbcTypeKind::REF);
+        return t0;
     }
 
     template <typename ArgType> Location Consume(ArgType arg, Location loc)

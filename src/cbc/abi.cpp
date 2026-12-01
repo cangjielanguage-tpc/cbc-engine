@@ -23,46 +23,39 @@ static uint32_t StackArgSize(CbcTypeKind kind, bool compact)
     }
 }
 
-ArgTarget AbiAssigner::StackArg(CbcTypeKind kind, uint32_t width)
-{
-    int offset  = AlignStackCursor(width);
-    stackBytes += static_cast<int>(width);
-    auto storeKind  = kind == CbcTypeKind::REC || kind == CbcTypeKind::REF ? CbcTypeKind::U64 : kind;
-    return ArgTarget::Stack(offset / STACK_SLOT_SIZE, Stk(storeKind), static_cast<uint32_t>(offset % STACK_SLOT_SIZE));
-}
-
 int AbiAssigner::AlignStackCursor(uint32_t align)
 {
     stackBytes = static_cast<int>(MathUtils::AlignUp(static_cast<uint32_t>(stackBytes), align));
     return stackBytes;
 }
 
-ArgTarget AbiAssigner::Consume(CbcTypeKind kind)
+Location AbiAssigner::Consume(CbcTypeKind kind)
 {
     if (IsFloat(kind) && fargIdx < desc.fregHeadArea.Size()) {
-        return ArgTarget::Reg(Location::FReg(desc.fregHeadArea[fargIdx++]));
+        return Location::FReg(desc.fregHeadArea[fargIdx++]);
     }
     if (!IsFloat(kind) && iargIdx < desc.iregHeadArea.Size()) {
-        return ArgTarget::Reg(Location::IReg(desc.iregHeadArea[iargIdx++]));
+        return Location::IReg(desc.iregHeadArea[iargIdx++]);
     }
-    return StackArg(kind, StackArgSize(kind, desc.compactStackSlots));
+    auto size = StackArgSize(kind, desc.compactStackSlots);
+    return Location::Stack(ConsumeStackBytes(size, size));
 }
 
-ArgTarget AbiAssigner::ConsumeVarArg(CbcTypeKind kind)
+Location AbiAssigner::ConsumeVarArg(CbcTypeKind kind)
 {
     if (desc.onlyOnStackVarargs) {
         // Varargs always occupy a whole slot, never compacted.
-        return StackArg(kind, STACK_SLOT_SIZE);
+        return Location::Stack(ConsumeStackBytes(STACK_SLOT_SIZE, STACK_SLOT_SIZE));
     }
     return Consume(kind);
 }
 
-ArgTarget AbiAssigner::ConsumeSret()
+Location AbiAssigner::ConsumeSret()
 {
     if (desc.sretShifts) {
         return Consume(CbcTypeKind::REC);
     }
-    return ArgTarget::Reg(Location::IReg(static_cast<IReg::Value>(desc.sretIrIdx)));
+    return Location::IReg(static_cast<IReg::Value>(desc.sretIrIdx));
 }
 
 } // namespace Cbc
