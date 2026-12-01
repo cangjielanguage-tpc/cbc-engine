@@ -401,6 +401,8 @@ bool AppendInlineStatePoints(
                 return lhs.idx == rhs.idx;
             });
             stackPtrs.Resize(end - stackPtrs.begin());
+        }
+        if (hasCalleeStackMap || !stackPtrs.Empty()) {
             stackPtrsInfo.positionalInfo.PushBack(StackPtrsPositionalInfo { map.rewrittenPos, std::move(stackPtrs) });
         }
         gcInfo.positionalInfo.PushBack(std::move(map));
