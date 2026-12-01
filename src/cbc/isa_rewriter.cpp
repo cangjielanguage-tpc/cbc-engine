@@ -14,6 +14,7 @@
 #include "engine/image/flags.h"
 #include "engine/resolving_output.h"
 #include "engine/terms.h"
+#include "engine/typeinfo_manager.h"
 #include "interpreter/code.h"
 #include "interpreter/function_handle.h"
 #include "interpreter/interpretation_loop.h"
@@ -30,6 +31,7 @@
 #include "utils/span.h"
 #include "utils/vector.h"
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -2074,10 +2076,27 @@ public:
         size_t size = str.size();
         auto mem    = std::malloc(sizeof(Interpretation::StringStorage) + size + 1);
         if (!mem) {
-            FATAL("out of memory"); // FIXME: rewrite to throwing stub
+            Fail("out of memory on string literal allocation");
+            return;
         }
 
-        auto storage = new (mem) Interpretation::StringStorage { RTSupport::MetaInfo::ByteArrayTypeInfo(), size };
+        auto ti = [&]() {
+            // Lazily computed once, the computation is guaranteed to be idempotent.
+            static std::atomic<RTSupport::TypeInfo> cache;
+            if (auto res = cache.load(std::memory_order_acquire); res.Raw() != nullptr) {
+                return RTSupport::TypeInfo(res);
+            }
+
+            Engine::Term typeByte = Engine::Term::Predefined(Engine::TermKind::U8);
+            auto typeByteArray = Engine::TermManager::NewTermWithId(session, Engine::TagTermId(Engine::TermKind::CANGJIE_ARRAY), true, Utils::Span(&typeByte, 1));
+            auto& manager = Engine::TypeInfoManager::Of(session);
+
+            auto result = *manager.AcquireTypeInfo(session, typeByteArray);
+            cache.store(result, std::memory_order_release);
+            return result;
+        }();
+
+        auto storage = new (mem) Interpretation::StringStorage { ti, size };
         std::memcpy(storage->string, str.data(), size);
         storage->string[size] = 0;
         emit.StringLit(storage, TypedSlotOffset(ts));

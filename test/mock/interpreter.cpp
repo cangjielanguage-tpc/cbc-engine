@@ -287,7 +287,6 @@ MockInterfaceDispatch& InterfaceDispatchMock()
 void InitializeMockInterpreter()
 {
     using namespace Interpretation;
-    Engine::InitEnvOptions();
     InterfaceDispatchMock() = {};
     auto i2call = reinterpret_cast<Interpretation::I2Call>(&Interpretation::InterpreterI2CallTest);
 }

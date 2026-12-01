@@ -18,7 +18,6 @@ class CbcDisasmTest : public testing::Test {
     void SetUp() override
     {
         heap.Reset();
-        Engine::InitEnvOptions();
     }
 
     void TearDown() override {}

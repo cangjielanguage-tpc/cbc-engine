@@ -222,7 +222,7 @@ namespace {
 
 CbcStatus SetTableOption(std::string_view key, std::string_view value)
 {
-    switch (Engine::g_table.Set(key, value)) {
+    switch (Options::SetOption(Engine::g_tables, key, value)) {
         case Options::Table::Status::OK:
             return CBC_OK;
         case Options::Table::Status::INVALID_OPTION:

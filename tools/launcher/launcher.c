@@ -231,8 +231,18 @@ static void load_stdlibs(void) {
 /// Loads CBC inputs and initializes the runtime in the order required by the
 /// engine C-API (see `cbc_engine.h`).
 static int start_with_engine(int arg_count) {
+    CbcStatus status;
+    if (g_cbc_only_builtins) {
+        char const* cbc_only = "ti.cbc.only";
+        status = engine_set_kv_option(cbc_only, "true");
+        if (status != CBC_OK) {
+            fprintf(stderr, "Failed to initialize %s option: %d\n", cbc_only, status);
+            return -1;
+        }
+    }
+
     CbcDlsym resolver;
-    CbcStatus status = engine_preset_in_executable_resolver(&resolver);
+    status = engine_preset_in_executable_resolver(&resolver);
     if (status != CBC_OK) {
         fprintf(stderr, "Cannot create the executable symbol resolver: %d\n", status);
         return -1;
@@ -259,6 +269,9 @@ static int start_with_engine(int arg_count) {
     }
 
     if (g_cbc_only_builtins) {
+        if (dlopen(LIB("stdFFI"), RTLD_GLOBAL | RTLD_LAZY) == NULL) {
+            fprintf(stderr, "Warning: cannot load %s: %s\n", LIB("stdFFI"), dlerror());
+        }
         status = engine_preset_cbc_builtins();
     } else {
         load_stdlibs();

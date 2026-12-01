@@ -17,6 +17,8 @@ struct TypeInfoManager : public Engine::TypeInfoManager {
     /// Register partially initialized typeInfo to allow recursive queries during typeinfo creation.
     virtual void RegisterPartial(Engine::GlobalTerm term, TypeInfo typeInfo) = 0;
 
+    virtual void RegisterUUID(Engine::GlobalTerm term, RTSupport::TypeInfoUUID uuid) = 0;
+
 private:
     Utils::Vector<Fixup> fixups;
 };
