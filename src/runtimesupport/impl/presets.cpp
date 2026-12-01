@@ -77,10 +77,13 @@ CBC_EXPORT CbcStatus engine_preset_cbc_builtins(void)
         void** slot;
         char const* label;
     };
+    // CBC image method tables are keyed by the mangled method name (the same
+    // convention `engine_preset_cjnative_builtins` uses for the thrower), so
+    // the queries must use the linkage names, not the source names.
     const BuiltinQuery queries[] = {
-        {"$P$cangjie.runtime.cbcengine.helper", "throwImplicitException", &builtins.implicitThrower.code, "implicit exception thrower"},
-        {"std.core:Future", "execute", &builtins.futureExecute.code, "Future.execute"},
-        {"std.core:Thread", "setRuntimeCJThreadHandle", &builtins.setRuntimeCJThreadHandle.code, "Thread.setRuntimeCJThreadHandle"},
+        {"$P$cangjie.runtime.cbcengine.helper", "_CN32cangjie.runtime.cbcengine.helper22throwImplicitExceptionHl", &builtins.implicitThrower.code, "implicit exception thrower"},
+        {"std.core:Future", "_CNat6FutureIG_E7executeHv", &builtins.futureExecute.code, "Future.execute"},
+        {"std.core:Thread", "_CNat6Thread24setRuntimeCJThreadHandleHPu", &builtins.setRuntimeCJThreadHandle.code, "Thread.setRuntimeCJThreadHandle"},
     };
 
     for (auto const& query : queries) {
