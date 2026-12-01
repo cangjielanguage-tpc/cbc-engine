@@ -9,6 +9,11 @@ using namespace Cbc;
 
 namespace {
 
+struct ManagedCallSignature {
+    Utils::Span<const CbcTypeKind> params;
+    int funcVarCount = 0;
+};
+
 static AbiAssigner::PlatformDescription DescriptionFor(Platform p)
 {
     switch (p) {
@@ -23,6 +28,46 @@ struct StagerTest : public testing::TestWithParam<Platform> {
     AbiAssigner::PlatformDescription desc = DescriptionFor(GetParam());
     RegsAndSlots sink;
     CallStager stager { sink, desc };
+
+    StagingResult StageManaged(
+        Utils::Span<const Location> args,
+        const CallAbiFlags& flags,
+        const ManagedCallSignature& sig,
+        Location* outerTiLoc = nullptr,
+        Location* thisTiLoc  = nullptr,
+        bool genericParams   = false
+    )
+    {
+        StagingResult result;
+        auto consume = [&](ManagedArgRole role, CbcTypeKind kind, Location target) {
+            if (role == ManagedArgRole::Derived)
+                result.derived = target.IRegIdx();
+            if (role == ManagedArgRole::OuterTi && outerTiLoc)
+                *outerTiLoc = target;
+            if (role == ManagedArgRole::ThisTi && thisTiLoc)
+                *thisTiLoc = target;
+            if (target.Kind() == Location::SLOT) {
+                if (kind == CbcTypeKind::REF)
+                    result.paramRefSlots.PushBack(target.SlotIdx());
+                if (kind == CbcTypeKind::REC)
+                    result.paramRecSlots.PushBack(target.SlotIdx());
+            }
+        };
+        auto stackBytes = stager.StageManaged(args, flags, sig.params, sig.funcVarCount, genericParams, consume);
+        result.ok       = stackBytes.has_value();
+        if (result.ok)
+            result.maxParamPassingSize = *stackBytes;
+        else
+            result.failure = "Managed staging failed";
+        return result;
+    }
+
+    Utils::Vector<TailParamInfo> ComputeTailParams(
+        const ManagedCallSignature& sig, const CallAbiFlags& flags, const AbiAssigner::PlatformDescription& platform
+    )
+    {
+        return Cbc::ComputeTailParams(sig.params, sig.funcVarCount, flags, platform);
+    }
 
     void TearDown() override { EXPECT_FALSE(sink.overlappingWrites); }
 
@@ -83,7 +128,7 @@ TEST_P(StagerTest, MixedIntAndFloatArgsKeepIndependentCounters)
     Utils::Vector<Location> args { IRegLoc(7), FRegLoc(2), IRegLoc(8), FRegLoc(3) };
 
     RecordArgs(args);
-    auto result = stager.StageManaged(args, StaticFlags(), sig);
+    auto result = StageManaged(args, StaticFlags(), sig);
 
     ASSERT_TRUE(result.ok) << result.failure;
     ExpectPlaced(0, IRegLoc(1));
@@ -103,7 +148,7 @@ TEST_P(StagerTest, IntArgsOverflowToSuccessiveStackSlots)
 
     ManagedCallSignature sig { params, 0 };
     RecordArgs(args);
-    auto result = stager.StageManaged(args, StaticFlags(), sig);
+    auto result = StageManaged(args, StaticFlags(), sig);
 
     ASSERT_TRUE(result.ok) << result.failure;
     int regs = IntRegCount();
@@ -126,7 +171,7 @@ TEST_P(StagerTest, FloatArgsOverflowToStackSlots)
 
     ManagedCallSignature sig { params, 0 };
     RecordArgs(args);
-    auto result = stager.StageManaged(args, StaticFlags(), sig);
+    auto result = StageManaged(args, StaticFlags(), sig);
 
     ASSERT_TRUE(result.ok) << result.failure;
     int regs = FloatRegCount();
@@ -143,7 +188,7 @@ TEST_P(StagerTest, ArgumentFromUntypedSlotLandsInRegister)
     Utils::Vector<Location> args { SlotLoc(2) };
 
     RecordArgs(args);
-    auto result = stager.StageManaged(args, StaticFlags(), sig);
+    auto result = StageManaged(args, StaticFlags(), sig);
 
     ASSERT_TRUE(result.ok) << result.failure;
     ExpectPlaced(0, IRegLoc(1));
@@ -156,7 +201,7 @@ TEST_P(StagerTest, SwappedArgumentsAreNotClobbered)
     Utils::Vector<Location> args { IRegLoc(2), IRegLoc(1) };
 
     RecordArgs(args);
-    auto result = stager.StageManaged(args, StaticFlags(), sig);
+    auto result = StageManaged(args, StaticFlags(), sig);
 
     ASSERT_TRUE(result.ok) << result.failure;
     ExpectPlaced(0, IRegLoc(1));
@@ -170,7 +215,7 @@ TEST_P(StagerTest, RotatedArgumentsAreNotClobbered)
     Utils::Vector<Location> args { IRegLoc(2), IRegLoc(3), IRegLoc(1) };
 
     RecordArgs(args);
-    auto result = stager.StageManaged(args, StaticFlags(), sig);
+    auto result = StageManaged(args, StaticFlags(), sig);
 
     ASSERT_TRUE(result.ok) << result.failure;
     ExpectPlaced(0, IRegLoc(1));
@@ -188,7 +233,7 @@ TEST_P(StagerTest, RefArgOnStackIsReportedAsParamRefSlot)
     }
 
     ManagedCallSignature sig { params, 0 };
-    auto result = stager.StageManaged(args, StaticFlags(), sig);
+    auto result = StageManaged(args, StaticFlags(), sig);
 
     ASSERT_TRUE(result.ok) << result.failure;
     ASSERT_EQ(result.paramRefSlots.Size(), 1u);
@@ -206,7 +251,7 @@ TEST_P(StagerTest, RecArgOnStackIsReportedAsParamRecSlot)
     }
 
     ManagedCallSignature sig { params, 0 };
-    auto result = stager.StageManaged(args, StaticFlags(), sig);
+    auto result = StageManaged(args, StaticFlags(), sig);
 
     ASSERT_TRUE(result.ok) << result.failure;
     ASSERT_EQ(result.paramRecSlots.Size(), 1u);
@@ -222,7 +267,7 @@ TEST_P(StagerTest, MutReceiverStagesDerivedBasePair)
 
     RecordArgs(args);
     CallAbiFlags flags { false, false, Image::MethodAbiKind::MUT };
-    auto result = stager.StageManaged(args, flags, sig);
+    auto result = StageManaged(args, flags, sig);
 
     ASSERT_TRUE(result.ok) << result.failure;
     ExpectPlaced(0, IRegLoc(1));
@@ -242,7 +287,7 @@ TEST_P(StagerTest, OuterTiAndThisTiLocationsAreReported)
     Location outerTiLoc = Location::Nil();
     Location thisTiLoc  = Location::Nil();
     CallAbiFlags flags { false, true, Image::MethodAbiKind::HAS_THIS_TI };
-    auto result = stager.StageManaged(args, flags, sig, &outerTiLoc, &thisTiLoc);
+    auto result = StageManaged(args, flags, sig, &outerTiLoc, &thisTiLoc);
 
     ASSERT_TRUE(result.ok) << result.failure;
     EXPECT_EQ(outerTiLoc, IRegLoc(2));
@@ -258,7 +303,7 @@ TEST_P(StagerTest, ManagedArgCountMismatchFails)
     ManagedCallSignature sig { params, 0 };
     Utils::Vector<Location> args { IRegLoc(3) };
 
-    auto result = stager.StageManaged(args, StaticFlags(), sig);
+    auto result = StageManaged(args, StaticFlags(), sig);
 
     EXPECT_FALSE(result.ok);
     EXPECT_FALSE(result.failure.empty());
@@ -561,10 +606,10 @@ TEST_P(StagerTest, ForeignIndirectReturnUsesSretLocation)
 
 TEST_P(StagerTest, HiddenTypeInfosSpillAfterExplicitParameters)
 {
-    ManagedCallSignature sig;
+    Utils::Vector<CbcTypeKind> params;
     Utils::Vector<Location> args;
     for (int i = 0; i < IntRegCount(); i++) {
-        sig.params.PushBack(CbcTypeKind::I64);
+        params.PushBack(CbcTypeKind::I64);
         args.PushBack(SlotLoc(i));
     }
     args.PushBack(IRegLoc(11));
@@ -573,7 +618,8 @@ TEST_P(StagerTest, HiddenTypeInfosSpillAfterExplicitParameters)
     Location outerTi = Location::Nil();
     Location thisTi  = Location::Nil();
 
-    auto result = stager.StageManaged(args, { false, true, Image::MethodAbiKind::HAS_THIS_TI }, sig, &outerTi, &thisTi);
+    ManagedCallSignature sig { params, 0 };
+    auto result = StageManaged(args, { false, true, Image::MethodAbiKind::HAS_THIS_TI }, sig, &outerTi, &thisTi);
 
     ASSERT_TRUE(result.ok) << result.failure;
     EXPECT_EQ(outerTi, SlotLoc(0));
@@ -678,7 +724,7 @@ TEST_P(StagerTest, ManagedSRetOccupiesDedicatedOrShiftedSlot)
     Utils::Vector<Location> args { SlotLoc(4), IRegLoc(3) };
 
     RecordArgs(args);
-    auto result = stager.StageManaged(args, { true, false, Image::MethodAbiKind::STATIC }, sig);
+    auto result = StageManaged(args, { true, false, Image::MethodAbiKind::STATIC }, sig);
 
     ASSERT_TRUE(result.ok) << result.failure;
     switch (GetParam()) {
@@ -720,7 +766,7 @@ TEST_P(StagerTest, PrimReceiverTakesIntegerRegister)
     Utils::Vector<Location> args { IRegLoc(5), IRegLoc(6) };
 
     RecordArgs(args);
-    auto result = stager.StageManaged(args, { false, false, Image::MethodAbiKind::PRIM_RECEIVER }, sig);
+    auto result = StageManaged(args, { false, false, Image::MethodAbiKind::PRIM_RECEIVER }, sig);
 
     ASSERT_TRUE(result.ok) << result.failure;
     ExpectPlaced(0, IRegLoc(1));
@@ -734,7 +780,7 @@ TEST_P(StagerTest, FPrimReceiverTakesFloatRegister)
     Utils::Vector<Location> args { FRegLoc(5), IRegLoc(6) };
 
     RecordArgs(args);
-    auto result = stager.StageManaged(args, { false, false, Image::MethodAbiKind::FPRIM_RECEIVER }, sig);
+    auto result = StageManaged(args, { false, false, Image::MethodAbiKind::FPRIM_RECEIVER }, sig);
 
     ASSERT_TRUE(result.ok) << result.failure;
     ExpectPlaced(0, FRegLoc(0));
@@ -748,7 +794,7 @@ TEST_P(StagerTest, RecReceiverTakesIntegerRegister)
     Utils::Vector<Location> args { IRegLoc(5), IRegLoc(6) };
 
     RecordArgs(args);
-    auto result = stager.StageManaged(args, { false, false, Image::MethodAbiKind::REC_RECEIVER }, sig);
+    auto result = StageManaged(args, { false, false, Image::MethodAbiKind::REC_RECEIVER }, sig);
 
     ASSERT_TRUE(result.ok) << result.failure;
     ExpectPlaced(0, IRegLoc(1));
@@ -763,7 +809,7 @@ TEST_P(StagerTest, FuncTypeVariablesTakeIntegerRegisters)
     Utils::Vector<Location> args { IRegLoc(3), IRegLoc(4), IRegLoc(5) };
 
     RecordArgs(args);
-    auto result = stager.StageManaged(args, StaticFlags(), sig);
+    auto result = StageManaged(args, StaticFlags(), sig);
 
     ASSERT_TRUE(result.ok) << result.failure;
     ExpectPlaced(0, IRegLoc(1));
@@ -786,7 +832,7 @@ TEST_P(StagerTest, FuncTypeVariablesOverflowToStackAfterParams)
 
     ManagedCallSignature sig { params, 2 };
     RecordArgs(args);
-    auto result = stager.StageManaged(args, StaticFlags(), sig);
+    auto result = StageManaged(args, StaticFlags(), sig);
 
     ASSERT_TRUE(result.ok) << result.failure;
     ExpectStack(0, Format::StoreAccessKind::ST_64, Cell::Move(argValues[regs]));
@@ -803,7 +849,7 @@ TEST_P(StagerTest, GenericParamsIgnoreDeclaredKindsAndPassReferences)
     Utils::Vector<Location> args { IRegLoc(3), IRegLoc(4), IRegLoc(5), IRegLoc(6) };
 
     RecordArgs(args);
-    auto result = stager.StageManaged(
+    auto result = StageManaged(
         args, { false, true, Image::MethodAbiKind::REF_RECEIVER }, sig, nullptr, nullptr, /*genericParams=*/true
     );
 
@@ -820,7 +866,7 @@ TEST_P(StagerTest, MutReceiverWithSRet)
     Utils::Vector<Location> args { SlotLoc(4), IRegLoc(5), IRegLoc(6), IRegLoc(7) };
 
     RecordArgs(args);
-    auto result = stager.StageManaged(args, { true, false, Image::MethodAbiKind::MUT }, sig);
+    auto result = StageManaged(args, { true, false, Image::MethodAbiKind::MUT }, sig);
 
     ASSERT_TRUE(result.ok) << result.failure;
     ASSERT_TRUE(result.derived.has_value());
@@ -861,7 +907,7 @@ TEST_P(StagerTest, CompactSlotsFitSmallArgs)
 
     ManagedCallSignature sig { params, 0 };
     RecordArgs(args);
-    auto result = stager.StageManaged(args, StaticFlags(), sig);
+    auto result = StageManaged(args, StaticFlags(), sig);
 
     ASSERT_TRUE(result.ok) << result.failure;
     for (uint32_t i = 0; i < 4; i++) {
@@ -893,7 +939,7 @@ TEST_P(StagerTest, CompactSlotsPackMixedWidths)
 
     ManagedCallSignature sig { params, 0 };
     RecordArgs(args);
-    auto result = stager.StageManaged(args, StaticFlags(), sig);
+    auto result = StageManaged(args, StaticFlags(), sig);
 
     ASSERT_TRUE(result.ok) << result.failure;
     uint32_t darwinOffsets[]        = { 0, 1, 4, 8, 10 };
@@ -952,7 +998,7 @@ TEST_P(StagerTest, CompactSlotsRespectNaturalAlignment)
 
     ManagedCallSignature sig { params, 0 };
     RecordArgs(args);
-    auto result = stager.StageManaged(args, StaticFlags(), sig);
+    auto result = StageManaged(args, StaticFlags(), sig);
 
     ASSERT_TRUE(result.ok) << result.failure;
     EXPECT_EQ(result.maxParamPassingSize, 2 * Cbc::STACK_SLOT_SIZE);
@@ -1058,7 +1104,7 @@ TEST_P(StagerTest, TailParamsMatchManagedStaging)
 
     ManagedCallSignature sig { params, 0 };
     RecordArgs(args);
-    auto result = stager.StageManaged(args, StaticFlags(), sig);
+    auto result = StageManaged(args, StaticFlags(), sig);
     ASSERT_TRUE(result.ok) << result.failure;
 
     auto tail = ComputeTailParams(sig, StaticFlags(), desc);
@@ -1079,15 +1125,16 @@ TEST_P(StagerTest, TailParamsMatchManagedStaging)
 
 TEST_P(StagerTest, PassingAreaBeyondSixteenSlots)
 {
-    ManagedCallSignature sig;
+    Utils::Vector<CbcTypeKind> params;
     Utils::Vector<Location> args;
     for (int i = 0; i < IntRegCount() + 20; i++) {
-        sig.params.PushBack(CbcTypeKind::I64);
+        params.PushBack(CbcTypeKind::I64);
         args.PushBack(SlotLoc(i));
     }
     RecordArgs(args);
 
-    auto result = stager.StageManaged(args, StaticFlags(), sig);
+    ManagedCallSignature sig { params, 0 };
+    auto result = StageManaged(args, StaticFlags(), sig);
 
     ASSERT_TRUE(result.ok) << result.failure;
     EXPECT_EQ(result.maxParamPassingSize, 20u * STACK_SLOT_SIZE);

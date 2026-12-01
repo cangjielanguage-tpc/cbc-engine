@@ -15,108 +15,19 @@ using LDK = Format::LoadAccessKind;
 
 StagingResult CallStager::Fail(std::string&& msg) { return { .ok = false, .failure = std::move(msg) }; }
 
-Utils::Vector<ManagedArg> ManagedArgSequence(
-    const ManagedCallSignature& sig, const CallAbiFlags& flags, bool genericParams
-)
+size_t ManagedArgCount(size_t paramCount, int funcVarCount, const CallAbiFlags& flags)
 {
-    Utils::Vector<ManagedArg> seq;
-    seq.Reserve(sig.params.Size() + 5);
-    if (flags.isSRet) {
-        seq.PushBack({ CbcTypeKind::REC, ManagedArg::Role::Sret });
-    }
+    size_t count = paramCount + funcVarCount + flags.isSRet + flags.hasOuterTi;
     switch (flags.abiKind) {
-        case Image::MethodAbiKind::MUT:
-            seq.PushBack({ CbcTypeKind::I64, ManagedArg::Role::Derived });
-            seq.PushBack({ CbcTypeKind::REF, ManagedArg::Role::Receiver });
-            break;
-        case Image::MethodAbiKind::REF_RECEIVER:  seq.PushBack({ CbcTypeKind::REF, ManagedArg::Role::Receiver }); break;
-        case Image::MethodAbiKind::PRIM_RECEIVER: seq.PushBack({ CbcTypeKind::I64, ManagedArg::Role::Receiver }); break;
+        case Image::MethodAbiKind::MUT:            count += 2; break;
+        case Image::MethodAbiKind::REF_RECEIVER:
+        case Image::MethodAbiKind::PRIM_RECEIVER:
         case Image::MethodAbiKind::FPRIM_RECEIVER:
-            seq.PushBack({ CbcTypeKind::F64, ManagedArg::Role::Receiver });
-            break;
-        case Image::MethodAbiKind::REC_RECEIVER: seq.PushBack({ CbcTypeKind::REC, ManagedArg::Role::Receiver }); break;
-        case Image::MethodAbiKind::STATIC:
-        case Image::MethodAbiKind::HAS_THIS_TI:  break;
+        case Image::MethodAbiKind::REC_RECEIVER:
+        case Image::MethodAbiKind::HAS_THIS_TI:    count++; break;
+        case Image::MethodAbiKind::STATIC:         break;
     }
-    for (auto param : sig.params) {
-        // call.closure.g passes every parameter boxed, whatever the signature says.
-        seq.PushBack({ genericParams ? CbcTypeKind::REF : param, ManagedArg::Role::Param });
-    }
-    for (int i = 0; i < sig.funcVarCount; i++) {
-        seq.PushBack({ CbcTypeKind::I64, ManagedArg::Role::FuncVar });
-    }
-    if (flags.hasOuterTi) {
-        seq.PushBack({ CbcTypeKind::I64, ManagedArg::Role::OuterTi });
-    }
-    if (flags.abiKind == Image::MethodAbiKind::HAS_THIS_TI) {
-        seq.PushBack({ CbcTypeKind::I64, ManagedArg::Role::ThisTi });
-    }
-    return seq;
-}
-
-StagingResult CallStager::StageManaged(
-    Utils::Span<const Location> args,
-    const CallAbiFlags& flags,
-    const ManagedCallSignature& sig,
-    Location* outerTiLoc,
-    Location* thisTiLoc,
-    bool genericParams
-)
-{
-    StagingResult result;
-    auto seq = ManagedArgSequence(sig, flags, genericParams);
-    if (seq.Size() != args.Size()) {
-        Stream::StringBuffer buf;
-        buf.PrintLn(
-            "Expected = {}. Actual = {}. ps = {}, ftvs = {}, sret = {}, outerti = {}, abi_kind = {}",
-            seq.Size(),
-            args.Size(),
-            sig.params.Size(),
-            sig.funcVarCount,
-            flags.isSRet,
-            flags.hasOuterTi,
-            flags.abiKind
-        );
-        return Fail(buf.ToString());
-    }
-
-    MoveResolver moves;
-    TrackedAbiAssigner abi(desc, [&](Location target, CbcTypeKind kind) {
-        if (target.Kind() == Location::SLOT) {
-            if (kind == CbcTypeKind::REF)
-                result.paramRefSlots.PushBack(target.SlotIdx());
-            if (kind == CbcTypeKind::REC)
-                result.paramRecSlots.PushBack(target.SlotIdx());
-        }
-    });
-
-    int idx = 0;
-    for (auto arg : seq) {
-        auto target = arg.role == ManagedArg::Role::Sret ? abi.ConsumeSret() : abi.Consume(arg.kind);
-        moves.AddMove(target, args[idx++], arg.kind);
-        switch (arg.role) {
-            case ManagedArg::Role::Derived:
-                ASSERT(target.Kind() == Location::IREG);
-                result.derived = target.IRegIdx();
-                break;
-            case ManagedArg::Role::OuterTi:
-                if (outerTiLoc)
-                    *outerTiLoc = target;
-                break;
-            case ManagedArg::Role::ThisTi:
-                if (thisTiLoc)
-                    *thisTiLoc = target;
-                break;
-            default: break;
-        }
-    }
-
-    if (!moves.Resolve(moveEmitter)) {
-        return Fail("Register kind mismatch");
-    }
-
-    result.maxParamPassingSize = std::max(result.maxParamPassingSize, static_cast<uint32_t>(abi.MaxStackBytes()));
-    return result;
+    return count;
 }
 
 bool CallStager::CheckForeignArgCount(
@@ -321,26 +232,6 @@ ForeignStagingResult CallStager::StageForeign(
     return staging;
 }
 
-ManagedCallSignature MakeManagedCallSignature(Engine::Term signature)
-{
-    ManagedCallSignature info;
-    uint32_t paramCount = signature.GetLength() - 1; // skip ret type
-    info.params.Reserve(paramCount);
-    for (uint32_t i = 0; i < paramCount; i++) {
-        info.params.PushBack(ArgTypeTraits<Engine::Term> {}.Kind(signature.Subterm(i)));
-    }
-    return info;
-}
-
-ManagedCallSignature MakeManagedCallSignature(const Resolution::MethodSignature& sig)
-{
-    ASSERT(!sig.isVarArg);
-
-    ManagedCallSignature info = MakeManagedCallSignature(sig.term);
-    info.funcVarCount         = sig.tvars.GetLength();
-    return info;
-}
-
 std::optional<ForeignCallSignature> MakeForeignCallSignature(
     Resolution::Resolver& resolver, const Resolution::MethodSignature& sig
 )
@@ -386,36 +277,6 @@ std::optional<ForeignCallSignature> MakeForeignCallSignature(
         info.retSize = *size;
     }
     return info;
-}
-
-/// Load kind of one tail parameter. Records cross the boundary as pointers to
-/// the caller-owned copy, so they load as raw words.
-static Format::LoadAccessKind TailLoadKind(CbcTypeKind kind)
-{
-    if (kind == CbcTypeKind::REC) {
-        return Format::LoadAccessKind::LD_64;
-    }
-    return Ldk(kind);
-}
-
-Utils::Vector<TailParamInfo> ComputeTailParams(
-    const ManagedCallSignature& sig, const CallAbiFlags& flags, const AbiAssigner::PlatformDescription& desc
-)
-{
-    Utils::Vector<TailParamInfo> tail;
-    AbiAssigner abi(desc);
-
-    for (auto arg : ManagedArgSequence(sig, flags, false)) {
-        auto target = arg.role == ManagedArg::Role::Sret ? abi.ConsumeSret() : abi.Consume(arg.kind);
-        if (target.Kind() != Location::SLOT) {
-            continue;
-        }
-        tail.PushBack(TailParamInfo {
-            .offset = target.StackOffset(),
-            .ldk    = TailLoadKind(arg.kind),
-        });
-    }
-    return tail;
 }
 
 } // namespace Cbc

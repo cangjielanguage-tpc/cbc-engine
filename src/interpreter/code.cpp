@@ -61,15 +61,21 @@ AbiInfo BuildAbiInfo(Engine::Session& session, Engine::Term signature, AbiInfoFl
         }
     });
 
-    auto callSig         = Cbc::MakeManagedCallSignature(signature);
-    callSig.funcVarCount = flags.funcVars;
-    for (auto arg : Cbc::ManagedArgSequence(callSig, { flags.isSRet, flags.hasOuterTi, flags.abiKind }, false)) {
-        auto target = arg.role == Cbc::ManagedArg::Role::Sret ? abi.ConsumeSret() : abi.Consume(arg.kind);
-        if (arg.role == Cbc::ManagedArg::Role::Derived) {
+    auto visit = [&](Cbc::ManagedArgRole role, Cbc::CbcTypeKind kind) {
+        auto target = role == Cbc::ManagedArgRole::Sret ? abi.ConsumeSret() : abi.Consume(kind);
+        if (role == Cbc::ManagedArgRole::Derived) {
             ASSERT(target.Kind() == Cbc::Location::IREG);
             derivedPairs |= (1u << target.IRegIdx());
         }
-    }
+    };
+    auto params = signature.SubTerms();
+    Cbc::ForEachManagedArg(
+        Utils::Span(params.Data(), params.Size() - 1),
+        flags.funcVars,
+        { flags.isSRet, flags.hasOuterTi, flags.abiKind },
+        false,
+        visit
+    );
 
     bool hasTailReg = (totalIntArgs > IREG_PARAM_PASSING_AMOUNT || totalFloatArgs > FREG_ABI_AMOUNT);
     if (hasTailReg) {
