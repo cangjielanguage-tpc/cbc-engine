@@ -56,7 +56,19 @@ bool ThrowsImplicitly(RT::Opcode opcode)
 
 bool AllocatesObject(RT::Opcode opcode)
 {
-    return opcode == RT::Opcode::NEWOBJ || opcode == RT::Opcode::NEWOBJ_G;
+    using Opcode = RT::Opcode;
+    switch (opcode) {
+        case Opcode::NEWOBJ:
+        case Opcode::NEWOBJ_G:
+        case Opcode::NEWOBJ_PINNED:
+        case Opcode::NEWOBJ_PINNED_G:
+        case Opcode::NEWOBJ_ACC_G:
+        case Opcode::NEWBOX:
+        case Opcode::NEWBOX2:
+        case Opcode::NEWARR:
+        case Opcode::NEWARR_G: return true;
+        default:               return false;
+    }
 }
 
 bool IsSupportedInstruction(const Interpretation::Code& code, const RuntimeInstruction& instruction)
@@ -88,13 +100,6 @@ bool IsSupportedInstruction(const Interpretation::Code& code, const RuntimeInstr
             const auto typeInfo = RTSupport::TypeInfo(static_cast<uintptr_t>(RT::IOF::Decode(reader).imm64));
             return RTSupport::MetaInfo::IsClass(typeInfo);
         }
-        case Opcode::NEWOBJ_PINNED:
-        case Opcode::NEWOBJ_PINNED_G:
-        case Opcode::NEWOBJ_ACC_G:
-        case Opcode::NEWARR:
-        case Opcode::NEWARR_G:
-        case Opcode::NEWBOX:
-        case Opcode::NEWBOX2:
         case Opcode::SPAWN:
         case Opcode::SPAWN_FUTURE:
         case Opcode::LOAD_GENERIC:
@@ -102,7 +107,6 @@ bool IsSupportedInstruction(const Interpretation::Code& code, const RuntimeInstr
         case Opcode::CALL_CLOSURE_SRET:
         case Opcode::CALL_CLOSURE_GENERIC:
         case Opcode::DIRECT_CALL_2I:
-        case Opcode::DIRECT_CALL_2C:
         case Opcode::DIRECT_CALL_2N:
         case Opcode::CALL_CFUNC:
         case Opcode::VIRTUAL_CALL:
@@ -245,6 +249,13 @@ void EmitRelocatedInstruction(
     };
     using Opcode = RT::Opcode;
     switch (instruction.opcode) {
+        case Opcode::DIRECT_CALL_2C: {
+            auto op = RT::B3xi12::Decode(reader);
+            ASSERT(op.xi12.imm12 < code.literals->size());
+            op.xi12.imm12 = static_cast<uint16_t>(op.xi12.imm12 + literalBase);
+            Encode(output, op);
+            break;
+        }
         case Opcode::BINI32L:
         case Opcode::BINI64L:
         case Opcode::SCCI32L:
@@ -583,7 +594,7 @@ bool HasSupportedInlineGC(
     size_t nextMap   = 0;
     for (const auto& instruction : instructions) {
         if (instruction.opcode != RT::Opcode::GC_POINT && !ThrowsImplicitly(instruction.opcode) &&
-            !AllocatesObject(instruction.opcode)) {
+            !AllocatesObject(instruction.opcode) && instruction.opcode != RT::Opcode::DIRECT_CALL_2C) {
             continue;
         }
         if (nextMap == maps.Size()) {
@@ -633,7 +644,7 @@ std::optional<RelocatedInlineBody> RelocateInlineBody(
         const auto& instruction = instructions[i];
         const auto begin        = output.Pos();
         canThrow |= instruction.opcode == RT::Opcode::THROW || ThrowsImplicitly(instruction.opcode) ||
-                    AllocatesObject(instruction.opcode);
+                    AllocatesObject(instruction.opcode) || instruction.opcode == RT::Opcode::DIRECT_CALL_2C;
         if (instruction.opcode == RT::Opcode::RET) {
             earlyReturns.push_back(static_cast<uint32_t>(begin));
             Encode(output, RT::B5i32 { .opc = RT::Opcode::JMP32, .imm32 = { .imm = 0 } });
