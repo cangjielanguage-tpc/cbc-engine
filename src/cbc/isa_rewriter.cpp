@@ -115,6 +115,35 @@ static STK Stk(TK tk)
     }
 }
 
+// Atomic ops on a record (REC) field. The stdlib-reachable case is a generic
+// `Option<T> where T <: Object` field (std.sync.AtomicOptionReference): the
+// CBC format carries no generic bounds, so the resolver classifies the field
+// term as REC, while its runtime representation is an 8-byte reference (the
+// collapsed payload word; the compiler erases/wraps the option carriers
+// around the atomic ops - see CHIRParser.eraseAtomicValue/eraseAtomicResult,
+// and std.sync erases at the source level for CAS). The rewriter therefore
+// maps REC to the REF access kinds, keeping the atomic op a plain 8-byte
+// reference operation:
+// - load:  LD_REF - the interpreter performs the traced atomic read;
+// - store/swap/CAS: ST_REF - all operands are erased payload words.
+// NB: only atomic ops need this; plain record loads/stores go through the
+// generic ld.g/st.g paths and keep the REC handling in Stk()/Ldk().
+static STK AtomicStk(TK tk)
+{
+    if (tk == TK::REC) {
+        return STK::ST_REF;
+    }
+    return Stk(tk);
+}
+
+static LDK AtomicLdk(TK tk)
+{
+    if (tk == TK::REC) {
+        return LDK::LD_REF;
+    }
+    return Ldk(tk);
+}
+
 STK Stk(Interpretation::BuiltinType bt)
 {
     switch (bt) {
@@ -1441,7 +1470,7 @@ public:
             Fail();
             return;
         }
-        auto ldk = Ldk(field->fieldType.GetKind());
+        auto ldk = AtomicLdk(field->fieldType.GetKind());
         emit.AtomicLoad(dst, ldk, obj, field->offset.value());
     }
 
@@ -1458,8 +1487,7 @@ public:
             Fail();
             return;
         }
-        auto stk = Stk(field->fieldType.GetKind());
-        emit.AtomicStore(src, stk, obj, field->offset.value());
+        emit.AtomicStore(src, AtomicStk(field->fieldType.GetKind()), obj, field->offset.value());
     }
 
     void CAS(IReg dst, IReg obj, IReg expected, IReg newVal, uint32_t fieldId) override
@@ -1475,7 +1503,7 @@ public:
             Fail();
             return;
         }
-        auto stk = Stk(field->fieldType.GetKind());
+        auto stk = AtomicStk(field->fieldType.GetKind());
         RT::Opcode opc;
         switch (stk) {
             case Format::StoreAccessKind::ST_8:   opc = RT::Opcode::CAS_8; break;
@@ -1501,7 +1529,7 @@ public:
             Fail();
             return;
         }
-        auto stk = Stk(field->fieldType.GetKind());
+        auto stk = AtomicStk(field->fieldType.GetKind());
         RT::Opcode opc;
         switch (stk) {
             case Format::StoreAccessKind::ST_8:   opc = RT::Opcode::ATOMIC_SWAP_8; break;
