@@ -807,6 +807,7 @@ struct IsaRewriter : public IsaParser {
     void CheckedConvert(Format::ConvertType toType, Format::ConvertType fromType, AnyReg to, AnyReg from) override
     {
         emit.CheckedConvert(toType, fromType, to, from);
+        BindStatePoint();
     }
 
     void MovBasePtr(IReg dst, bool local) override
