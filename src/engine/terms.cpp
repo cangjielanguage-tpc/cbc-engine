@@ -1163,11 +1163,9 @@ Term MethodSignatureSubstitution::SubstituteFuncTv(uint8_t typeVar) { return Ter
 Term MethodSignatureSubstitution::SubstituteClassTv(uint8_t typeVar)
 {
     auto substituted = sub.SubstituteClassTv(typeVar);
-    if (depth == 1 && !substituted.IsReference()) {
-        // To prevent method resolution ambiguity, outermost type variables which
-        // are substituted as records/primitives must be wrapped as boxes.
-        // depth == 0 -> method signature itself
-        // depth == 1 -> method signature arguments
+    if (depth == 1 && (!substituted.IsReference() || substituted.GetKind() == TermKind::OPTION)) {
+        // Match the compiler's method signature substitution, which boxes option-like
+        // enums even when their payload permits a nullable reference representation.
         Term subterms[] = { substituted };
         substituted     = NewTermWithId(session, TagTermId(TermKind::BOX), true, Utils::Span<Term const> { subterms, 1 });
     }
