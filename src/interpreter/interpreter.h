@@ -471,6 +471,8 @@ public:
 
     inline void MovI(IReg d, uint64_t imm) { ectype->Put(d, Value::Primitive { .u64 = imm }); }
 
+    inline void MovI(FReg d, Utils::Float16 imm) { ectype->Put(d, Value::Primitive { .f16 = imm }); }
+
     inline void MovI(FReg d, float imm) { ectype->Put(d, Value::Primitive { .f32 = imm }); }
 
     inline void MovI(FReg d, double imm) { ectype->Put(d, Value::Primitive { .f64 = imm }); }
@@ -527,15 +529,20 @@ public:
     }
 
     template <RT::ImmKind::Value immKind, Width::Value width>
+    inline int64_t Bcc(CC cc, FReg l, FReg r, uint16_t offsetValue)
+    {
+        return Cmp<width>(cc, l, r) ? DecodeImmediate<immKind>(literals, offsetValue) : 0;
+    }
+
+    template <RT::ImmKind::Value immKind, Width::Value width>
     inline int64_t Bcc(CC cc, Reg l, Reg r, uint16_t offsetValue)
     {
         if (cc.IsFloatingPoint()) {
-            return Cmp<width>(cc, l.FR(), r.FR()) ? DecodeImmediate<immKind>(literals, offsetValue) : 0;
-        } else {
-            return Cmp<width>(cc, l.IR(), r.IR())
-                       ? static_cast<int64_t>(DecodeImmediate<immKind>(literals, offsetValue))
-                       : 0;
+            return Bcc<immKind, width>(cc, l.FR(), r.FR(), offsetValue);
         }
+        return Cmp<width>(cc, l.IR(), r.IR())
+                   ? static_cast<int64_t>(DecodeImmediate<immKind>(literals, offsetValue))
+                   : 0;
     }
 
     template <RT::ImmKind::Value immValueKind, RT::ImmKind::Value immOffsetKind, Width::Value width>
@@ -574,33 +581,20 @@ public:
         ectype->Put(d, Value::Primitive { .u64 = res });
     }
 
-    void Convert(ConvertType toType, ConvertType fromType, Reg to, Reg from)
-    {
-        auto val = fromType.IsFloatingPoint() ? ectype->GetPrimitive(from.FR()) : ectype->GetPrimitive(from.IR());
-        auto res = CastPrim(toType, fromType, val);
+    /// Stores `op`'s source operand into `to`. The operand and destination register
+    /// classes follow `op`'s pair, not the caller.
+    void Cast(CastOp op, Reg to, Reg from) { PutCastResult(op, to, CastPrim(op, GetCastOperand(op, from))); }
 
-        if (toType.IsFloatingPoint()) {
-            ectype->Put(to.FR(), res);
-        } else {
-            ectype->Put(to.IR(), res);
-        }
-    }
-
-    // Returns `Type::Successful` when the converted value is stored into the
+    // Returns `Type::Successful` when the cast result is stored into the
     // destination. Otherwise returns the exception to throw.
-    Type CheckedConvert(ConvertType toType, ConvertType fromType, Reg to, Reg from)
+    Type CheckedCast(CheckedCastOp op, Reg to, Reg from)
     {
-        auto val = fromType.IsFloatingPoint() ? ectype->GetPrimitive(from.FR()) : ectype->GetPrimitive(from.IR());
-        auto res = CheckedCastPrim(toType, fromType, val);
+        auto res = CheckedCastPrim(op, GetCastOperand(op, from));
         if (res.exception != Type::Successful) {
             return res.exception;
         }
 
-        if (toType.IsFloatingPoint()) {
-            ectype->Put(to.FR(), res.value);
-        } else {
-            ectype->Put(to.IR(), res.value);
-        }
+        PutCastResult(op, to, res.value);
         return Type::Successful;
     }
 
@@ -784,7 +778,33 @@ public:
         MemoryLocation(obj.value, offset).Lea(dst, ectype);
     }
 
+    inline void TypeSize(IReg dst, IReg ti)
+    {
+        auto type = RTSupport::TypeInfo(ectype->GetPrimitive(ti).u64);
+        ectype->Put(dst, Value::Primitive { .u64 = RTSupport::MetaInfo::GetTypeSize(type) });
+    }
+
+    inline void TypeAlign(IReg dst, IReg ti)
+    {
+        auto type = RTSupport::TypeInfo(ectype->GetPrimitive(ti).u64);
+        ectype->Put(dst, Value::Primitive { .u64 = RTSupport::MetaInfo::GetAlign(type) });
+    }
+
 private:
+    template <typename Kind> inline Value::Primitive GetCastOperand(Format::CastCode<Kind> op, Reg from)
+    {
+        return op.FromIsFloatingPoint() ? ectype->GetPrimitive(from.FR()) : ectype->GetPrimitive(from.IR());
+    }
+
+    template <typename Kind> inline void PutCastResult(Format::CastCode<Kind> op, Reg to, Value::Primitive res)
+    {
+        if (op.ToIsFloatingPoint()) {
+            ectype->Put(to.FR(), res);
+        } else {
+            ectype->Put(to.IR(), res);
+        }
+    }
+
     inline bool NullCheck(Value::Reference obj) { return true; }
 
     Ectype* ectype;

@@ -327,6 +327,12 @@ LABEL(GC_POINT) {
 
     return { ThunkOp::GcPoint, RTSupport::Execution::GcPoint() };
 }
+LABEL(FMOVI16) {
+    auto args = B4xri16::Decode(reader);
+    LOG_INSTR;
+    interpreter.MovI(args.xr.r.FR(), args.imm16.fimm);
+    NEXT;
+}
 LABEL(FMOVI32) {
     auto args = B6xri32::Decode(reader);
     LOG_INSTR;
@@ -339,11 +345,27 @@ LABEL(FMOVI64) {
     interpreter.MovI(args.xr.r.FR(), args.imm64.dimm);
     NEXT;
 }
+LABEL(BCC16I) {
+    auto args = B4xi12rr::Decode(reader);
+    LOG_INSTR;
+    int64_t delta = interpreter.template Bcc<ImmKind::VALUE, Width::W16>(
+        args.xi12.imm4.CC(), args.rr.x.FR(), args.rr.y.FR(), args.xi12.imm12
+    );
+    JUMP;
+}
 LABEL(BCC32I) {
     auto args = B4xi12rr::Decode(reader);
     LOG_INSTR;
     int64_t delta = interpreter.template Bcc<ImmKind::VALUE, Width::W32>(
         args.xi12.imm4.CC(), args.rr.x, args.rr.y, args.xi12.imm12
+    );
+    JUMP;
+}
+LABEL(BCC16L) {
+    auto args = B4xi12rr::Decode(reader);
+    LOG_INSTR;
+    int64_t delta = interpreter.template Bcc<ImmKind::LITERAL, Width::W16>(
+        args.xi12.imm4.CC(), args.rr.x.FR(), args.rr.y.FR(), args.xi12.imm12
     );
     JUMP;
 }
@@ -675,6 +697,14 @@ LABEL(CBINI64W) {
     Type type = interpreter.template BinaryImm<Width::W64>(args.op, args.rr.x.IR(), args.rr.y.IR(), args.imm.imm);
     NEXT_OR_THROW_CHECKED_BINARY(type);
 }
+LABEL(FBIN16) {
+    auto args = B3xrrr::Decode(reader);
+    LOG_INSTR;
+    bool successful = interpreter.template Binary<Width::W16>(
+        args.xr.imm.FloatOperations(), args.xr.r.FR(), args.rr.x.FR(), args.rr.y.FR()
+    );
+    NEXT_COND(successful);
+}
 LABEL(FBIN32) {
     auto args = B3xrrr::Decode(reader);
     LOG_INSTR;
@@ -691,6 +721,13 @@ LABEL(FBIN64) {
     );
     NEXT_COND(successful);
 }
+LABEL(FUN16) {
+    auto args = B3xrrr::Decode(reader);
+    LOG_INSTR;
+    bool successful =
+        interpreter.template Unary<Width::W16>(args.xr.imm.FloatOperations(), args.xr.r.FR(), args.rr.y.FR());
+    NEXT_COND(successful);
+}
 LABEL(FUN32) {
     auto args = B3xrrr::Decode(reader);
     LOG_INSTR;
@@ -703,6 +740,13 @@ LABEL(FUN64) {
     LOG_INSTR;
     bool successful =
         interpreter.template Unary<Width::W64>(args.xr.imm.FloatOperations(), args.xr.r.FR(), args.rr.y.FR());
+    NEXT_COND(successful);
+}
+LABEL(FMATHUN16) {
+    auto args = B3xrrr::Decode(reader);
+    LOG_INSTR;
+    bool successful =
+        interpreter.template FMathUnary<Width::W16>(args.xr.imm.FloatMathOp(), args.xr.r.FR(), args.rr.y.FR());
     NEXT_COND(successful);
 }
 LABEL(FMATHUN32) {
@@ -889,14 +933,14 @@ LABEL(NEWARR_G) {
 LABEL(LOAD_ADDR) {
     auto args = B4xri16::Decode(reader);
     LOG_INSTR;
-    auto location   = literals->at(args.imm.imm).u64;
+    auto location   = literals->at(args.imm16.imm).u64;
     bool successful = interpreter.LoadAddr(args.xr.imm.LDK(), args.xr.r, location);
     NEXT_COND(successful);
 }
 LABEL(STORE_ADDR) {
     auto args = B4xri16::Decode(reader);
     LOG_INSTR;
-    auto location   = literals->at(args.imm.imm).u64;
+    auto location   = literals->at(args.imm16.imm).u64;
     bool successful = interpreter.StoreAddr(args.xr.imm.STK(), args.xr.r, location);
     NEXT_COND(successful);
 }
@@ -927,6 +971,18 @@ LABEL(STORE_ARR) {
     LOG_INSTR;
     bool successful = interpreter.StoreArray(args.xr.imm.STK(), args.xr.r, args.rr.x.IR(), args.rr.y.IR());
     NEXT_COND(successful);
+}
+LABEL(TYPESIZE) {
+    auto args = B2rr::Decode(reader);
+    LOG_INSTR;
+    interpreter.TypeSize(args.rr.x.IR(), args.rr.y.IR());
+    NEXT;
+}
+LABEL(TYPEALIGN) {
+    auto args = B2rr::Decode(reader);
+    LOG_INSTR;
+    interpreter.TypeAlign(args.rr.x.IR(), args.rr.y.IR());
+    NEXT;
 }
 LABEL(LOAD_REC_F)
 LABEL(LOAD_REC) {
@@ -1255,6 +1311,12 @@ LABEL(SCC64) {
     interpreter.template SCC<Width::W64>(args.xr.imm.CC(), args.xr.r.IR(), args.rr.x.IR(), args.rr.y.IR());
     NEXT;
 }
+LABEL(FSCC16) {
+    auto args = B3xrrr::Decode(reader);
+    LOG_INSTR;
+    interpreter.template SCC<Width::W16>(args.xr.imm.CC(), args.xr.r.IR(), args.rr.x.FR(), args.rr.y.FR());
+    NEXT;
+}
 LABEL(FSCC32) {
     auto args = B3xrrr::Decode(reader);
     LOG_INSTR;
@@ -1321,17 +1383,16 @@ LABEL(TYPE_ARG) {
 
     NEXT;
 }
-LABEL(CONVERT) {
-    auto args = B3xxrr::Decode(reader);
+LABEL(CAST) {
+    auto args = UncheckedCastInstruction::Decode(reader);
     LOG_INSTR;
-    interpreter.Convert(args.xx.imm1.ConvertType(), args.xx.imm2.ConvertType(), args.rr.x, args.rr.y);
+    interpreter.Cast(args.cast, args.rr.x, args.rr.y);
     NEXT;
 }
-LABEL(CHECKED_CONVERT) {
-    auto args = B3xxrr::Decode(reader);
+LABEL(CHECKED_CAST) {
+    auto args = CheckedCastInstruction::Decode(reader);
     LOG_INSTR;
-    Type exception =
-        interpreter.CheckedConvert(args.xx.imm1.ConvertType(), args.xx.imm2.ConvertType(), args.rr.x, args.rr.y);
+    Type exception = interpreter.CheckedCast(args.cast, args.rr.x, args.rr.y);
     NEXT_OR_THROW(exception == Type::Successful, exception);
 }
 LABEL(BFXS) {
@@ -1737,11 +1798,15 @@ void engine_log_int_end(DynamicFunctionHandle* handle, Ectype* ectype)
 }
 
 Thunk Interpretation::InterpretationLoop(
-    Ectype* ectype, Frame frame, RTSupport::ThreadHandle handle, LiteralTable* literals, Decoder::ByteReader& reader0
+    Ectype* ectype,
+    Frame frame,
+    RTSupport::ThreadHandle handle,
+    LiteralTable* literals,
+    Decoder::ByteReader& reader0,
+    uintptr_t frameBot
 )
 {
-    // FIXME: frame bot in unit tests?
-    return engine_interpretation_loop(ectype, frame, handle, literals, reader0, 0);
+    return engine_interpretation_loop(ectype, frame, handle, literals, reader0, frameBot);
 }
 
 void Interpretation::InterpretationStart(DynamicFunctionHandle* handle, Ectype* ectype)

@@ -80,6 +80,11 @@ struct IsaDisasm : public IsaParser {
         stream.PrintLn("mov.{} {}, {}", width, d, value);
     }
 
+    void FMovImm(FReg d, Utils::Float16 value) override
+    {
+        stream.PrintLn("fmovi.16 {} bits={}", d, Utils::Float16Bits(value));
+    }
+
     virtual void FMovImm(Format::Width width, FReg d, double value) override
     {
         stream.PrintLn("fmov.{} {}, {}", width, d, value);
@@ -129,25 +134,22 @@ struct IsaDisasm : public IsaParser {
         stream.PrintLn("{}.{} {}, {}", op, width, d, s);
     }
 
-    void Convert(Format::ConvertType toType, Format::ConvertType fromType, AnyReg to, AnyReg from) override
+    void Cast(Format::CastType::Pair cast, AnyReg to, AnyReg from) override { PrintCast("cast", cast, to, from); }
+
+    void CheckedCast(Format::CastType::Pair cast, AnyReg to, AnyReg from) override
     {
-        stream.PrintLn(
-            "convert {}, {}, {}, {}",
-            toType.ToStr(),
-            fromType.ToStr(),
-            Fmt(to, toType.IsFloatingPoint()),
-            Fmt(from, fromType.IsFloatingPoint())
-        );
+        PrintCast("checked.cast", cast, to, from);
     }
 
-    void CheckedConvert(Format::ConvertType toType, Format::ConvertType fromType, AnyReg to, AnyReg from) override
+    void PrintCast(std::string_view mnemonic, Format::CastType::Pair cast, AnyReg to, AnyReg from)
     {
         stream.PrintLn(
-            "checked.convert {}, {}, {}, {}",
-            toType.ToStr(),
-            fromType.ToStr(),
-            Fmt(to, toType.IsFloatingPoint()),
-            Fmt(from, fromType.IsFloatingPoint())
+            "{} {}, {}, {}, {}",
+            mnemonic,
+            Format::CastType::Name(cast.to),
+            Format::CastType::Name(cast.from),
+            Fmt(to, Format::CastType::IsFloatingPoint(cast.to)),
+            Fmt(from, Format::CastType::IsFloatingPoint(cast.from))
         );
     }
 
@@ -185,6 +187,20 @@ struct IsaDisasm : public IsaParser {
     {
         stream.PrintLn("st.raw.mem.{} {}, [{} + {}]", stk, Fmt(src, stk.IsFloat()), base, offset);
     }
+
+    void TypeSize(IReg dst, IReg ti) override
+    {
+        stream.PrintLn("size.g {} {}", dst, ti);
+    }
+
+    void TypeAlign(IReg dst, IReg ti) override
+    {
+        stream.PrintLn("align.g {} {}", dst, ti);
+    }
+
+    void TypeSizeSig(IReg dst, uint32_t typeId) override { stream.PrintLn("size {}, @{}", dst, typeId); }
+
+    void TypeAlignSig(IReg dst, uint32_t typeId) override { stream.PrintLn("align {}, @{}", dst, typeId); }
 
     void LoadStatic(AnyReg r, uint32_t field) override { stream.PrintLn("ld.static R{} {}", r, field); }
 
@@ -561,6 +577,11 @@ struct IsaDisasm : public IsaParser {
     }
 
     virtual void ZeroVal(AnyReg dst, IReg ti) override { stream.PrintLn("zeroval R{}, {}", dst, ti); }
+
+    virtual void FMathUnary16(Format::FloatMathOp op, FReg dst, FReg src) override
+    {
+        stream.PrintLn("{}.16 {}, {}", op, dst, src);
+    }
 
     virtual void FMathUnary32(Format::FloatMathOp op, FReg dst, FReg src) override
     {

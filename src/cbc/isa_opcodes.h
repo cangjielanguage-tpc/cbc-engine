@@ -56,8 +56,8 @@
     X(Binary64, BinaryGeneric<Width::W64>)                                                                             \
     X(BinaryImm32, BinaryImm<Width::W32>)                                                                              \
     X(BinaryImm64, BinaryImm<Width::W64>)                                                                              \
-    X(Convert, Convert)                                                                                                \
-    X(CheckedConvert, CheckedConvert)                                                                                  \
+    X(Cast, Cast)                                                                                                      \
+    X(CheckedCast, CheckedCast)                                                                                        \
     X(NewArr, NewArr)                                                                                                  \
     X(NewArrGeneric, NewArrGeneric)                                                                                    \
     X(GcPoint, GcPoint)                                                                                                \
@@ -173,14 +173,22 @@
     X(CopyFromTypeSlotGeneric, CopyFromTypeSlotGeneric)                                                                \
     X(FPowi32, FPowi32)                                                                                                \
     X(FPowi64, FPowi64)                                                                                                \
+    X(Float16, FloatOp<Width::W16>)                                                                                    \
+    X(FMov16, FMov<Width::W16>)                                                                                        \
+    X(FMov16i, FMovImm<Width::W16>)                                                                                    \
+    X(Bcc16, BranchGeneric<Width::W16>[w])                                                                             \
+    X(Scc16, Scc<Width::W16>)                                                                                          \
+    X(FMathUnary16, FMathUnary16)                                                                                      \
+    X(TypeSize, TypeSize)                                                                                              \
+    X(TypeAlign, TypeAlign)                                                                                            \
     X(_END, Unreachable)
 
 #define ISA_REG_SYM_GROUP_OPCODES(X)                                                                                   \
     X(LoadTypeInfoSig)                                                                                                 \
     X(LoadTypeInfoGeneric)                                                                                             \
     X(NewObj)                                                                                                          \
-    X(Unused0)                                                                                                         \
-    X(Unused1)                                                                                                         \
+    X(TypeSize)                                                                                                        \
+    X(TypeAlign)                                                                                                       \
     X(Unused2)                                                                                                         \
     X(Spawn)                                                                                                           \
     X(SpawnFuture)                                                                                                     \
@@ -201,4 +209,5 @@
     X(Throw)                                                                                                           \
     X(RetRef)                                                                                                          \
     X(NullCheck)                                                                                                       \
+    X(FRet16)                                                                                                          \
     X(_END)

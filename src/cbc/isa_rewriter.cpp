@@ -8,11 +8,13 @@
 #include "cbc/isa.h"
 #include "cbc/isa_disasm.h"
 #include "cbc/isa_parser.h"
+#include "cbc/isa_rt.h"
 #include "cbc/move_resolver.h"
 #include "engine/engine.h"
 #include "engine/image/flags.h"
 #include "engine/resolving_output.h"
 #include "engine/terms.h"
+#include "engine/typeinfo_manager.h"
 #include "interpreter/code.h"
 #include "interpreter/function_handle.h"
 #include "interpreter/interpretation_loop.h"
@@ -29,6 +31,7 @@
 #include "utils/span.h"
 #include "utils/vector.h"
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -62,6 +65,7 @@ static LDK Ldk(CbcTypeKind tk)
         case TK::I32: return LDK::LD_32;
         case TK::U64:
         case TK::I64: return LDK::LD_64;
+        case TK::F16: return LDK::LD_F16;
         case TK::F32: return LDK::LD_F32;
         case TK::F64: return LDK::LD_F64;
 
@@ -87,6 +91,7 @@ static STK Stk(TK tk)
         case TK::I32: return STK::ST_32;
         case TK::U64:
         case TK::I64: return STK::ST_64;
+        case TK::F16: return STK::ST_F16;
         case TK::F32: return STK::ST_F32;
         case TK::F64: return STK::ST_F64;
 
@@ -115,7 +120,7 @@ STK Stk(Interpretation::BuiltinType bt)
         case Interpretation::BUILTIN_I64:     return STK::ST_64;
         case Interpretation::BUILTIN_UADDR:   return STK::ST_64;
         case Interpretation::BUILTIN_IADDR:   return STK::ST_64;
-        case Interpretation::BUILTIN_F16:     return STK::ST_16;
+        case Interpretation::BUILTIN_F16:     return STK::ST_F16;
         case Interpretation::BUILTIN_F32:     return STK::ST_F32;
         case Interpretation::BUILTIN_F64:     return STK::ST_F64;
         case Interpretation::BUILTIN_RUNE:    return STK::ST_32;
@@ -139,7 +144,7 @@ LDK Ldk(Interpretation::BuiltinType bt)
         case Interpretation::BUILTIN_I64:     return LDK::LD_64;
         case Interpretation::BUILTIN_UADDR:   return LDK::LD_64;
         case Interpretation::BUILTIN_IADDR:   return LDK::LD_64;
-        case Interpretation::BUILTIN_F16:     return LDK::LD_U16;
+        case Interpretation::BUILTIN_F16:     return LDK::LD_F16;
         case Interpretation::BUILTIN_F32:     return LDK::LD_F32;
         case Interpretation::BUILTIN_F64:     return LDK::LD_F64;
         case Interpretation::BUILTIN_RUNE:    return LDK::LD_32;
@@ -736,13 +741,15 @@ struct IsaRewriter : public IsaParser {
 
     void FMov(Format::Width width, FReg d, FReg s) override { emit.Mov(d, s); }
 
-    void FloatToInt(Format::Width width, IReg d, FReg s) override { emit.Mov(d, s); }
+    void FloatToInt(Format::Width, IReg d, FReg s) override { emit.Mov(d, s); }
 
-    void IntToFloat(Format::Width width, FReg d, IReg s) override { emit.Mov(d, s); }
+    void IntToFloat(Format::Width, FReg d, IReg s) override { emit.Mov(d, s); }
 
     void MovRef(IReg d, IReg s) override { emit.Mov(d, s); }
 
     void MovImm(Format::Width width, IReg d, uint64_t value) override { emit.MovImm(width, d, value); }
+
+    void FMovImm(FReg d, Utils::Float16 value) override { emit.FMovI16(d, value); }
 
     virtual void FMovImm(Format::Width width, FReg d, double value) override
     {
@@ -795,14 +802,30 @@ struct IsaRewriter : public IsaParser {
         emit.Unary(op, width, d, s);
     }
 
-    void Convert(Format::ConvertType toType, Format::ConvertType fromType, AnyReg to, AnyReg from) override
+    void Cast(Format::CastType::Pair cast, AnyReg to, AnyReg from) override
     {
-        emit.Convert(toType, fromType, to, from);
+        EmitCast<Format::UncheckedCasts>(cast, to, from);
     }
 
-    void CheckedConvert(Format::ConvertType toType, Format::ConvertType fromType, AnyReg to, AnyReg from) override
+    void CheckedCast(Format::CastType::Pair cast, AnyReg to, AnyReg from) override
     {
-        emit.CheckedConvert(toType, fromType, to, from);
+        EmitCast<Format::CheckedCasts>(cast, to, from);
+    }
+
+    template <typename Kind> void EmitCast(Format::CastType::Pair cast, AnyReg to, AnyReg from)
+    {
+        UNWRAP_OPT(op, Format::CastCode<Kind>::FromPair(cast.from, cast.to), [&]() {
+            FailCast(RT::CastKindInfo<Kind>::MNEMONIC, cast);
+        });
+        emit.Cast(op, to, from);
+    }
+
+    void FailCast(std::string_view mnemonic, Format::CastType::Pair cast)
+    {
+        Fail(
+            std::string(mnemonic) + ": unsupported cast " + std::string(Format::CastType::Name(cast.from)) + " -> " +
+            std::string(Format::CastType::Name(cast.to))
+        );
     }
 
     void MovBasePtr(IReg dst, bool local) override
@@ -857,6 +880,11 @@ struct IsaRewriter : public IsaParser {
         emit.Bind(refPath);
         emit.MovImm(Format::Width::W64, IReg::From(dst), 0);
         emit.Bind(end);
+    }
+
+    virtual void FMathUnary16(Format::FloatMathOp op, FReg dst, FReg src) override
+    {
+        emit.FMathUnary(op, Format::Width::W16, dst, src);
     }
 
     virtual void FMathUnary32(Format::FloatMathOp op, FReg dst, FReg src) override
@@ -1169,6 +1197,34 @@ struct IsaRewriter : public IsaParser {
     {
         emit.StoreRec(stk, src, base, offset);
     }
+
+    void TypeSize(IReg dst, IReg ti) override { emit.TypeSize(dst, ti); }
+
+    void TypeAlign(IReg dst, IReg ti) override { emit.TypeAlign(dst, ti); }
+
+private:
+    void TypeSizeAlignSig(IReg dst, uint32_t typeId, bool isSize)
+    {
+        auto type = resolver.Query(Index<Type>(typeId));
+        if (!type.has_value()) {
+            Fail("Failed to resolve type for size/align query");
+            return;
+        }
+        ASSERT(!type->term.IsGeneric());
+        auto ti = type->GetTypeInfo();
+        if (!ti.has_value()) {
+            errStream << "Failed to get type info of " << *type << Stream::endl;
+            Fail("Failed to get type info for size/align query");
+            return;
+        }
+        auto value = isSize ? RTSupport::MetaInfo::GetTypeSize(*ti) : RTSupport::MetaInfo::GetAlign(*ti);
+        emit.MovImm(Format::Width::W64, dst, value);
+    }
+
+public:
+    void TypeSizeSig(IReg dst, uint32_t typeId) override { TypeSizeAlignSig(dst, typeId, true); }
+
+    void TypeAlignSig(IReg dst, uint32_t typeId) override { TypeSizeAlignSig(dst, typeId, false); }
 
     void LoadStatic(AnyReg r, uint32_t fieldId) override
     {
@@ -2020,10 +2076,27 @@ struct IsaRewriter : public IsaParser {
         size_t size = str.size();
         auto mem    = std::malloc(sizeof(Interpretation::StringStorage) + size + 1);
         if (!mem) {
-            FATAL("out of memory"); // FIXME: rewrite to throwing stub
+            Fail("out of memory on string literal allocation");
+            return;
         }
 
-        auto storage = new (mem) Interpretation::StringStorage { RTSupport::MetaInfo::ByteArrayTypeInfo(), size };
+        auto ti = [&]() {
+            // Lazily computed once, the computation is guaranteed to be idempotent.
+            static std::atomic<RTSupport::TypeInfo> cache;
+            if (auto res = cache.load(std::memory_order_acquire); res.Raw() != nullptr) {
+                return RTSupport::TypeInfo(res);
+            }
+
+            Engine::Term typeByte = Engine::Term::Predefined(Engine::TermKind::U8);
+            auto typeByteArray = Engine::TermManager::NewTermWithId(session, Engine::TagTermId(Engine::TermKind::CANGJIE_ARRAY), true, Utils::Span(&typeByte, 1));
+            auto& manager = Engine::TypeInfoManager::Of(session);
+
+            auto result = *manager.AcquireTypeInfo(session, typeByteArray);
+            cache.store(result, std::memory_order_release);
+            return result;
+        }();
+
+        auto storage = new (mem) Interpretation::StringStorage { ti, size };
         std::memcpy(storage->string, str.data(), size);
         storage->string[size] = 0;
         emit.StringLit(storage, TypedSlotOffset(ts));

@@ -18,7 +18,6 @@ class CbcDisasmTest : public testing::Test {
     void SetUp() override
     {
         heap.Reset();
-        Engine::InitEnvOptions();
     }
 
     void TearDown() override {}
@@ -55,6 +54,16 @@ TEST_ASM(CbcDisasmTest, VirtCall)
                            "3: call.virtual @default:Foo.foo()Void (1, 1) [IR1]\n"
                            "7: ret.W64 IR1\n";
     CompareWith("cbc-virt-call.asm", expected);
+}
+
+TEST_ASM(CbcDisasmTest, Cast)
+{
+    std::string expected = " 0: mov.W64 IR1, 1\n"
+                           " 3: cast I64, I32, IR1, IR1\n"
+                           " 6: cast U32, U64, IR1, IR1\n"
+                           " 9: checked.cast I8, I32, IR1, IR1\n"
+                           "12: ret.W64 IR1\n";
+    CompareWith("cast.asm", expected);
 }
 
 // Direct disasm of the InitOption Option opcodes via Cbc::RT::Log.

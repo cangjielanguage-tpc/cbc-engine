@@ -8,11 +8,13 @@
 #include "cbc/emitter/segment.h"
 #include "cbc/emitter/symbols.h"
 #include "cbc/isa.h"
+#include "cbc/isa_rt.h"
 #include "encoding_rt.h"
 #include "interpreter/code.h"
 #include "interpreter/interpretation_loop.h"
 #include "interpreter/literals.h"
 #include "runtimesupport/runtime.h"
+#include "utils/float16.h"
 #include "utils/heap.h"
 
 namespace Cbc {
@@ -22,12 +24,11 @@ class Symbols;
 
 class Emitter {
 public:
-    using Reg         = Format::Reg;
-    using Width       = Format::Width;
-    using CC          = Format::CC;
-    using Common      = Format::Common;
-    using ConvertType = Format::ConvertType;
-    using Checked     = Format::Checked;
+    using Reg     = Format::Reg;
+    using Width   = Format::Width;
+    using CC      = Format::CC;
+    using Common  = Format::Common;
+    using Checked = Format::Checked;
 
     using FloatOperations = Format::FloatOperations;
     using FloatMathOp     = Format::FloatMathOp;
@@ -74,6 +75,7 @@ public:
     void Mov(IReg d, FReg s);
     void Mov(FReg d, IReg s);
     void MovImm(Width width, IReg d, uint64_t imm);
+    void FMovI16(FReg d, Utils::Float16 value);
     void FMovI32(FReg d, float imm);
     void FMovI64(FReg d, double imm);
 
@@ -96,6 +98,8 @@ public:
     void StoreObj(StoreAccessKind stk, Reg src, IReg base, uint32_t offset);
     void LoadArray(LoadAccessKind ldk, Reg dst, IReg base, IReg idx);
     void StoreArray(StoreAccessKind stk, Reg src, IReg base, IReg idx);
+    void TypeSize(IReg dst, IReg ti);
+    void TypeAlign(IReg dst, IReg ti);
     void LoadStatic(LoadAccessKind ldk, Reg dst, Symbol offSym);
     void StoreStatic(StoreAccessKind sdk, Reg src, Symbol offSym);
     void LoadRec(LoadAccessKind ldk, Reg dst, IReg base, uint32_t offset);
@@ -134,8 +138,8 @@ public:
     void SCC(CC cc, Width width, IReg d, FReg l, FReg r);
     void SCCImm(CC cc, Width width, IReg d, IReg l, uint64_t imm);
 
-    void Convert(ConvertType toType, ConvertType fromType, Reg to, Reg from);
-    void CheckedConvert(ConvertType toType, ConvertType fromType, Reg to, Reg from);
+    /// Emits `cast` (`Format::CastOp`) or `checked.cast` (`Format::CheckedCastOp`).
+    template <typename Kind> void Cast(Format::CastCode<Kind> op, Reg to, Reg from);
 
     void BFXS(IReg dst, IReg src, uint8_t offset, uint8_t size);
     void BFXZ(IReg dst, IReg src, uint8_t offset, uint8_t size);

@@ -6,6 +6,7 @@
 #include "cbc/isa.h"
 #include "engine/terms.h"
 #include "move_resolver.h"
+#include "utils/float16.h"
 #include "utils/span.h"
 #include "utils/vector.h"
 
@@ -44,12 +45,13 @@ protected:
     virtual void CBinaryImm(Format::Checked op, Format::Width width, IReg d, IReg l, uint64_t value)    = 0;
     virtual void SBinary(Format::Saturating op, Format::Width width, IReg d, IReg l, IReg r)            = 0;
     virtual void SBinaryImm(Format::Saturating op, Format::Width width, IReg d, IReg l, uint64_t value) = 0;
+    virtual void FMovImm(FReg d, Utils::Float16 value)                                                  = 0;
     virtual void FMovImm(Format::Width width, FReg d, double value)                                     = 0;
     virtual void FBinary(Format::FloatOperations op, Format::Width width, FReg d, FReg l, FReg r)       = 0;
     virtual void FUnary(Format::FloatOperations op, Format::Width width, FReg d, FReg s)                = 0;
 
-    virtual void Convert(Format::ConvertType toType, Format::ConvertType fromType, AnyReg to, AnyReg from)        = 0;
-    virtual void CheckedConvert(Format::ConvertType toType, Format::ConvertType fromType, AnyReg to, AnyReg from) = 0;
+    virtual void Cast(Format::CastType::Pair cast, AnyReg to, AnyReg from)        = 0;
+    virtual void CheckedCast(Format::CastType::Pair cast, AnyReg to, AnyReg from) = 0;
 
     virtual void MovBasePtr(IReg dst, bool local) = 0;
 
@@ -66,6 +68,12 @@ protected:
     virtual void LoadTailParam(AnyReg dst, IReg tailReg, int64_t number, Format::LoadAccessKind ldk) = 0;
     virtual void LoadRawMemory(AnyReg dst, IReg base, int64_t offset, Format::LoadAccessKind ldk)    = 0;
     virtual void StoreRawMemory(AnyReg src, IReg base, int64_t offset, Format::StoreAccessKind stk)  = 0;
+
+    virtual void TypeSize(IReg dst, IReg ti)  = 0;
+    virtual void TypeAlign(IReg dst, IReg ti) = 0;
+
+    virtual void TypeSizeSig(IReg dst, uint32_t typeId)  = 0;
+    virtual void TypeAlignSig(IReg dst, uint32_t typeId) = 0;
 
     virtual void LoadStackRec(IReg r, uint16_t ts)              = 0;
     virtual void LoadStatic(AnyReg r, uint32_t field)           = 0;
@@ -189,6 +197,8 @@ protected:
     virtual void LeaConstIndexGeneric(IReg dst, IReg src, int64_t idx, IReg ti)              = 0;
 
     virtual void ZeroVal(AnyReg dst, IReg ti) = 0;
+
+    virtual void FMathUnary16(Format::FloatMathOp op, FReg dst, FReg src) = 0;
 
     virtual void FMathUnary32(Format::FloatMathOp op, FReg dst, FReg src) = 0;
     virtual void FMathUnary64(Format::FloatMathOp op, FReg dst, FReg src) = 0;
