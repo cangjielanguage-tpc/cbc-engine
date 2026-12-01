@@ -235,6 +235,31 @@ CFI_LABEL .L\@fcopy
 CFI_LABEL .L\@fend
 .endm
 
+// Snapshot of the interrupted frame's volatile iregs (IR1..IR10 incl. TAIL_REG),
+// used by the ThrowImplicit thunk: the implicit-exception helper is entered
+// through the C2I adapter, which stores its ABI arguments in the shared
+// Ectype's iregs, and then runs as a nested interpretation — both clobber the
+// interrupted frame's volatile iregs that its catch handler may still rely on
+// (e.g. an SRET pointer kept in IR1). The interrupted frame's FP (x29) is stored
+// as the snapshot identity; .Lcatch_exception restores the snapshot when the
+// exception lands back in that frame, .Lhandle_c2i_or_rethrow drops it if the
+// interrupted frame is unwound without a catch. Clobbers x9, x10.
+.macro SAVE_TRAP_IREGS
+  str   x29, [ECTYPE_REG, #ECTYPE_TRAP_FRAME_RBP_OFFSET]
+  .irp pair, 0, 2, 4, 6, 8
+    ldp   x9, x10, [ECTYPE_REG, #(ECTYPE_IREGS_OFFSET + ECTYPE_REG_SIZE * (\pair + 1))]
+    stp   x9, x10, [ECTYPE_REG, #(ECTYPE_TRAP_IREGS_OFFSET + ECTYPE_REG_SIZE * \pair)]
+  .endr
+.endm
+
+.macro RESTORE_TRAP_IREGS
+  str   xzr, [ECTYPE_REG, #ECTYPE_TRAP_FRAME_RBP_OFFSET]
+  .irp pair, 0, 2, 4, 6, 8
+    ldp   x9, x10, [ECTYPE_REG, #(ECTYPE_TRAP_IREGS_OFFSET + ECTYPE_REG_SIZE * \pair)]
+    stp   x9, x10, [ECTYPE_REG, #(ECTYPE_IREGS_OFFSET + ECTYPE_REG_SIZE * (\pair + 1))]
+  .endr
+.endm
+
 .balign 16
 engine_universal_direct_call:
   adrp  x10, Page(engine_universal_direct_function_handles)
@@ -802,6 +827,12 @@ CFI_LABEL .Lspawn_future_success
 CFI_LABEL .Lthunk_op_ThrowImplicit
 CFI_LABEL .Lengine_throw_implicit_exception
   // jumped from .Linterpreter_call without return address to return
+  // The implicit-exception helper is called through the C2I adapter and runs as
+  // a nested interpretation on the shared Ectype, so the interrupted frame's
+  // volatile iregs (IR1..IR10) are clobbered while its catch handler may still
+  // rely on them (e.g. an SRET pointer kept in IR1). Snapshot them with the
+  // interrupted frame's FP as identity for the catch-resume restore.
+  SAVE_TRAP_IREGS
   adrp  x9, Page(engine_implicit_exception_thrower)
   ldr   x9, [x9, PageOff(engine_implicit_exception_thrower)]
   blr   x9
@@ -903,7 +934,15 @@ common_landing_pad:
   b     .Lhandle_c2i_or_rethrow
 
 .Lcatch_exception:
-  // Handler is found, set exception object to ACC_REG and continue interpretation
+  // Handler is found, set exception object to ACC_REG and continue interpretation.
+  // If the exception landed in the frame interrupted by a ThrowImplicit thunk
+  // (identity: the FP saved by the thunk), restore the volatile iregs
+  // snapshotted at the trap, as the helper call clobbered them.
+  ldr   x9, [ECTYPE_REG, #ECTYPE_TRAP_FRAME_RBP_OFFSET]
+  cmp   x9, x29
+  b.ne  .Lcatch_no_trap_snapshot
+  RESTORE_TRAP_IREGS
+.Lcatch_no_trap_snapshot:
   str   x12, [ECTYPE_REG, #ECTYPE_IACC_OFFSET]
   b     .Lrestart_interpretation
 
@@ -918,6 +957,13 @@ common_landing_pad:
   POP_REGS x8, x1, x9, x2, x3, x4
 
 .Lhandle_c2i_or_rethrow:
+  // If the frame being unwound is the one interrupted by a ThrowImplicit thunk,
+  // drop its pending volatile-ireg snapshot: the exception is not caught here.
+  ldr   x9, [ECTYPE_REG, #ECTYPE_TRAP_FRAME_RBP_OFFSET]
+  cmp   x9, x29
+  b.ne  .Lno_trap_snapshot
+  str   xzr, [ECTYPE_REG, #ECTYPE_TRAP_FRAME_RBP_OFFSET]
+.Lno_trap_snapshot:
   mov   x0, x12 // x0 := exception
 
   ldr   ECTYPE_REG, [x29, #-ECTYPE_REG_SAVED_SLOT_OFFSET]

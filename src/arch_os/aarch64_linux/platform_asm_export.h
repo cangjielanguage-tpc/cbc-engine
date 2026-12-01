@@ -30,3 +30,11 @@
 
 #define EXTRA_REG x21
 #define EXTRA_REGd w21
+
+// Number of volatile iregs clobbered between a checked-operation trap and the
+// interrupted frame's catch handler: the C2I adapter stores ABI args into
+// IR1..IR9 and TAIL_REG (IR10), and the implicit-exception helper running as a
+// nested interpretation clobbers them further. The ThrowImplicit thunk
+// snapshots IR1..ECTYPE_TRAP_IREG_COUNT (see .Lthunk_op_ThrowImplicit in
+// trampolines.S).
+#define ECTYPE_TRAP_IREG_COUNT 10

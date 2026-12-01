@@ -28,6 +28,15 @@
 
 #define ECTYPE_FUNC_COUNTER_OFFSET 248
 
+// Snapshot of the interrupted frame's volatile iregs, written by the ThrowImplicit
+// thunk before the implicit-exception helper is invoked (the helper is entered via
+// the C2I adapter, which stores ABI args into the shared Ectype's iregs, and then
+// runs as a nested interpretation). The snapshot is indexed by IReg number:
+// slot for IRn is at (ECTYPE_TRAP_IREGS_OFFSET + ECTYPE_REG_SIZE * n), slot 0 unused.
+// Backed by Ectype::trapSavedIRegs / Ectype::trapFrameRbp.
+#define ECTYPE_TRAP_IREGS_OFFSET 264
+#define ECTYPE_TRAP_FRAME_RBP_OFFSET (ECTYPE_TRAP_IREGS_OFFSET + ECTYPE_REG_SIZE * (ECTYPE_TRAP_IREG_COUNT + 1))
+
 #define FUNCTION_HANDLE_C2CALL_OFFSET 8
 #define FUNCTION_HANDLE_BYTECODE_OFFSET 16
 

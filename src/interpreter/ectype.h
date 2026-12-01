@@ -123,6 +123,18 @@ public:
     int64_t funcCtr { 0 };
     uint32_t magic = MAGIC_WORD;
 
+    // Snapshot of the interrupted frame's volatile iregs (IR1..IR[ECTYPE_TRAP_IREG_COUNT],
+    // arch-dependent, includes TAIL_REG), taken by the ThrowImplicit thunk before the
+    // implicit-exception helper is invoked. The helper is entered through the C2I adapter
+    // and runs as a nested interpretation on this shared Ectype, clobbering the volatile
+    // iregs that the interrupted frame's catch handler may still rely on (e.g. an SRET
+    // pointer kept in IR1). trapFrameRbp stores the interrupted frame's frame pointer as
+    // identity and doubles as the "snapshot pending" flag (0 = no active snapshot); the
+    // catch-resume path restores the snapshot for the matching frame only.
+    // Indexed by IReg number: slot 0 is unused, IRn at trapSavedIRegs[n].
+    uintptr_t trapSavedIRegs[ECTYPE_TRAP_IREG_COUNT + 1];
+    uintptr_t trapFrameRbp = 0;
+
 private:
     Logging::Level LogLevel() { return funcCtr > Log::skipThreshold ? Logging::Level::TRACE : Logging::Level::BLOCK; }
 };
@@ -132,6 +144,8 @@ class EctypeInvariants {
     static_assert(offsetof(Ectype, fregs) == ECTYPE_FREGS_OFFSET);
     static_assert(offsetof(Ectype, funcCtr) == ECTYPE_FUNC_COUNTER_OFFSET);
     static_assert(offsetof(Ectype, iregs[IReg::IR_ACC]) == ECTYPE_IACC_OFFSET);
+    static_assert(offsetof(Ectype, trapSavedIRegs) == ECTYPE_TRAP_IREGS_OFFSET);
+    static_assert(offsetof(Ectype, trapFrameRbp) == ECTYPE_TRAP_FRAME_RBP_OFFSET);
     static_assert(ECTYPE_IACC_NUM == IReg::IR_ACC);
     static_assert(IReg::COUNT == ECTYPE_IREGS_COUNT);
 };
