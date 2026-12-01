@@ -22,6 +22,7 @@
 #include "interpreter/loggers.h"
 #include "offsets_index.h"
 #include "resolution/resolution.h"
+#include "runtimesupport/adapters.h"
 #include "runtimesupport/runtime.h"
 #include "utils/assertion.h"
 #include "utils/logger.h"
@@ -1692,9 +1693,51 @@ public:
         UNWRAP_OPT(method, resolver.Query(Index<DirectCall>(methodId)), Fail);
         if (auto data = std::get_if<DirectCall::Compiled>(&method->data)) {
             emit.MovImm(Format::Width::W64, dst, data->funcPtr);
-        } else {
-            Fail();
+            return;
         }
+
+        auto* handle    = std::get<Interpretation::DynamicFunctionHandle*>(method->data);
+        auto definition = Decode::Read(session, handle->methodDef);
+        if (!definition.GetFlags().Is(Image::MethodFlag::FOREIGN)) {
+            Fail("Cannot take a C address of a non-foreign interpreted method");
+            return;
+        }
+        auto flags = definition.GetABIFlags();
+        if (definition->abiKind != Image::MethodAbiKind::STATIC || definition->arity != 0 ||
+            flags.Is(Image::MethodRefFlag::SRET) || flags.Is(Image::MethodRefFlag::HAS_OUTER_TI)) {
+            Fail("Unsupported managed calling convention for an interpreted C callback");
+            return;
+        }
+        auto signature = Engine::TermManager::Resolve(session, definition.Signature());
+        if (signature.GetKind() != Engine::TermKind::FUNCTIONAL || signature.GetLength() == 0) {
+            Fail("Cannot resolve the signature of an interpreted C callback");
+            return;
+        }
+        AbiAssigner abi;
+        for (uint32_t i = 0; i < signature.GetLength(); ++i) {
+            auto term           = signature.Subterm(i);
+            auto kind           = term.GetKind();
+            const bool isReturn = i + 1 == signature.GetLength();
+            const bool scalar   = (kind >= Engine::TermKind::BOOLEAN && kind <= Engine::TermKind::F64) ||
+                                kind == Engine::TermKind::C_POINTER;
+            if (!scalar && !(isReturn && (kind == Engine::TermKind::UNIT || kind == Engine::TermKind::VOID))) {
+                Fail("Unsupported value type in an interpreted C callback");
+                return;
+            }
+            if (!isReturn) {
+                abi.Consume(term.IsFloat() ? CbcTypeKind::F64 : CbcTypeKind::I64);
+            }
+        }
+        if (abi.MaxStackSlot() != 0) {
+            Fail("Stack arguments in interpreted C callbacks are not supported");
+            return;
+        }
+        auto* trampoline = RTSupport::Adapters::TryGetForeignCallTrampoline(handle);
+        if (!trampoline) {
+            Fail("No native-to-managed trampoline available for the interpreted C callback");
+            return;
+        }
+        emit.MovImm(Format::Width::W64, dst, reinterpret_cast<uintptr_t>(trampoline));
     }
 
     void CallCFunc(IReg target, uint32_t methodId, Utils::Span<const Location> args) override
