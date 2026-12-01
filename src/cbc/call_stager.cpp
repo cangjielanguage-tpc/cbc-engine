@@ -90,26 +90,24 @@ void CallStager::StageForeignStructArg(
             break;
         }
         case CAbiPassBy::STACK: {
-            if (plan.hfaElementSize != 0) {
-                if (desc.exhaustFRegsOnHfaSpill && !(varArgPos && desc.onlyOnStackVarargs)) {
-                    while (abi.FreeFRegs() > 0) {
-                        abi.Consume(CbcTypeKind::F64);
-                    }
+            bool isHfa = plan.hfaElementSize != 0;
+            if (isHfa && desc.exhaustFRegsOnHfaSpill && !(varArgPos && desc.onlyOnStackVarargs)) {
+                while (abi.FreeFRegs() > 0) {
+                    abi.Consume(CbcTypeKind::F64);
                 }
-                auto width = plan.hfaElementSize;
-                auto base  = desc.compactStackSlots && !varArgPos ? abi.ConsumeStackBytes(size, width)
-                                                                  : abi.ConsumeStackArea(size);
-                auto ldk   = width == 2 ? LDK::LD_U16 : (width == 4 ? LDK::LD_32 : LDK::LD_64);
-                for (uint32_t offset = 0; offset < size; offset += width) {
-                    auto dst = base + offset;
-                    moves.AddLoadFromAddr(Location::Stack(dst), srcAddr, offset, ldk);
-                }
-                break;
             }
-            auto base = abi.ConsumeStackArea(size);
-            // Place struct in stack args area.
-            for (uint32_t offset = 0; offset < size; offset += STACK_SLOT_SIZE) {
-                moves.AddLoadFromAddr(Location::Stack(base + offset), srcAddr, offset, LDK::LD_64);
+
+            auto width = isHfa ? plan.hfaElementSize : STACK_SLOT_SIZE;
+            auto base  = isHfa && desc.compactStackSlots && !varArgPos ? abi.ConsumeStackBytes(size, width)
+                                                                       : abi.ConsumeStackArea(size);
+            auto ldk   = LDK::LD_64;
+            if (width == 2)
+                ldk = LDK::LD_U16;
+            else if (width == 4)
+                ldk = LDK::LD_32;
+
+            for (uint32_t offset = 0; offset < size; offset += width) {
+                moves.AddLoadFromAddr(Location::Stack(base + offset), srcAddr, offset, ldk);
             }
             break;
         }
@@ -132,7 +130,6 @@ ForeignStagingResult CallStager::StageForeign(
     ForeignStagingResult staging;
     auto& result = staging.result;
 
-    int varArgLabelsCnt = (sig.isVarArg ? 1 : 0);
     if (!CheckForeignArgCount(args.Size(), flags, sig, result)) {
         return staging;
     }
@@ -146,59 +143,50 @@ ForeignStagingResult CallStager::StageForeign(
     });
     Utils::Vector<ForeignStructCopy> structCopies;
 
-    int idx = 0;
+    bool returnsInRegisters = retPlan.has_value() && retPlan->passBy == CAbiPassBy::REGS;
+    Location resultAddress  = retPlan.has_value() ? args[0] : Location::Nil();
+    size_t argIndex         = retPlan.has_value() ? 1 : 0;
 
-    if (retPlan.has_value()) {
-        idx++;
-        if (retPlan->passBy != CAbiPassBy::EMPTY && retPlan->passBy != CAbiPassBy::REGS) {
-            moves.AddMove(abi.ConsumeSret(), args[0], CbcTypeKind::REC);
-        }
+    if (retPlan.has_value() && retPlan->passBy != CAbiPassBy::EMPTY && !returnsInRegisters) {
+        moves.AddMove(abi.ConsumeSret(), resultAddress, CbcTypeKind::REC);
     }
 
-    auto params = sig.params;
-    ASSERT(args.Size() >= params.Size() + idx - varArgLabelsCnt);
-
-    bool isVarArg = false;
-    for (size_t j = 0; j < params.Size(); ++j) {
-        if (params[j].isVarArgLabel) {
-            isVarArg = true;
+    bool variadic = false;
+    for (const auto& param : sig.params) {
+        if (param.isVarArgLabel) {
+            variadic = true;
             continue;
         }
 
-        if (params[j].isVArray) {
-            // VArrays are always passed by reference.
-            auto target = isVarArg ? abi.ConsumeVarArg(CbcTypeKind::I64) : abi.Consume(CbcTypeKind::I64);
-            moves.AddMove(target, args[idx++], CbcTypeKind::I64);
-        } else if (params[j].kind == CbcTypeKind::REC) {
-            // Pass struct argument by value.
-            StageForeignStructArg(args[idx++], params[j], isVarArg, moves, abi, structCopies);
-        } else {
-            auto kind   = params[j].kind;
-            auto target = isVarArg ? abi.ConsumeVarArg(kind) : abi.Consume(kind);
-            moves.AddMove(target, args[idx++], kind);
+        auto source = args[argIndex++];
+        if (param.kind == CbcTypeKind::REC && !param.isVArray) {
+            StageForeignStructArg(source, param, variadic, moves, abi, structCopies);
+            continue;
         }
+
+        auto kind   = param.isVArray ? CbcTypeKind::I64 : param.kind;
+        auto target = variadic ? abi.ConsumeVarArg(kind) : abi.Consume(kind);
+        moves.AddMove(target, source, kind);
     }
 
     uint32_t sretSpillOffset = 0;
-    if (retPlan.has_value() && retPlan->PiecesNum() > 0) {
-        // If sretAddrLocation is reg, move resolver can spoil it, so save it to stack before resolution.
-        auto sretAddrLocation = args[0];
-        if (sretAddrLocation.Kind() != Location::SLOT) {
-            sretSpillOffset = abi.ConsumeStackArea(STACK_SLOT_SIZE);
-            moves.AddMove(Location::Stack(sretSpillOffset), sretAddrLocation);
-        }
+    if (returnsInRegisters && resultAddress.Kind() != Location::SLOT) {
+        // Preserve the result address before argument moves overwrite its register.
+        sretSpillOffset = abi.ConsumeStackArea(STACK_SLOT_SIZE);
+        moves.AddMove(Location::Stack(sretSpillOffset), resultAddress);
     }
 
     // By-reference struct copies are placed after all stack arguments:
     // the I2N adapter copies only the stack-argument area, so each copy
     // stays in the frame and only its pointer is passed.
-    uint32_t copyOffset = static_cast<uint32_t>(abi.MaxStackBytes());
+    staging.stackBytes       = abi.MaxStackBytes();
+    uint32_t passingAreaSize = static_cast<uint32_t>(staging.stackBytes);
     for (auto& copy : structCopies) {
-        copy.dstOffset = copyOffset;
+        copy.dstOffset = passingAreaSize;
         for (uint32_t offset = 0; offset < copy.size; offset += STACK_SLOT_SIZE) {
-            moves.AddLoadFromAddr(Location::Stack(copyOffset + offset), copy.srcAddr, offset, LDK::LD_64);
+            moves.AddLoadFromAddr(Location::Stack(copy.dstOffset + offset), copy.srcAddr, offset, LDK::LD_64);
         }
-        copyOffset += MathUtils::AlignUp(copy.size, STACK_SLOT_SIZE);
+        passingAreaSize += MathUtils::AlignUp(copy.size, STACK_SLOT_SIZE);
     }
 
     if (!moves.Resolve(moveEmitter)) {
@@ -215,20 +203,18 @@ ForeignStagingResult CallStager::StageForeign(
         }
     }
 
-    if (retPlan.has_value() && retPlan->PiecesNum() > 0) {
+    if (returnsInRegisters) {
         // Move sret destination address into ACC. It will be used after call by `EmitFillSRetAreaByRegs`.
-        auto sretAddrLocation = args[0];
-        if (sretAddrLocation.Kind() != Location::SLOT) {
+        if (resultAddress.Kind() != Location::SLOT) {
             moveEmitter.LeaParamArea(IReg::IR_ACC, sretSpillOffset);
             moveEmitter.AssignIRegFromAddr(IReg::IR_ACC, Location::IReg(IReg::IR_ACC), 0, LDK::LD_64);
         } else {
-            moveEmitter.AssignRegFromFrame(IReg::IR_ACC, sretAddrLocation.StackOffset(), LDK::LD_64);
+            moveEmitter.AssignRegFromFrame(IReg::IR_ACC, resultAddress.StackOffset(), LDK::LD_64);
         }
     }
 
-    staging.stackBytes         = abi.MaxStackBytes();
     staging.fregs              = abi.MaxFRegs();
-    result.maxParamPassingSize = std::max(result.maxParamPassingSize, copyOffset);
+    result.maxParamPassingSize = passingAreaSize;
     return staging;
 }
 
