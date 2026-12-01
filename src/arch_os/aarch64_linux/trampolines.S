@@ -19,6 +19,8 @@
     #define engine_trampolines_dyn_static_end _engine_trampolines_dyn_static_end
     #define engine_unsupported_c2i_static_virtual_call _engine_unsupported_c2i_static_virtual_call
     #define engine_trampolines_direct_start _engine_trampolines_direct_start
+    #define engine_trampolines_foreign_start _engine_trampolines_foreign_start
+    #define engine_n2c_stub _engine_n2c_stub
     #define engine_all_regs_c2i_call _engine_all_regs_c2i_call
     #define engine_iregs_only_c2i_call _engine_iregs_only_c2i_call
     #define engine_c_abi_adapter _engine_c_abi_adapter
@@ -117,6 +119,8 @@ declare_hidden engine_trampolines_dyn_sret_end
 declare_hidden engine_trampolines_dyn_static_start
 declare_hidden engine_trampolines_dyn_static_end
 declare_hidden engine_trampolines_direct_start
+declare_hidden engine_trampolines_foreign_start
+declare_hidden engine_n2c_stub
 declare_hidden engine_all_regs_c2i_call
 declare_hidden engine_iregs_only_c2i_call
 declare_hidden engine_universal_direct_function_handles
@@ -174,6 +178,8 @@ engine_cjthread_specific_offset:
 engine_stack_grow_stub:
   .skip 8
 engine_i2n_stub:
+  .skip 8
+engine_n2c_stub:
   .skip 8
 engine_future_execute_function:
   .skip 8
@@ -255,6 +261,30 @@ engine_trampolines_direct_start:
   .endr
 .endm
   repeat_trampoline_direct TRAMPOLINE_COUNT
+
+// Match the runtime's native-to-Cangjie entry contract. The supported
+// callback signatures use argument registers only, so no stack data is copied.
+.balign 16
+engine_universal_foreign_call:
+  adrp  x11, Page(engine_trampolines_direct_start)
+  add   x11, x11, PageOff(engine_trampolines_direct_start)
+  add   x11, x11, x9, lsl #3
+  stp   x11, xzr, [sp, #-16]!
+  adrp  x16, Page(engine_n2c_stub)
+  ldr   x16, [x16, PageOff(engine_n2c_stub)]
+  br    x16
+
+.balign 16
+engine_trampolines_foreign_start:
+.macro repeat_trampoline_foreign count
+  .set i, 0
+  .rept \count
+      mov x9, i
+      b engine_universal_foreign_call
+      .set i, i + 1
+  .endr
+.endm
+  repeat_trampoline_foreign TRAMPOLINE_COUNT
 
 
 .balign 16
