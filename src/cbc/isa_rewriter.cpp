@@ -107,7 +107,7 @@ struct RewriterMoveEmitter : public MoveEmitter {
     const FrameLayout& frameLayout;
     Emitter::Emitter& emit;
 
-    RewriterMoveEmitter(const FrameLayout& frameLayout, Emitter::Emitter& emit) : emit(emit), frameLayout(frameLayout)
+    RewriterMoveEmitter(const FrameLayout& frameLayout, Emitter::Emitter& emit) : frameLayout(frameLayout), emit(emit)
     {}
 
     void AssignIReg(IReg dst, IReg src) override { emit.Mov(dst, src); }
