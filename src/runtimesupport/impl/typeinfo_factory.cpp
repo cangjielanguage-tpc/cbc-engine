@@ -831,6 +831,21 @@ static std::optional<TypeInfo> CreateTypeInfoDyn(
         }
     }
 
+    // These classes have native synchronization state outside the fields described by CBC.
+    const auto typeName = builder.aotTypeDefName;
+    if (!builder.isAot &&
+        (typeName == "std.sync:Mutex" || typeName == "std.sync:Monitor" || typeName == "std.sync:WaitQueue")) {
+        auto* native = g_CJNativeInterfaceInstance.typeInfo(std::string(typeName).c_str());
+        if (!native) {
+            Log::typeinfo.Log(Logging::Level::ERROR, [&](Stream::Output& out) {
+                out << "Missing native synchronization layout for " << typeName << Stream::endl;
+            });
+            return std::nullopt;
+        }
+        builder.instanceSize  = native->instanceSize;
+        builder.flag         |= native->flag & (MUTEX_CLASS | MONITOR_CLASS | WAIT_QUEUE_CLASS);
+    }
+
     return TypeInfo(builder.Build());
 }
 
