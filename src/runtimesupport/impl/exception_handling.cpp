@@ -1,6 +1,7 @@
 #include "exception_handling.h"
 
 #include <algorithm>
+#include <cstring>
 
 #include "engine/image/reader.h"
 #include "engine/terms.h"
@@ -10,10 +11,31 @@
 
 namespace EHSupport {
 
+static void RestoreInlineCaller(
+    const Interpretation::InlineExceptionRegion& region, Interpretation::Ectype& ectype, uint8_t* frameStart
+)
+{
+    for (size_t i = 0; i < region.iRegSaveOffsets.size(); ++i) {
+        if (const auto offset = region.iRegSaveOffsets[i]; offset != 0) {
+            std::memcpy(&ectype.iregs[i], frameStart + offset, sizeof(ectype.iregs[i]));
+        }
+    }
+    for (size_t i = 0; i < region.fRegSaveOffsets.size(); ++i) {
+        if (const auto offset = region.fRegSaveOffsets[i]; offset != 0) {
+            std::memcpy(&ectype.fregs[i], frameStart + offset, sizeof(ectype.fregs[i]));
+        }
+    }
+    if (region.clearSize != 0) {
+        std::memset(frameStart + region.clearOffset, 0, region.clearSize);
+    }
+}
+
 uint64_t engine_get_exception_handler(
     Interpretation::DynamicFunctionHandle* handle,
     Decoder::ByteReader& reader,
-    Interpretation::ExecBytecodeInfo* bytecode
+    Interpretation::ExecBytecodeInfo* bytecode,
+    Interpretation::Ectype& ectype,
+    uint8_t* frameStart
 )
 {
     Engine::Session session(Engine::GetEngineInstance());
@@ -32,7 +54,20 @@ uint64_t engine_get_exception_handler(
 
     ASSERT(bcPos > 0);
 
-    auto exPos      = bcPos - 1;
+    const auto throwPos = bcPos - 1;
+    const auto& inlineRegions = bytecode->inlineExceptionRegions;
+    const auto inlineRegion = std::find_if(inlineRegions.begin(), inlineRegions.end(), [&](const auto& region) {
+        const auto& frame = bytecode->inlineFrames[region.frameIndex];
+        return frame.begin <= throwPos && throwPos < frame.end;
+    });
+    if (inlineRegion != inlineRegions.end()) {
+        if (const auto target = inlineRegion->FindHandler(throwPos)) {
+            reader.Advance(static_cast<int64_t>(*target) - bcPos);
+            return EXC_HANDLER_FOUND;
+        }
+    }
+    const auto exPos =
+        inlineRegion == inlineRegions.end() ? throwPos : bytecode->inlineFrames[inlineRegion->frameIndex].callerCallEnd - 1;
     auto methodCode = Decode::Read(session, methodDef.MethodCode().value());
     auto regions    = Decode::GetExceptionRegions(session, methodCode);
     auto it         = std::find_if(regions.begin(), regions.end(), [&](const Image::ExceptionRegion& region) {
@@ -58,6 +93,9 @@ uint64_t engine_get_exception_handler(
     }
 
     auto delta = static_cast<int64_t>(target.value()) - static_cast<int64_t>(bcPos);
+    if (inlineRegion != inlineRegions.end()) {
+        RestoreInlineCaller(*inlineRegion, ectype, frameStart);
+    }
     reader.Advance(delta);
     return EXC_HANDLER_FOUND;
 }
@@ -92,15 +130,10 @@ static void FreeStrings(char* methodName, char* className, char* fileName)
 }
 
 // TODO print "<...>" if type or method arity is > 1
-void VisitFrameDescriptionsProvider(
-    INT_FunctionHandle fuh, void* pos, void* ctx, void (*callback)(void* ctx, INT_InterpretedFrameDesc* desc)
-)
+static void DescribeFrame(const Interpretation::StackTraceFrame& frame, INT_InterpretedFrameDesc* frameDesc)
 {
-    INT_InterpretedFrameDesc description {};
-    auto* frameDesc = &description;
     Engine::Session session(Engine::GetEngineInstance());
-    auto bytecode = static_cast<const Interpretation::ExecBytecodeInfo*>(fuh);
-    auto dynFuh   = bytecode->ownerFuh;
+    auto dynFuh = frame.function;
     ASSERT(dynFuh != nullptr);
 
     auto methodDef = Decode::Read(session, dynFuh->methodDef);
@@ -109,24 +142,15 @@ void VisitFrameDescriptionsProvider(
         return;
     }
 
-    // Line number
-    {
+    frameDesc->lineNumber = 0;
+    if (frame.sourcePos) {
         auto code = Decode::Read(session, methodDef.MethodCode().value());
         auto sourceCodeInfo = Decode::GetSourceCodeInfo(session, code);
         auto& cbcBcPositions = sourceCodeInfo.cbcBcPositions;
         auto& cbcSourceLineNumbers = sourceCodeInfo.sourceLineNumbers;
-        auto& bcPositionsForExceptions = bytecode->bcPositionsForExceptions;
-
-        frameDesc->lineNumber = 0;
-
-        for (auto& [rewritten, original] : bcPositionsForExceptions) {
-            if (rewritten == static_cast<uint32_t>(reinterpret_cast<uintptr_t>(pos))) {
-                for (size_t i = 0; i < cbcBcPositions.Size(); ++i) {
-                    if (cbcBcPositions[i] == original) {
-                        frameDesc->lineNumber = cbcSourceLineNumbers[i];
-                        break;
-                    }
-                }
+        for (size_t i = 0; i < cbcBcPositions.Size(); ++i) {
+            if (cbcBcPositions[i] == *frame.sourcePos) {
+                frameDesc->lineNumber = cbcSourceLineNumbers[i];
                 break;
             }
         }
@@ -183,8 +207,19 @@ void VisitFrameDescriptionsProvider(
         frameDesc->fileName = AllocateString("unknown"); // should it be possible?
     }
 
-    callback(ctx, frameDesc);
-    FreeStrings(frameDesc->methodName, frameDesc->className, frameDesc->fileName);
+}
+
+void VisitFrameDescriptionsProvider(
+    INT_FunctionHandle fuh, void* pos, void* ctx, void (*callback)(void* ctx, INT_InterpretedFrameDesc* desc)
+)
+{
+    const auto* bytecode = static_cast<const Interpretation::ExecBytecodeInfo*>(fuh);
+    for (const auto& frame : bytecode->GetStackTraceFrames(reinterpret_cast<uintptr_t>(pos))) {
+        INT_InterpretedFrameDesc description {};
+        DescribeFrame(frame, &description);
+        callback(ctx, &description);
+        FreeStrings(description.methodName, description.className, description.fileName);
+    }
 }
 
 } // namespace EHSupport

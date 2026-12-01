@@ -24,8 +24,10 @@ namespace {
 
 using Interpretation::ExecBytecodeInfo;
 using Interpretation::GCPositionalInfo;
+using Interpretation::InlineExceptionRegion;
 using Interpretation::InlineFrame;
 using Interpretation::Resource;
+using Interpretation::RuntimeExceptionHandler;
 using Interpretation::StackPtrsPositionalInfo;
 
 struct PreparedInlineSite {
@@ -52,7 +54,9 @@ struct RelocatedMetadata {
     Interpretation::GcInfo gcInfo;
     Interpretation::StackPtrsInfo stackPtrsInfo;
     std::vector<std::pair<uint32_t, uint32_t>> bcPositionsForExceptions;
+    std::optional<std::vector<RuntimeExceptionHandler>> exceptionHandlers;
     std::vector<InlineFrame> inlineFrames;
+    std::vector<InlineExceptionRegion> inlineExceptionRegions;
     InstructionOffsetsIndex offsetsIndex;
 };
 
@@ -145,7 +149,8 @@ std::optional<PreparedInlineSite> PrepareSite(
     auto* callee        = site.expectedCalleeBytecode;
     auto* currentCallee = site.calleeFuh->bytecode.load();
     if (currentCallee != callee || callee->version != site.expectedCalleeVersion || callee->ownerFuh != site.calleeFuh ||
-        !HasSupportedInlineAbi(*callee) || (callee->abiInfo.hasTailReg && caller.frameSize == caller.staticFrameSize)) {
+        !callee->exceptionHandlers || !callee->inlineExceptionRegions.empty() || !HasSupportedInlineAbi(*callee) ||
+        (callee->abiInfo.hasTailReg && caller.frameSize == caller.staticFrameSize)) {
         return std::nullopt;
     }
     const auto calleeInstructions = DecodeRuntimeBytecode(callee->code);
@@ -410,6 +415,17 @@ void RelocateMetadataPosition(uint32_t& position, const std::vector<RewrittenCod
     position = *relocated;
 }
 
+void RelocateExceptionHandlers(
+    std::vector<RuntimeExceptionHandler>& handlers, const std::vector<RewrittenCodeEdit>& edits
+)
+{
+    for (auto& handler : handlers) {
+        RelocateMetadataPosition(handler.begin, edits);
+        RelocateMetadataPosition(handler.end, edits);
+        RelocateMetadataPosition(handler.target, edits);
+    }
+}
+
 void RelocateSourcePositions(
     std::vector<std::pair<uint32_t, uint32_t>>& positions, const std::vector<RewrittenCodeEdit>& edits, uint32_t base
 )
@@ -434,13 +450,15 @@ void RelocateInlineFrame(InlineFrame& frame, const std::vector<RewrittenCodeEdit
 std::vector<InlineFrame> RelocateInlineFrames(
     const ExecBytecodeInfo& source,
     const std::vector<PreparedInlineSite>& sites,
-    const AssembledBytecode& assembled
+    const AssembledBytecode& assembled,
+    std::vector<size_t>& siteFrameIndices
 )
 {
     auto frames = source.inlineFrames;
     for (auto& frame : frames) {
         RelocateInlineFrame(frame, assembled.edits, 0);
     }
+    siteFrameIndices.reserve(sites.size());
     for (size_t i = 0; i < sites.size(); ++i) {
         const auto& site = sites[i];
         const auto rootIndex = frames.size();
@@ -448,6 +466,7 @@ std::vector<InlineFrame> RelocateInlineFrames(
         const auto end = static_cast<uint32_t>(begin + site.body.bytecode.Size());
         auto sourcePositions = site.callee->bcPositionsForExceptions;
         RelocateSourcePositions(sourcePositions, site.body.edits, begin);
+        siteFrameIndices.push_back(rootIndex);
         frames.push_back(InlineFrame {
             .begin = begin,
             .end = end,
@@ -464,6 +483,64 @@ std::vector<InlineFrame> RelocateInlineFrames(
         }
     }
     return frames;
+}
+
+std::optional<std::vector<InlineExceptionRegion>> RelocateInlineExceptionRegions(
+    const ExecBytecodeInfo& source,
+    const InlineFramePlan& framePlan,
+    const std::vector<PreparedInlineSite>& sites,
+    const AssembledBytecode& assembled,
+    const std::vector<InlineFrame>& frames,
+    const std::vector<size_t>& siteFrameIndices
+)
+{
+    auto regions = source.inlineExceptionRegions;
+    const auto slotShift = static_cast<int32_t>(framePlan.layout.callerSlotShift);
+    for (auto& region : regions) {
+        RelocateExceptionHandlers(region.handlers, assembled.edits);
+        for (auto& offset : region.iRegSaveOffsets) {
+            if (offset != 0) {
+                offset -= slotShift;
+            }
+        }
+        for (auto& offset : region.fRegSaveOffsets) {
+            if (offset != 0) {
+                offset -= slotShift;
+            }
+        }
+        if (region.clearSize != 0) {
+            region.clearOffset -= slotShift;
+        }
+    }
+    for (size_t i = 0; i < sites.size(); ++i) {
+        const auto& site = sites[i];
+        if (!site.body.canThrow) {
+            continue;
+        }
+        const auto& placement = framePlan.placements[i];
+        const auto frameIndex = siteFrameIndices[i];
+        const auto begin = frames[frameIndex].begin;
+        auto handlers = *site.callee->exceptionHandlers;
+        RelocateExceptionHandlers(handlers, site.body.edits);
+        for (auto& handler : handlers) {
+            if (handler.begin > handler.end || handler.end > site.body.bytecode.Size() ||
+                handler.target >= site.body.bytecode.Size()) {
+                return std::nullopt;
+            }
+            handler.begin += begin;
+            handler.end += begin;
+            handler.target += begin;
+        }
+        regions.push_back(InlineExceptionRegion {
+            .frameIndex = frameIndex,
+            .iRegSaveOffsets = placement.iRegSaveOffsets,
+            .fRegSaveOffsets = placement.fRegSaveOffsets,
+            .clearOffset = placement.localsOffset,
+            .clearSize = placement.clearOnReturn ? placement.localsSize : 0,
+            .handlers = std::move(handlers),
+        });
+    }
+    return regions;
 }
 
 std::optional<RelocatedMetadata> RelocateMetadata(
@@ -524,11 +601,24 @@ std::optional<RelocatedMetadata> RelocateMetadata(
     auto bcPositionsForExceptions = source.bcPositionsForExceptions;
     RelocateSourcePositions(bcPositionsForExceptions, assembled.edits, 0);
 
+    auto exceptionHandlers = source.exceptionHandlers;
+    if (exceptionHandlers) {
+        RelocateExceptionHandlers(*exceptionHandlers, assembled.edits);
+    }
+    std::vector<size_t> siteFrameIndices;
+    auto inlineFrames = RelocateInlineFrames(source, sites, assembled, siteFrameIndices);
+    auto inlineExceptionRegions =
+        RelocateInlineExceptionRegions(source, framePlan, sites, assembled, inlineFrames, siteFrameIndices);
+    if (!inlineExceptionRegions) {
+        return std::nullopt;
+    }
     return RelocatedMetadata {
         .gcInfo                   = std::move(gcInfo),
         .stackPtrsInfo            = std::move(stackPtrsInfo),
         .bcPositionsForExceptions = std::move(bcPositionsForExceptions),
-        .inlineFrames             = RelocateInlineFrames(source, sites, assembled),
+        .exceptionHandlers        = std::move(exceptionHandlers),
+        .inlineFrames             = std::move(inlineFrames),
+        .inlineExceptionRegions   = std::move(*inlineExceptionRegions),
         .offsetsIndex             = source.offsetsIndex.RelocateRewrittenOffsets(assembled.edits),
     };
 }
@@ -625,7 +715,9 @@ InlineResult Rebuild(const InlinePlan& plan, Memory::Heap& heap)
         .stackPtrsInfo            = std::move(metadata.stackPtrsInfo),
         .offsetsIndex             = std::move(metadata.offsetsIndex),
         .bcPositionsForExceptions = std::move(metadata.bcPositionsForExceptions),
+        .exceptionHandlers        = std::move(metadata.exceptionHandlers),
         .inlineFrames             = std::move(metadata.inlineFrames),
+        .inlineExceptionRegions   = std::move(metadata.inlineExceptionRegions),
         .version                  = source->version,
         .ownerFuh                 = source->ownerFuh,
     };
