@@ -30,6 +30,30 @@ void DecodeAndAdvance(RT::Opcode opcode, Decoder::ByteReader& reader)
 #undef DECODE_INSTRUCTION
 }
 
+bool ThrowsImplicitly(RT::Opcode opcode)
+{
+    using Opcode = RT::Opcode;
+    switch (opcode) {
+        case Opcode::CBIN8:
+        case Opcode::CBIN16:
+        case Opcode::CBIN32:
+        case Opcode::CBIN64:
+        case Opcode::CBINI8I:
+        case Opcode::CBINI16I:
+        case Opcode::CBINI32I:
+        case Opcode::CBINI64I:
+        case Opcode::CBINI8W:
+        case Opcode::CBINI16W:
+        case Opcode::CBINI32W:
+        case Opcode::CBINI64W:
+        case Opcode::CHECKED_CONVERT:
+        case Opcode::NULLCHECK:
+        case Opcode::DIVCHECK:
+        case Opcode::ARRAY_INDEX_CHECK: return true;
+        default:                       return false;
+    }
+}
+
 bool IsSupportedInstruction(const Interpretation::Code& code, const RuntimeInstruction& instruction)
 {
     using Opcode = RT::Opcode;
@@ -80,23 +104,7 @@ bool IsSupportedInstruction(const Interpretation::Code& code, const RuntimeInstr
         case Opcode::CALL_CFUNC:
         case Opcode::VIRTUAL_CALL:
         case Opcode::INTERFACE_CALL:
-        case Opcode::INTERFACE_CALL_GENERIC:
-        case Opcode::CBIN8:
-        case Opcode::CBIN16:
-        case Opcode::CBIN32:
-        case Opcode::CBIN64:
-        case Opcode::CBINI8I:
-        case Opcode::CBINI16I:
-        case Opcode::CBINI32I:
-        case Opcode::CBINI64I:
-        case Opcode::CBINI8W:
-        case Opcode::CBINI16W:
-        case Opcode::CBINI32W:
-        case Opcode::CBINI64W:
-        case Opcode::CHECKED_CONVERT:
-        case Opcode::NULLCHECK:
-        case Opcode::DIVCHECK:
-        case Opcode::ARRAY_INDEX_CHECK:       return false;
+        case Opcode::INTERFACE_CALL_GENERIC: return false;
         // Frame operands whose relocation or ABI semantics still need support.
         case Opcode::STK_PARAM:
         case Opcode::STK_PARAM_F:
@@ -571,7 +579,7 @@ bool HasSupportedInlineGC(
     const auto& maps = callee.gcInfo.positionalInfo;
     size_t nextMap   = 0;
     for (const auto& instruction : instructions) {
-        if (instruction.opcode != RT::Opcode::GC_POINT) {
+        if (instruction.opcode != RT::Opcode::GC_POINT && !ThrowsImplicitly(instruction.opcode)) {
             continue;
         }
         if (nextMap == maps.Size()) {
@@ -620,7 +628,7 @@ std::optional<RelocatedInlineBody> RelocateInlineBody(
     for (size_t i = 0; i < instructionCount; ++i) {
         const auto& instruction = instructions[i];
         const auto begin        = output.Pos();
-        canThrow |= instruction.opcode == RT::Opcode::THROW;
+        canThrow |= instruction.opcode == RT::Opcode::THROW || ThrowsImplicitly(instruction.opcode);
         if (instruction.opcode == RT::Opcode::RET) {
             earlyReturns.push_back(static_cast<uint32_t>(begin));
             Encode(output, RT::B5i32 { .opc = RT::Opcode::JMP32, .imm32 = { .imm = 0 } });
