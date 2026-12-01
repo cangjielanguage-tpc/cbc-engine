@@ -343,21 +343,66 @@ struct IsaRewriter : public IsaParser {
     void StageManagedCallArgs(
         Utils::Span<const Location> args,
         CallAbiFlags const& flags,
-        ManagedCallSignature const& sig,
+        Resolution::MethodSignature const& sig,
         Location* outerTiLoc = nullptr,
         Location* thisTiLoc  = nullptr,
         bool genericParams   = false
     )
     {
-        auto result = stager.StageManaged(args, flags, sig, outerTiLoc, thisTiLoc, genericParams);
-        if (!result.ok) {
-            Fail(std::move(result.failure));
+        ASSERT(!sig.isVarArg);
+        pendingParamRefSlots.Clear();
+        pendingParamRecSlots.Clear();
+        pendingDerived    = std::nullopt;
+        auto params       = sig.Params();
+        auto funcVarCount = sig.tvars.GetLength();
+        auto expected     = ManagedArgCount(params.Size(), funcVarCount, flags);
+        if (args.Size() != expected) {
+            Stream::StringBuffer buf;
+            buf.PrintLn(
+                "Expected = {}. Actual = {}. ps = {}, ftvs = {}, sret = {}, outerti = {}, abi_kind = {}",
+                expected,
+                args.Size(),
+                params.Size(),
+                funcVarCount,
+                flags.isSRet,
+                flags.hasOuterTi,
+                flags.abiKind
+            );
+            Fail(buf.ToString());
             return;
         }
-        maxParamPassingSize  = std::max(maxParamPassingSize, result.maxParamPassingSize);
-        pendingParamRefSlots = std::move(result.paramRefSlots);
-        pendingParamRecSlots = std::move(result.paramRecSlots);
-        pendingDerived       = std::move(result.derived);
+        Location outerTi = Location::Nil();
+        Location thisTi  = Location::Nil();
+        auto consume     = [&](ManagedArgRole role, CbcTypeKind kind, Location target) {
+            switch (role) {
+                case ManagedArgRole::Derived:
+                    ASSERT(target.Kind() == Location::IREG);
+                    pendingDerived = target.IRegIdx();
+                    break;
+                case ManagedArgRole::OuterTi: outerTi = target; break;
+                case ManagedArgRole::ThisTi:  thisTi = target; break;
+                default:                      break;
+            }
+            if (target.Kind() == Location::SLOT) {
+                if (kind == CbcTypeKind::REF)
+                    pendingParamRefSlots.PushBack(target.SlotIdx());
+                if (kind == CbcTypeKind::REC)
+                    pendingParamRecSlots.PushBack(target.SlotIdx());
+            }
+        };
+        auto stackBytes = stager.StageManaged(args, flags, params, funcVarCount, genericParams, consume);
+        if (!stackBytes.has_value()) {
+            pendingParamRefSlots.Clear();
+            pendingParamRecSlots.Clear();
+            pendingDerived = std::nullopt;
+            Fail("Register kind mismatch");
+            return;
+        }
+        if (outerTiLoc)
+            *outerTiLoc = outerTi;
+        if (thisTiLoc)
+            *thisTiLoc = thisTi;
+        maxParamPassingSize = std::max(maxParamPassingSize, *stackBytes);
     }
 
     void Bcc(Format::Width width, Format::CC cc, AnyReg l, AnyReg r, int64_t delta) override
@@ -1370,16 +1415,14 @@ struct IsaRewriter : public IsaParser {
             EmitFillSRetAreaByRegs(retPlan);
         } else if (compiled) {
             // AOT managed call
-            auto callSig = MakeManagedCallSignature(method->signature);
             auto sym = emit.NewAddressSym(compiled->funcPtr);
-            StageManagedCallArgs(args, callFlags, callSig);
+            StageManagedCallArgs(args, callFlags, method->signature);
             EmitLogCall("call.2c", method);
             emit.DirectCall2c(sym);
             BindStatePoint();
         } else {
             // CBC managed call
-            auto callSig = MakeManagedCallSignature(method->signature);
-            StageManagedCallArgs(args, callFlags, callSig);
+            StageManagedCallArgs(args, callFlags, method->signature);
             EmitLogCall("call.2i", method);
             auto fuh = std::get<Interpretation::DynamicFunctionHandle*>(method->data);
             auto sym = emit.NewAddressSym(reinterpret_cast<uintptr_t>(fuh));
@@ -1401,8 +1444,7 @@ struct IsaRewriter : public IsaParser {
             session,
             Image::RefIdentifier<Image::MethodReference>(Image::RefId<Image::MethodReference>(methodId), fileId)
         );
-        auto info = MakeManagedCallSignature(method->signature);
-        StageManagedCallArgs(args, MakeCallAbiFlags(ref.flags, ref.abiKind), info);
+        StageManagedCallArgs(args, MakeCallAbiFlags(ref.flags, ref.abiKind), method->signature);
         EmitLogCall("call.virt", method);
         emit.VirtualCall(method->methodNum, method->extDefNum, method->sret);
         BindStatePoint();
@@ -1445,8 +1487,7 @@ struct IsaRewriter : public IsaParser {
 
         auto flags         = MakeCallAbiFlags(ref.flags, ref.abiKind);
         Location thisTiLoc = Location::Nil();
-        auto info          = MakeManagedCallSignature(method->signature);
-        StageManagedCallArgs(args, flags, info, nullptr, &thisTiLoc);
+        StageManagedCallArgs(args, flags, method->signature, nullptr, &thisTiLoc);
         EmitLogCall("call.interf", method);
 
         uint16_t thisTiLocArgNum = ArgNumber(thisTiLoc);
@@ -1476,8 +1517,7 @@ struct IsaRewriter : public IsaParser {
         auto flags          = MakeCallAbiFlags(ref.flags, ref.abiKind);
         Location outerTiLoc = Location::Nil();
         Location thisTiLoc  = Location::Nil();
-        auto info           = MakeManagedCallSignature(method->signature);
-        StageManagedCallArgs(args, flags, info, &outerTiLoc, &thisTiLoc);
+        StageManagedCallArgs(args, flags, method->signature, &outerTiLoc, &thisTiLoc);
         EmitLogCall("call.interf.g", method);
 
         uint16_t outerTiLocArgNum = ArgNumber(outerTiLoc);
@@ -1535,11 +1575,10 @@ struct IsaRewriter : public IsaParser {
         bool sret = (resolver.Wrap(retType).GetKind() == TK::REC) || generic;
 
         Resolution::MethodSignature sig { &resolver, term, Engine::Term::Predefined(Engine::TermKind::NIL) };
-        auto info = MakeManagedCallSignature(sig);
         StageManagedCallArgs(
             args,
             { .isSRet = sret, .hasOuterTi = true, .abiKind = Image::MethodAbiKind::REF_RECEIVER },
-            info,
+            sig,
             nullptr,
             nullptr,
             generic
@@ -2164,13 +2203,13 @@ std::optional<Interpretation::ExecBytecodeInfo> Rewrite(
     auto flags   = def.GetABIFlags();
     auto sigTerm = Engine::TermManager::Resolve(session, def.Signature());
 
-    auto selfSig         = MakeManagedCallSignature(sigTerm);
-    selfSig.funcVarCount = def->arity;
-    auto tailParams      = ComputeTailParams(
-        selfSig,
+    auto params     = sigTerm.SubTerms();
+    auto tailParams = ComputeTailParams(
+        Utils::Span(params.Data(), params.Size() - 1),
+        def->arity,
         { .isSRet     = flags.Is(Image::MethodRefFlag::SRET),
-               .hasOuterTi = flags.Is(Image::MethodRefFlag::HAS_OUTER_TI),
-               .abiKind    = def->abiKind },
+          .hasOuterTi = flags.Is(Image::MethodRefFlag::HAS_OUTER_TI),
+          .abiKind    = def->abiKind },
         AbiAssigner::PlatformDescription::FromTraits<HOST_PLATFORM>()
     );
 

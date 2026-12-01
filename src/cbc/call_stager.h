@@ -5,15 +5,12 @@
 #include "cbc/isa.h"
 #include "cbc/move_resolver.h"
 #include "engine/image/flags.h"
+#include "utils/function.h"
 #include "utils/span.h"
 #include "utils/vector.h"
 
 #include <optional>
 #include <string>
-
-namespace Engine {
-struct Term;
-} // namespace Engine
 
 namespace Resolution {
 struct Resolver;
@@ -22,18 +19,14 @@ struct MethodSignature;
 
 namespace Cbc {
 
-struct ManagedArg {
-    enum class Role {
-        Sret,
-        Derived,
-        Receiver,
-        Param,
-        FuncVar,
-        OuterTi,
-        ThisTi,
-    };
-    CbcTypeKind kind;
-    Role role;
+enum class ManagedArgRole {
+    Sret,
+    Derived,
+    Receiver,
+    Param,
+    FuncVar,
+    OuterTi,
+    ThisTi,
 };
 
 /// Stack-passed parameter as seen by the callee: its byte offset from the
@@ -56,12 +49,6 @@ struct ForeignParam {
     uint32_t flatSize = 0;
 };
 
-/// Managed (Cangjie ABI) call: no varargs, records are always passed as 8-byte pointers.
-struct ManagedCallSignature {
-    Utils::Vector<CbcTypeKind> params;
-    int funcVarCount = 0;
-};
-
 struct ForeignCallSignature {
     Utils::Vector<ForeignParam> params;
     bool isVarArg = false;
@@ -74,6 +61,55 @@ struct CallAbiFlags {
     bool hasOuterTi;
     Image::MethodAbiKind abiKind;
 };
+
+size_t ManagedArgCount(size_t paramCount, int funcVarCount, const CallAbiFlags& flags);
+
+template <typename Param>
+void ForEachManagedArg(
+    Utils::Span<Param> params,
+    int funcVarCount,
+    const CallAbiFlags& flags,
+    bool genericParams,
+    Utils::Function<void(ManagedArgRole, CbcTypeKind)> visit
+)
+{
+    using Role = ManagedArgRole;
+    if (flags.isSRet) {
+        visit(Role::Sret, CbcTypeKind::REC);
+    }
+    switch (flags.abiKind) {
+        case Image::MethodAbiKind::MUT:
+            visit(Role::Derived, CbcTypeKind::I64);
+            visit(Role::Receiver, CbcTypeKind::REF);
+            break;
+        case Image::MethodAbiKind::REF_RECEIVER:   visit(Role::Receiver, CbcTypeKind::REF); break;
+        case Image::MethodAbiKind::PRIM_RECEIVER:  visit(Role::Receiver, CbcTypeKind::I64); break;
+        case Image::MethodAbiKind::FPRIM_RECEIVER: visit(Role::Receiver, CbcTypeKind::F64); break;
+        case Image::MethodAbiKind::REC_RECEIVER:   visit(Role::Receiver, CbcTypeKind::REC); break;
+        case Image::MethodAbiKind::STATIC:
+        case Image::MethodAbiKind::HAS_THIS_TI:    break;
+    }
+    for (const auto& param : params) {
+        CbcTypeKind kind;
+        if (genericParams) {
+            kind = CbcTypeKind::REF;
+        } else if constexpr (std::is_same_v<std::remove_const_t<Param>, CbcTypeKind>) {
+            kind = param;
+        } else {
+            kind = ArgTypeTraits<std::remove_const_t<Param>> {}.Kind(param);
+        }
+        visit(Role::Param, kind);
+    }
+    for (int i = 0; i < funcVarCount; i++) {
+        visit(Role::FuncVar, CbcTypeKind::I64);
+    }
+    if (flags.hasOuterTi) {
+        visit(Role::OuterTi, CbcTypeKind::I64);
+    }
+    if (flags.abiKind == Image::MethodAbiKind::HAS_THIS_TI) {
+        visit(Role::ThisTi, CbcTypeKind::I64);
+    }
+}
 
 struct StagingResult {
     Utils::Vector<uint32_t> paramRefSlots;
@@ -97,14 +133,33 @@ public:
           desc(desc)
     {}
 
-    StagingResult StageManaged(
+    template <typename Param>
+    std::optional<uint32_t> StageManaged(
         Utils::Span<const Location> args,
         const CallAbiFlags& flags,
-        const ManagedCallSignature& sig,
-        Location* outerTiLoc = nullptr,
-        Location* thisTiLoc  = nullptr,
-        bool genericParams   = false
-    );
+        Utils::Span<Param> params,
+        int funcVarCount,
+        bool genericParams,
+        Utils::Function<void(ManagedArgRole, CbcTypeKind, Location)> consume
+    )
+    {
+        if (args.Size() != ManagedArgCount(params.Size(), funcVarCount, flags)) {
+            return std::nullopt;
+        }
+        AbiAssigner abi(desc);
+        MoveResolver moves;
+        size_t idx = 0;
+        auto visit = [&](ManagedArgRole role, CbcTypeKind kind) {
+            auto target = role == ManagedArgRole::Sret ? abi.ConsumeSret() : abi.Consume(kind);
+            moves.AddMove(target, args[idx++], kind);
+            consume(role, kind, target);
+        };
+        ForEachManagedArg(params, funcVarCount, flags, genericParams, visit);
+        if (!moves.Resolve(moveEmitter)) {
+            return std::nullopt;
+        }
+        return static_cast<uint32_t>(abi.MaxStackBytes());
+    }
 
     ForeignStagingResult StageForeign(
         Utils::Span<const Location> args,
@@ -142,17 +197,6 @@ private:
     AbiAssigner::PlatformDescription desc;
 };
 
-/// Arguments of a managed call in ABI order: sret, receiver, parameters,
-/// function variables, outer/this type infos. Shared by call staging and the
-/// callee-side layouts so their orderings agree by construction.
-Utils::Vector<ManagedArg> ManagedArgSequence(
-    const ManagedCallSignature& sig, const CallAbiFlags& flags, bool genericParams
-);
-
-ManagedCallSignature MakeManagedCallSignature(const Resolution::MethodSignature& sig);
-
-ManagedCallSignature MakeManagedCallSignature(Engine::Term signature);
-
 std::optional<ForeignCallSignature> MakeForeignCallSignature(
     Resolution::Resolver& resolver, const Resolution::MethodSignature& sig
 );
@@ -160,8 +204,24 @@ std::optional<ForeignCallSignature> MakeForeignCallSignature(
 /// Tail layout of a managed method: one entry per stack-passed parameter, in
 /// `ld.tail` ordinal order. Mirrors the placement `StageManaged` produces for
 /// a call to the same signature.
+template <typename Param>
 Utils::Vector<TailParamInfo> ComputeTailParams(
-    const ManagedCallSignature& sig, const CallAbiFlags& flags, const AbiAssigner::PlatformDescription& desc
-);
+    Utils::Span<Param> params, int funcVarCount, const CallAbiFlags& flags, const AbiAssigner::PlatformDescription& desc
+)
+{
+    Utils::Vector<TailParamInfo> tail;
+    AbiAssigner abi(desc);
+    auto visit = [&](ManagedArgRole role, CbcTypeKind kind) {
+        auto target = role == ManagedArgRole::Sret ? abi.ConsumeSret() : abi.Consume(kind);
+        if (target.Kind() == Location::SLOT) {
+            tail.PushBack({
+                target.StackOffset(),
+                kind == CbcTypeKind::REC ? Format::LoadAccessKind::LD_64 : Ldk(kind),
+            });
+        }
+    };
+    ForEachManagedArg(params, funcVarCount, flags, false, visit);
+    return tail;
+}
 
 } // namespace Cbc
