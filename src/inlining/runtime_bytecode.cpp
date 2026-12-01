@@ -54,6 +54,11 @@ bool ThrowsImplicitly(RT::Opcode opcode)
     }
 }
 
+bool AllocatesObject(RT::Opcode opcode)
+{
+    return opcode == RT::Opcode::NEWOBJ || opcode == RT::Opcode::NEWOBJ_G;
+}
+
 bool IsSupportedInstruction(const Interpretation::Code& code, const RuntimeInstruction& instruction)
 {
     using Opcode = RT::Opcode;
@@ -83,9 +88,7 @@ bool IsSupportedInstruction(const Interpretation::Code& code, const RuntimeInstr
             const auto typeInfo = RTSupport::TypeInfo(static_cast<uintptr_t>(RT::IOF::Decode(reader).imm64));
             return RTSupport::MetaInfo::IsClass(typeInfo);
         }
-        case Opcode::NEWOBJ:
         case Opcode::NEWOBJ_PINNED:
-        case Opcode::NEWOBJ_G:
         case Opcode::NEWOBJ_PINNED_G:
         case Opcode::NEWOBJ_ACC_G:
         case Opcode::NEWARR:
@@ -579,7 +582,8 @@ bool HasSupportedInlineGC(
     const auto& maps = callee.gcInfo.positionalInfo;
     size_t nextMap   = 0;
     for (const auto& instruction : instructions) {
-        if (instruction.opcode != RT::Opcode::GC_POINT && !ThrowsImplicitly(instruction.opcode)) {
+        if (instruction.opcode != RT::Opcode::GC_POINT && !ThrowsImplicitly(instruction.opcode) &&
+            !AllocatesObject(instruction.opcode)) {
             continue;
         }
         if (nextMap == maps.Size()) {
@@ -628,7 +632,8 @@ std::optional<RelocatedInlineBody> RelocateInlineBody(
     for (size_t i = 0; i < instructionCount; ++i) {
         const auto& instruction = instructions[i];
         const auto begin        = output.Pos();
-        canThrow |= instruction.opcode == RT::Opcode::THROW || ThrowsImplicitly(instruction.opcode);
+        canThrow |= instruction.opcode == RT::Opcode::THROW || ThrowsImplicitly(instruction.opcode) ||
+                    AllocatesObject(instruction.opcode);
         if (instruction.opcode == RT::Opcode::RET) {
             earlyReturns.push_back(static_cast<uint32_t>(begin));
             Encode(output, RT::B5i32 { .opc = RT::Opcode::JMP32, .imm32 = { .imm = 0 } });
