@@ -305,6 +305,10 @@ private:
     ClassSubstitution sub;
 };
 
+/// Signature of a native virtual bridge for a specialized original declaration.
+/// Unlike structural substitution, boxing applies to the whole boundary value.
+Term VirtualBridgeSignature(Session& session, Term signature, Term genericContext);
+
 /// Term manager provides utilities for caching (and interning) of global terms,
 /// and responsible for resolution of term identifiers.
 class TermManager {

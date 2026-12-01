@@ -39,6 +39,10 @@ struct MethodTableEntry {
     /// Most of the time, the context is the same as subterms of declaring type (with corresponding parameterization).
     Term genericContext;
 
+    /// Original slot declaration, retained when a bridge replaces its implementation.
+    Identifier<Image::MethodDefinition> slotMethod;
+    Term slotContext;
+
     /// Method number in sub table.
     int methodNum;
 
@@ -69,6 +73,9 @@ public:
         /// Declaring type, where method is actually declared. Additionally to type definition,
         /// stores an generic variable parameterization.
         Term genericContext;
+
+        Identifier<Image::MethodDefinition> slotMethod;
+        Term slotContext;
     };
 
     struct SubTableGenerator {

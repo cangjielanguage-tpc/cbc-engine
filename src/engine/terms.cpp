@@ -1172,6 +1172,56 @@ Term MethodSignatureSubstitution::SubstituteClassTv(uint8_t typeVar)
     return substituted;
 }
 
+static bool IsNativeReference(Term type)
+{
+    // Nullable options still have enum kind in CHIR, not RefType kind.
+    return type.IsReference() && type.GetKind() != TermKind::OPTION;
+}
+
+static bool IsTypeVariable(Term type)
+{
+    return type.GetKind() == TermKind::CLASS_TYPE_VAR || type.GetKind() == TermKind::FUNC_TYPE_VAR;
+}
+
+static bool SameNativeShape(Term original, Term specialized)
+{
+    if (original.GetKind() != specialized.GetKind() || original.GetLength() != specialized.GetLength()) {
+        return false;
+    }
+    // Reference and record definitions share the TYPE/AOT_TYPE term kind.
+    if (IsNativeReference(original) != IsNativeReference(specialized)) {
+        return false;
+    }
+    for (uint32_t i = 0; i < original.GetLength(); ++i) {
+        if (!SameNativeShape(original.Subterm(i), specialized.Subterm(i))) {
+            return false;
+        }
+    }
+    return true;
+}
+
+Term VirtualBridgeSignature(Session& session, Term signature, Term genericContext)
+{
+    ClassSubstitution sub(session, genericContext);
+    Utils::Vector<Term> boundaries;
+    for (uint32_t i = 0; i < signature.GetLength(); ++i) {
+        auto original = signature.Subterm(i);
+        auto specialized = sub(original);
+        bool isResult = i + 1 == signature.GetLength();
+        bool originalRef = IsNativeReference(original);
+        bool specializedRef = IsNativeReference(specialized);
+        bool matches = isResult
+            ? ((IsTypeVariable(original) && IsTypeVariable(specialized)) || (originalRef && specializedRef))
+            : ((IsTypeVariable(original) || originalRef) && (IsTypeVariable(specialized) || specializedRef));
+        if (!matches && !SameNativeShape(original, specialized) && !specializedRef) {
+            Term payload[] = { specialized };
+            specialized = NewTermWithId(session, TagTermId(TermKind::BOX), true, { payload, 1 });
+        }
+        boundaries.PushBack(specialized);
+    }
+    return NewTermWithId(session, signature.GetId(), signature.IsReference(), boundaries);
+}
+
 Identifier<Image::TypeDefinition> ExtractTypeDefIdentifier(Term term)
 {
     switch (term.GetKind()) {

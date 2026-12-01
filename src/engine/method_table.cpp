@@ -64,6 +64,7 @@ void MethodTable::Globalize(Session& session)
     auto& termManager = TermManager::Of(session);
     for (auto& entry : allEntries) {
         entry.genericContext = termManager.Globalize(entry.genericContext);
+        entry.slotContext = termManager.Globalize(entry.slotContext);
     }
     for (auto& st : classTables) {
         st.declaringType = termManager.Globalize(st.declaringType);
@@ -85,7 +86,12 @@ static bool Compare(Session& session, MethodTable::Reference const& reference, M
     MethodSignatureSubstitution sub(session, entry.genericContext);
     auto signature = TermManager::Resolve(session, method.Signature());
     signature = sub.Substitute(signature);
-    return signature == reference.signature;
+    if (signature == reference.signature) {
+        return true;
+    }
+    auto slot = Decode::Read(session, entry.slotMethod);
+    MethodSignatureSubstitution slotSub(session, entry.slotContext);
+    return slotSub(TermManager::Resolve(session, slot.Signature())) == reference.signature;
 }
 
 std::optional<MethodTableEntry> MethodTable::Resolve(Session& session, MethodTable::Reference const& reference) const
@@ -172,6 +178,8 @@ std::optional<MethodTableEntry> MethodSubTable::EntryGenerator::operator()()
         MethodTableEntry mEntry = {
             .method         = entry.method,
             .genericContext = entry.genericContext,
+            .slotMethod     = entry.slotMethod,
+            .slotContext    = entry.slotContext,
             .methodNum      = cursor - st.start,
             .subTableNum    = st.num,
             .flatMethodNum  = cursor,
@@ -301,6 +309,8 @@ struct MethodTableBuilder {
         auto newEntry = MethodTable::Entry {
             .method         = methodId,
             .genericContext = genericContext,
+            .slotMethod     = methodId,
+            .slotContext    = genericContext,
         };
 
         auto method = Reader::Read(session, methodId);
@@ -314,15 +324,50 @@ struct MethodTableBuilder {
         // TODO: Do not override protected methods that are not visible from the current type.
         table.ResolveAll(session, ref, entryBuffer);
 
+        // CHIR bridges may box a whole generic compound rather than only a bare TV.
+        // Match that boundary contract without weakening ordinary reference equality.
+        for (auto st : table.Classes()) {
+            FindBridgeSlots(session, st, method, methodSig, entryBuffer);
+        }
+        for (auto st : table.Interfaces()) {
+            FindBridgeSlots(session, st, method, methodSig, entryBuffer);
+        }
+
         if (entryBuffer.Empty()) {
             // 3.2 add newly declared methods
             table.allEntries.EmplaceBack(newEntry);
         } else {
             // 3.1 patch overriden methods
             for (auto& entry : entryBuffer) {
-                table.allEntries[entry.flatMethodNum] = newEntry;
+                auto replacement = newEntry;
+                replacement.slotMethod = entry.slotMethod;
+                replacement.slotContext = entry.slotContext;
+                table.allEntries[entry.flatMethodNum] = replacement;
             }
             entryBuffer.Clear();
+        }
+    }
+
+    void FindBridgeSlots(Session& session, MethodSubTable const& st, MethodDefinition method,
+                         Term signature, Utils::Vector<MethodTableEntry>& matches)
+    {
+        for (auto entry : st.Entries()) {
+            auto slot = Reader::Read(session, entry.slotMethod);
+            if (Reader::Read(session, slot.Name()) != Reader::Read(session, method.Name()) ||
+                slot.GetABIFlags() != method.GetABIFlags() || slot->arity != method->arity ||
+                slot->abiKind != method->abiKind) {
+                continue;
+            }
+            auto original = TermManager::Resolve(session, slot.Signature());
+            if (VirtualBridgeSignature(session, original, entry.slotContext) == signature) {
+                bool present = false;
+                for (auto match : matches) {
+                    present |= match.flatMethodNum == entry.flatMethodNum;
+                }
+                if (!present) {
+                    matches.PushBack(entry);
+                }
+            }
         }
     }
 
@@ -402,7 +447,8 @@ struct MethodTableBuilder {
 
                 // no conflicts
                 for (auto& sym : syms) {
-                    *sym->mtEntry = *choice->mtEntry;
+                    sym->mtEntry->method = choice->mtEntry->method;
+                    sym->mtEntry->genericContext = choice->mtEntry->genericContext;
                 }
                 continue;
             }
