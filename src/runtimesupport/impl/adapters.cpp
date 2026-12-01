@@ -62,6 +62,21 @@ void* Adapters::TryGetDirectCallTrampoline(Interpretation::DynamicFunctionHandle
     return GetAddressOfDirectCallTrampoline(i);
 }
 
+void* Adapters::TryGetForeignCallTrampoline(Interpretation::DynamicFunctionHandle* fuh)
+{
+    if (Asm::engine_n2c_stub == nullptr) {
+        return nullptr;
+    }
+    auto* direct = TryGetDirectCallTrampoline(fuh);
+    if (direct == nullptr) {
+        return nullptr;
+    }
+    // The managed and native entry tables have the same ordering and stride.
+    auto offset =
+        reinterpret_cast<uintptr_t>(direct) - reinterpret_cast<uintptr_t>(&Asm::engine_trampolines_direct_start);
+    return reinterpret_cast<void*>(reinterpret_cast<uintptr_t>(&Asm::engine_trampolines_foreign_start) + offset);
+}
+
 void* Adapters::GetDirectCallTrampoline(Interpretation::DynamicFunctionHandle* fuh)
 {
     auto trampoline = TryGetDirectCallTrampoline(fuh);
