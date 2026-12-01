@@ -104,46 +104,39 @@ LDK Ldk(Interpretation::BuiltinType bt)
 }
 
 struct RewriterMoveEmitter : public MoveEmitter {
-    FrameLayout& frameLayout;
+    const FrameLayout& frameLayout;
     Emitter::Emitter& emit;
 
-    RewriterMoveEmitter(FrameLayout& frameLayout, Emitter::Emitter& emit) : frameLayout(frameLayout), emit(emit) {}
+    RewriterMoveEmitter(const FrameLayout& frameLayout, Emitter::Emitter& emit) : emit(emit), frameLayout(frameLayout)
+    {}
 
     void AssignIReg(IReg dst, IReg src) override { emit.Mov(dst, src); }
 
     void AssignFReg(FReg dst, FReg src) override { emit.Mov(dst, src); }
 
-    void AssignParamSlot(int paramSlot, int stackSlot, Format::StoreAccessKind stk, uint32_t byteOffset) override
+    void AssignParamSlot(uint32_t dstOffset, uint32_t srcOffset, Format::StoreAccessKind stk) override
     {
-        auto srcOffset = frameLayout.UntypedSlotOffset(stackSlot);
-        auto dstOffset = static_cast<uint16_t>(paramSlot) * Cbc::STACK_SLOT_SIZE + byteOffset;
-        if (MathUtils::IsNBitsSigned(srcOffset, 16)) {
-            emit.StackParamS16(srcOffset, dstOffset, stk);
+        auto offset = frameLayout.UntypedByteOffset(srcOffset);
+        if (MathUtils::IsNBitsSigned(offset, 16)) {
+            emit.StackParamS16(offset, dstOffset, stk);
         } else {
-            emit.StackParamS32(srcOffset, dstOffset, stk);
+            emit.StackParamS32(offset, dstOffset, stk);
         }
     }
 
-    void AssignFRegFromSlot(FReg dst, int slot) override
+    void AssignRegFromFrame(Format::Reg dst, uint32_t srcOffset, Format::LoadAccessKind ldk) override
     {
-        // FIXME: load/stores must be typed
-        emit.LoadFrame(LDK::LD_F64, dst, frameLayout.UntypedSlotOffset(slot));
+        emit.LoadFrame(ldk, dst, frameLayout.UntypedByteOffset(srcOffset));
     }
 
-    void AssignIRegFromSlot(IReg dst, int slot) override
+    void AssignSlotFromIReg(uint32_t dstOffset, IReg src, Format::StoreAccessKind stk) override
     {
-        // FIXME: load/stores must be typed
-        emit.LoadFrame(LDK::LD_64, dst, frameLayout.UntypedSlotOffset(slot));
+        emit.StackParam(src, dstOffset, stk);
     }
 
-    void AssignSlotFromIReg(int slot, IReg src, Format::StoreAccessKind stk, uint32_t byteOffset) override
+    void AssignSlotFromFReg(uint32_t dstOffset, FReg src, Format::StoreAccessKind stk) override
     {
-        emit.StackParam(src, static_cast<uint16_t>(slot) * Cbc::STACK_SLOT_SIZE + byteOffset, stk);
-    }
-
-    void AssignSlotFromFReg(int slot, FReg src, Format::StoreAccessKind stk, uint32_t byteOffset) override
-    {
-        emit.StackParamF(src, static_cast<uint16_t>(slot) * Cbc::STACK_SLOT_SIZE + byteOffset, stk);
+        emit.StackParamF(src, dstOffset, stk);
     }
 
     void AssignIRegFromAddr(IReg dst, Location addr, int32_t offset, Format::LoadAccessKind ldk) override
@@ -156,15 +149,11 @@ struct RewriterMoveEmitter : public MoveEmitter {
         emit.LoadRec(ldk, dst, AddrReg(addr), offset);
     }
 
-    void AssignSlotFromAddr(
-        int paramSlot, Location addr, int32_t offset, Format::LoadAccessKind ldk, uint32_t byteOffset
-    ) override
+    void AssignSlotFromAddr(uint32_t dstOffset, Location addr, int32_t srcOffset, Format::LoadAccessKind ldk) override
     {
         auto base = AddrReg(addr);
-        emit.LoadRec(ldk, SCRATCH_FOR_PBV, base, offset);
-        emit.StackParam(
-            SCRATCH_FOR_PBV, static_cast<uint16_t>(paramSlot) * Cbc::STACK_SLOT_SIZE + byteOffset, StkOfLdk(ldk)
-        );
+        emit.LoadRec(ldk, SCRATCH_FOR_PBV, base, srcOffset);
+        emit.StackParam(SCRATCH_FOR_PBV, dstOffset, StkOfLdk(ldk));
     }
 
     void LeaParamArea(IReg dst, uint32_t offset) override { emit.LeaStackParam(dst, offset); }
@@ -174,9 +163,9 @@ struct RewriterMoveEmitter : public MoveEmitter {
         if (addr.Kind() == Location::IREG) {
             return IReg::From(addr.IRegIdx());
         }
-        emit.LoadFrame(
-            LDK::LD_64, SCRATCH_FOR_PBV, frameLayout.UntypedSlotOffset(static_cast<uint16_t>(addr.SlotIdx()))
-        );
+        ASSERT(addr.Kind() == Location::SLOT);
+        auto offset = frameLayout.UntypedByteOffset(addr.StackOffset());
+        emit.LoadFrame(LDK::LD_64, SCRATCH_FOR_PBV, offset);
         return SCRATCH_FOR_PBV;
     }
 

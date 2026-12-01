@@ -49,12 +49,12 @@ public:
 
     template <Platform p = HOST_PLATFORM> AbiAssigner() : AbiAssigner(PlatformDescription::FromTraits<p>()) {}
 
-    ArgTarget Consume(CbcTypeKind kind);
-    ArgTarget ConsumeVarArg(CbcTypeKind kind);
+    Location Consume(CbcTypeKind kind);
+    Location ConsumeVarArg(CbcTypeKind kind);
     // Consumes the struct-return (sret) argument: the hidden pointer to the
     // return struct. On shift platforms it takes the first int-register slot
     // as a record; on fixed-register platforms a dedicated slot.
-    ArgTarget ConsumeSret();
+    Location ConsumeSret();
 
     int MaxStackSlot() const { return MaxStackBytes() / STACK_SLOT_SIZE; }
 
@@ -67,12 +67,10 @@ public:
 
     int FreeFRegs() const { return static_cast<int>(desc.fregHeadArea.Size()) - fargIdx; }
 
-    /// Rounds size and start to whole stack slots; returns the first slot index.
-    int ConsumeStackArea(uint32_t size)
+    /// Rounds size and start to whole stack slots; returns a byte offset.
+    uint32_t ConsumeStackArea(uint32_t size)
     {
-        return static_cast<int>(
-            ConsumeStackBytes(MathUtils::AlignUp(size, STACK_SLOT_SIZE), STACK_SLOT_SIZE) / STACK_SLOT_SIZE
-        );
+        return ConsumeStackBytes(MathUtils::AlignUp(size, STACK_SLOT_SIZE), STACK_SLOT_SIZE);
     }
 
     /// Reserves exactly size bytes at the requested alignment; returns a byte offset.
@@ -89,7 +87,6 @@ private:
     Location GiveStackSlot();
 
     int AlignStackCursor(uint32_t align);
-    ArgTarget StackArg(CbcTypeKind kind, uint32_t width);
 
     PlatformDescription desc;
     int iargIdx;
@@ -110,34 +107,34 @@ public:
           track(std::move(track))
     {}
 
-    ArgTarget Consume(CbcTypeKind kind)
+    Location Consume(CbcTypeKind kind)
     {
         auto target = AbiAssigner::Consume(kind);
-        track(target.loc, kind);
+        track(target, kind);
         return target;
     }
 
-    ArgTarget ConsumeVarArg(CbcTypeKind kind)
+    Location ConsumeVarArg(CbcTypeKind kind)
     {
         auto target = AbiAssigner::ConsumeVarArg(kind);
-        track(target.loc, kind);
+        track(target, kind);
         return target;
     }
 
-    ArgTarget ConsumeSret()
+    Location ConsumeSret()
     {
         auto target = AbiAssigner::ConsumeSret();
-        track(target.loc, CbcTypeKind::REC);
+        track(target, CbcTypeKind::REC);
         return target;
     }
 
-    template <typename ArgType> ArgTarget Consume(ArgType arg)
+    template <typename ArgType> Location Consume(ArgType arg)
     {
         ArgTypeTraits<ArgType> traits;
         return Consume(traits.Kind(arg));
     }
 
-    template <typename ArgType> ArgTarget ConsumeVarArg(ArgType arg)
+    template <typename ArgType> Location ConsumeVarArg(ArgType arg)
     {
         ArgTypeTraits<ArgType> traits;
         return ConsumeVarArg(traits.Kind(arg));
