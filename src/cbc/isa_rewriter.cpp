@@ -20,6 +20,7 @@
 #include "interpreter/loggers.h"
 #include "offsets_index.h"
 #include "resolution/resolution.h"
+#include "runtimesupport/adapters.h"
 #include "runtimesupport/runtime.h"
 #include "utils/assertion.h"
 #include "utils/logger.h"
@@ -36,6 +37,18 @@
 #include <sys/types.h>
 #include <tuple>
 #include <variant>
+
+// The standalone dis tool links the rewriter without the RTSupport adapters,
+// so provide a weak default that the strong definition in
+// runtimesupport/impl/adapters.cpp overrides for the real runtime. The
+// default is never exercised: dis only disassembles bytecode.
+__attribute__((weak)) void* RTSupport::Adapters::TryGetDirectCallTrampoline(
+    Interpretation::DynamicFunctionHandle* fuh
+)
+{
+    (void)fuh;
+    return nullptr;
+}
 
 namespace Cbc {
 
@@ -1674,7 +1687,19 @@ public:
         if (auto data = std::get_if<DirectCall::Compiled>(&method->data)) {
             emit.MovImm(Format::Width::W64, dst, data->funcPtr);
         } else {
-            Fail();
+            // Dynamic (CBC) function: no static address exists, so hand out its
+            // direct-call trampoline - the same native-callable entry the
+            // runtime provides for CBC function pointers (prepare on the first
+            // call, then interpret). The stdlib-reachable case is
+            // std.runtime:SignalManager passing the foreign signalHandler
+            // wrapper to CJ_MCC_AddSignalHandler.
+            auto fuh         = std::get<Interpretation::DynamicFunctionHandle*>(method->data);
+            auto* trampoline = RTSupport::Adapters::TryGetDirectCallTrampoline(fuh);
+            if (trampoline == nullptr) {
+                Fail("direct call trampoline pool exhausted");
+                return;
+            }
+            emit.MovImm(Format::Width::W64, dst, reinterpret_cast<uintptr_t>(trampoline));
         }
     }
 

@@ -529,6 +529,19 @@ CBC_EXPORT CbcStatus engine_apply_hotfix_patches()
     }
 
     PerformPatching();
+
+    {
+        // Install extension data for the builtin primitive type infos (see
+        // AugmentBuiltinTypeInfos). Must happen before any interpreted code
+        // performs an interface dispatch on a boxed builtin, otherwise the MRT
+        // grafts native metadata onto the bare type info and dispatches to
+        // native extension functions whose statics are never initialized in a
+        // CBC process.
+        auto& engine = Engine::GetEngineInstance();
+        Engine::Session session(engine);
+        RTSupport::AugmentBuiltinTypeInfos(session);
+    }
+
     g_Patched = true;
     return CBC_OK;
 }
@@ -592,6 +605,17 @@ CBC_EXPORT int interpreter_bridge_init(
     Asm::engine_i2n_stub                  = g_CJNativeInterfaceInstance.i2nStub;
 
     RTSupport::InitBuiltinTypeInfos();
+
+    if (g_Loaded) {
+        // Install extension data for the builtin primitive type infos before
+        // any interpreted code runs: without it, interface dispatch on a boxed
+        // builtin would graft native metadata onto the bare type info and
+        // dispatch to native extension functions whose statics are never
+        // initialized in a CBC process (see AugmentBuiltinTypeInfos).
+        auto& engine = Engine::GetEngineInstance();
+        Engine::Session session(engine);
+        RTSupport::AugmentBuiltinTypeInfos(session);
+    }
 
     g_BridgeInitialized = true;
     return 0;

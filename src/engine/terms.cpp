@@ -1163,9 +1163,13 @@ Term MethodSignatureSubstitution::SubstituteFuncTv(uint8_t typeVar) { return Ter
 Term MethodSignatureSubstitution::SubstituteClassTv(uint8_t typeVar)
 {
     auto substituted = sub.SubstituteClassTv(typeVar);
-    if (depth == 1 && !substituted.IsReference()) {
+    if (depth == 1 && (!substituted.IsReference() || substituted.GetKind() == TermKind::OPTION)) {
         // To prevent method resolution ambiguity, outermost type variables which
         // are substituted as records/primitives must be wrapped as boxes.
+        // Options are wrapped as well regardless of their representation: the
+        // compiler-side signature instantiation (SignatureType.instantiateImpl)
+        // boxes every OptionLikeEnum argument, so the runtime substitution must
+        // produce the same shapes for method resolution.
         // depth == 0 -> method signature itself
         // depth == 1 -> method signature arguments
         Term subterms[] = { substituted };

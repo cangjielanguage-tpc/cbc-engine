@@ -187,6 +187,14 @@ public:
     /// Returns an method table for the given type.
     std::optional<std::shared_ptr<MethodTable>> GetMethodTable(Session& session, Term term);
 
+    /// Builds a method table for a builtin (primitive) type.
+    ///
+    /// Unlike image-defined types, builtins have no type definition of their own:
+    /// there is no super type to inherit from and no own methods to add. The
+    /// table is composed solely from the `extend <builtin> <: ...` declarations
+    /// found in the image files.
+    std::optional<MethodTable> BuildTableForBuiltinType(Session& session, Term type);
+
 protected:
     std::optional<MethodTable> BuildTable(Session& session, GlobalTerm type);
     MethodTable BaseTable();

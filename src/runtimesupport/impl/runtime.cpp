@@ -13,6 +13,7 @@
 #include "runtimesupport/adapters.h"
 #include "runtimesupport/impl/rt_syms.h"
 #include "runtimesupport/impl/typeinfo_ext.h"
+#include "runtimesupport/typeinfo_factory.h"
 #include "utils/assertion.h"
 #include "utils/math.h"
 #include <cstddef>
@@ -220,17 +221,68 @@ Interpretation::Thunk Execution::GetVirtualThunk(Reference base, int extDefNum, 
     return GetDynCallThunk(target, typeInfo);
 }
 
+/// Walks the locally-built extension data of `where` (see
+/// typeinfo_factory.cpp BuildExtensionTables) looking for the `interf` slot
+/// holding `methodNum`.
+///
+/// The MRT lookup is not used as the primary source here: when a bare type info
+/// (e.g. of a builtin primitive) is registered, the MRT grafts the extension
+/// metadata of the AOT library onto it, resolving interface calls to **native**
+/// extension functions whose statics are never initialized in a CBC process.
+/// Locally-built extension data takes precedence, and the MRT is only consulted
+/// for type infos that have none (pure AOT types).
+static DYN_ExtensionData const* FindCbcExtensionData(DYN_TypeInfo const* where, DYN_TypeInfo const* interf, int methodNum)
+{
+    auto extDefs = where->vExtensionDataStart;
+    if (extDefs == nullptr) {
+        return nullptr;
+    }
+    for (uint16_t i = 0; i < where->validInheritNum; i++) {
+        auto ext = extDefs[i];
+        if (ext == nullptr) {
+            break;
+        }
+        if (ext->interfaceTypeInfo == interf && methodNum < ext->funcTableSize) {
+            return ext;
+        }
+    }
+    return nullptr;
+}
+
 TypeInfo Execution::GetMethodOuterTi(TypeInfo where, TypeInfo interf, int methodNum)
 {
-    return TypeInfo(
-        g_CJNativeInterfaceInstance.getMethodOuterTI(UnpackTypeInfo(where), UnpackTypeInfo(interf), methodNum)
-    );
+    if (!RTSupport::BuiltinTypeInfosAugmented()) {
+        // Lazy fallback for flows where the eager augmentation (bridge init)
+        // did not run. See AugmentBuiltinTypeInfos.
+        Engine::Session session(Engine::GetEngineInstance());
+        RTSupport::AugmentBuiltinTypeInfos(session);
+    }
+    auto whereTi  = UnpackTypeInfo(where);
+    auto interfTi = UnpackTypeInfo(interf);
+    if (auto ext = FindCbcExtensionData(whereTi, interfTi, methodNum)) {
+        // Locally-built function tables have the layout [f0, .., fn, ti0, .., tn]
+        // (see BuildExtensionTables): the outer TI follows the method slots.
+        return TypeInfo(ext->funcTable[ext->funcTableSize + methodNum]);
+    }
+    return TypeInfo(g_CJNativeInterfaceInstance.getMethodOuterTI(whereTi, interfTi, methodNum));
 }
 
 Interpretation::Thunk Execution::GetInterfaceThunk(TypeInfo where, TypeInfo interf, int methodNum)
 {
-    auto dynTypeInfo   = UnpackTypeInfo(where);
-    DYN_FuncPtr* table = g_CJNativeInterfaceInstance.getMTable(dynTypeInfo, UnpackTypeInfo(interf));
+    if (!RTSupport::BuiltinTypeInfosAugmented()) {
+        // Lazy fallback for flows where the eager augmentation (bridge init)
+        // did not run. See AugmentBuiltinTypeInfos.
+        Engine::Session session(Engine::GetEngineInstance());
+        RTSupport::AugmentBuiltinTypeInfos(session);
+    }
+    auto dynTypeInfo  = UnpackTypeInfo(where);
+    auto interfTi     = UnpackTypeInfo(interf);
+    if (auto ext = FindCbcExtensionData(dynTypeInfo, interfTi, methodNum)) {
+        auto typeInfo = TypeInfo(dynTypeInfo);
+        return GetDynCallThunk(ext->funcTable[methodNum], typeInfo);
+    }
+
+    DYN_FuncPtr* table = g_CJNativeInterfaceInstance.getMTable(dynTypeInfo, interfTi);
     auto target        = table[methodNum];
 
     auto typeInfo = TypeInfo(dynTypeInfo);

@@ -73,6 +73,72 @@ void MethodTable::Globalize(Session& session)
     }
 }
 
+// ---- Box-insensitive signature matching ----
+//
+// Method signatures can carry BOX wrapper terms in positions where a record or
+// primitive type was substituted for a type variable (see
+// MethodSignatureSubstitution::SubstituteClassTv), and the compiler writes such
+// wrappers into method definition signatures as well - e.g. the SRET return of
+// `std.collection:HashMapIterator::next` is stored as
+// `$box<?std.core:Option<Tuple<%0, %1>>>` while the overridden abstract
+// `std.core:Iterator::next` is stored unboxed. The wrappers are an ABI artifact
+// and are not part of the user-visible signature, so method table matching
+// ignores them: otherwise an override would not patch the inherited abstract
+// slot and virtual calls would dispatch to the abstract method helper instead.
+
+static Term UnboxSignatureTerm(Term term)
+{
+    while (term.GetKind() == TermKind::BOX) {
+        term = term.Subterm(0);
+    }
+    return term;
+}
+
+static bool SameSignatureStrict(Term left, Term right)
+{
+    if (left.data == right.data) {
+        return true;
+    }
+    if (left.GetId() != right.GetId() || left.GetLength() != right.GetLength()) {
+        return false;
+    }
+    for (uint32_t i = 0; i < left.GetLength(); i++) {
+        if (!SameSignatureStrict(left.Subterm(i), right.Subterm(i))) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool SameSignature(Term left, Term right)
+{
+    left  = UnboxSignatureTerm(left);
+    right = UnboxSignatureTerm(right);
+    if (left.data == right.data) {
+        return true;
+    }
+    if (left.GetId() != right.GetId() || left.GetLength() != right.GetLength()) {
+        return false;
+    }
+    for (uint32_t i = 0; i < left.GetLength(); i++) {
+        if (!SameSignature(left.Subterm(i), right.Subterm(i))) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static size_t SignatureHash(Term term)
+{
+    term = UnboxSignatureTerm(term);
+    uint32_t hash = 0;
+    auto length   = term.GetLength();
+    for (uint32_t i = 0; i < length; i++) {
+        hash = 31 * hash + static_cast<uint32_t>(SignatureHash(term.Subterm(i)));
+    }
+    return term.GetId().Hash() ^ hash;
+}
+
 static bool Compare(Session& session, MethodTable::Reference const& reference, MethodTableEntry const& entry)
 {
     auto method = Decode::Read(session, entry.method);
@@ -85,7 +151,101 @@ static bool Compare(Session& session, MethodTable::Reference const& reference, M
     MethodSignatureSubstitution sub(session, entry.genericContext);
     auto signature = TermManager::Resolve(session, method.Signature());
     signature = sub.Substitute(signature);
-    return signature == reference.signature;
+    return SameSignature(signature, reference.signature);
+}
+
+/// Returns the exact-signature sibling of `candidateId` that should be bound to
+/// the overridden slots instead of the candidate itself, or nullopt when the
+/// candidate is already exact or no sibling matches.
+///
+/// The compiler emits BOX-adapter method pairs when a record or primitive type
+/// is substituted into a generic method signature: a virtual wrapper with a
+/// `$box`-wrapped signature (e.g.
+/// `HashMapIterator::next() -> $box<?Option<Tuple<%0, %1>>>`) and a non-virtual
+/// inner method with the plain signature; both share the same source-level
+/// name, stored in `MethodDefinition::SourceFullName`. The wrapper implements
+/// the raw-stack-slot SRET convention of the boxed declaration, while the
+/// overridden abstract/interface declaration keeps the object-buffer
+/// convention (the callee fills the caller-allocated return object). Binding
+/// the wrapper to such a slot makes the callee store a reference through the
+/// buffer address, clobbering the object header and leaving the return value
+/// uninitialized. In that case the exact-signature inner sibling must be bound
+/// to the slot instead.
+static std::optional<Identifier<Image::MethodDefinition>> FindExactSibling(
+    Session& session,
+    Identifier<Image::MethodDefinition> candidateId,
+    Term genericContext,
+    Utils::Span<MethodTableEntry const> occupants,
+    Image::MethodIndex const& allMethods
+)
+{
+    auto candidate      = Reader::Read(session, candidateId);
+    auto candidateFlags = candidate.GetFlags();
+
+    auto candidateSig = TermManager::Resolve(session, candidate.Signature());
+    MethodSignatureSubstitution candidateSub(session, genericContext);
+    candidateSig = candidateSub.Substitute(candidateSig);
+
+    auto occupantSig = [&](MethodTableEntry const& entry) {
+        auto occupant = Reader::Read(session, entry.method);
+        auto sig      = TermManager::Resolve(session, occupant.Signature());
+        MethodSignatureSubstitution sub(session, entry.genericContext);
+        return sub.Substitute(sig);
+    };
+
+    bool looseMatch = false;
+    for (auto& entry : occupants) {
+        if (!SameSignatureStrict(candidateSig, occupantSig(entry))) {
+            looseMatch = true;
+            break;
+        }
+    }
+    if (!looseMatch) {
+        return std::nullopt;
+    }
+
+    auto candidateName = Decode::Read(session, candidate.Name());
+    for (auto siblingId : Decode::AllEntries(session, allMethods)) {
+        if (siblingId == candidateId) {
+            continue;
+        }
+        auto sibling = Reader::Read(session, siblingId);
+        auto flags   = sibling.GetFlags();
+        if (flags.Is(Image::MethodFlag::ABSTRACT)) {
+            continue;
+        }
+        if (flags.Is(Image::MethodFlag::SRET) != candidateFlags.Is(Image::MethodFlag::SRET)) {
+            continue;
+        }
+        if (flags.Is(Image::MethodFlag::HAS_OUTER_TI) != candidateFlags.Is(Image::MethodFlag::HAS_OUTER_TI)) {
+            continue;
+        }
+        if (sibling->abiKind != candidate->abiKind) {
+            continue;
+        }
+        // The sibling is the non-virtual implementation of the same
+        // source-level method (e.g. the unboxed inner of a $box adapter).
+        auto sourceName = sibling.SourceFullName();
+        if (!sourceName.has_value() || Decode::Read(session, *sourceName) != candidateName) {
+            continue;
+        }
+
+        auto siblingSig = TermManager::Resolve(session, sibling.Signature());
+        MethodSignatureSubstitution siblingSub(session, genericContext);
+        siblingSig = siblingSub.Substitute(siblingSig);
+
+        bool matchesAll = true;
+        for (auto& entry : occupants) {
+            if (!SameSignatureStrict(siblingSig, occupantSig(entry))) {
+                matchesAll = false;
+                break;
+            }
+        }
+        if (matchesAll) {
+            return siblingId;
+        }
+    }
+    return std::nullopt;
 }
 
 std::optional<MethodTableEntry> MethodTable::Resolve(Session& session, MethodTable::Reference const& reference) const
@@ -204,12 +364,12 @@ struct MethodTableBuilder {
         size_t operator()(MethodReference const& ref) const
         {
             std::hash<std::string_view> hstr;
-            return hstr(ref.name) + ref.signature.Hash();
+            return hstr(ref.name) + SignatureHash(ref.signature);
         }
 
         bool operator()(MethodReference const& a, MethodReference const& b) const
         {
-            return a.name == b.name && a.signature == b.signature;
+            return a.name == b.name && SameSignature(a.signature, b.signature);
         }
     };
 
@@ -296,7 +456,12 @@ struct MethodTableBuilder {
         return true;
     }
 
-    void AddMethod(Session& session, Identifier<MethodDefinition> methodId, Term genericContext)
+    void AddMethod(
+        Session& session,
+        Identifier<MethodDefinition> methodId,
+        Term genericContext,
+        std::optional<Image::MethodIndex> classMethods = std::nullopt
+    )
     {
         auto newEntry = MethodTable::Entry {
             .method         = methodId,
@@ -319,8 +484,20 @@ struct MethodTableBuilder {
             table.allEntries.EmplaceBack(newEntry);
         } else {
             // 3.1 patch overriden methods
+            //
+            // If the candidate matched the overridden slots only loosely (its
+            // signature is a $box-adapter of the declared one), bind the exact
+            // non-virtual sibling instead: the adapter uses a different SRET
+            // convention than the declaration (see FindExactSibling).
+            auto patchEntry = newEntry;
+            if (classMethods.has_value()) {
+                auto sibling = FindExactSibling(session, methodId, genericContext, entryBuffer, *classMethods);
+                if (sibling.has_value()) {
+                    patchEntry.method = *sibling;
+                }
+            }
             for (auto& entry : entryBuffer) {
-                table.allEntries[entry.flatMethodNum] = newEntry;
+                table.allEntries[entry.flatMethodNum] = patchEntry;
             }
             entryBuffer.Clear();
         }
@@ -476,7 +653,7 @@ std::optional<MethodTable> MethodTableManager::BuildTable(Session& session, Glob
 
     Utils::Vector<MethodTableEntry> entryBuffer;
     for (auto methodId : Reader::Resolve(session, def.GetVirtualMethods())) {
-        builder.AddMethod(session, methodId, thisType);
+        builder.AddMethod(session, methodId, thisType, def.GetMethods());
     }
 
     // 3.3 add new subtable for current type (even if new methods were not added)
@@ -494,6 +671,25 @@ std::optional<MethodTable> MethodTableManager::BuildTable(Session& session, Glob
     if (conflictFound) {
         return std::nullopt;
     }
+    return builder.table;
+}
+
+std::optional<MethodTable> MethodTableManager::BuildTableForBuiltinType(Session& session, Term type)
+{
+    // Builtin (primitive) types have no type definition in the image: there is
+    // no super type to inherit from and no own virtual methods to add. Their
+    // method table is composed solely of the `extend <builtin> <: ...`
+    // declarations found in the image files.
+    MethodTableBuilder builder { *this, TermManager::Of(session).Globalize(type) };
+
+    if (!builder.AddExtensions(session)) {
+        return std::nullopt;
+    }
+
+    builder.table.Globalize(session);
+
+    LOGS_DEBUG(Log::mt, session, "Intermediate table for builtin {} {}", type, builder.table);
+
     return builder.table;
 }
 

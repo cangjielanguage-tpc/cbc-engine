@@ -21,12 +21,14 @@
 #include "utils/rt_logger.h"
 #include "utils/span.h"
 #include <algorithm>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <iterator>
 #include <optional>
 #include <string_view>
+#include <thread>
 
 namespace RTSupport {
 
@@ -43,6 +45,45 @@ static constexpr uint8_t HAS_EXT_PART     = 0b10000000;
 static constexpr std::string_view CORE_FUTURE_TYPE_NAME = "std.core:Future";
 
 static constexpr std::string_view STD_REF_WEAK_REF_TYPE_NAME = "std.ref:WeakRef";
+
+// Runtime-backed synchronization classes are declared as empty (or nearly
+// empty) Cangjie classes, but the runtime intrinsics (`mutexInit`, `monitorInit`,
+// `waitQueueInit`, `futureInit`, ...) interpret their object bodies as raw
+// synchronization structs (`CJMutex`, `CJMonitor`, `CJWaitQueue`, `CJFuture`,
+// see runtime `Sync.h`). The Cangjie field layout alone yields a zero/near-zero
+// instance size, so neighbouring allocations would overlap the body and corrupt
+// the synchronization state. The AOT compiler hard-encodes the struct size and
+// the corresponding sync-class flag into the TypeInfo metadata; mirror that here.
+// `MultiConditionMonitor` is not in this table: its body only holds the
+// `mutex: Mutex` reference field, which the runtime reads through the first field
+// of `CJMultiConditionMonitor`.
+//
+// `std.core:Future` is generic, and generic instantiations are named with the
+// type-argument suffix (e.g. `std.core:Future<Unit>`); `isGenericPrefix` selects
+// prefix matching for such names. The prefix must be followed by `<` or end the
+// name, so that unrelated classes like `std.core:FutureResult` do not match.
+struct SyncClassBodyOverride {
+    std::string_view name;
+    int64_t instanceSize;
+    uint8_t flag;
+    bool isGenericPrefix;
+};
+static constexpr SyncClassBodyOverride SYNC_CLASS_BODY_OVERRIDES[] = {
+    {"std.core:Future", 160, FUTURE_CLASS, true       },
+    {"std.sync:Mutex", 160, MUTEX_CLASS, false        },
+    {"std.sync:Monitor", 160, MONITOR_CLASS, false    },
+    {"std.sync:WaitQueue", 160, WAIT_QUEUE_CLASS, false},
+};
+
+static bool MatchesSyncClassBodyOverride(std::string_view name, SyncClassBodyOverride const& override)
+{
+    if (!override.isGenericPrefix) {
+        return name == override.name;
+    }
+    return name.size() >= override.name.size()
+        && name.compare(0, override.name.size(), override.name) == 0
+        && (name.size() == override.name.size() || name[override.name.size()] == '<');
+}
 
 template <typename T> static T* Alloc(size_t cnt = 1) { return reinterpret_cast<T*>(std::malloc(sizeof(T) * cnt)); }
 
@@ -351,7 +392,10 @@ static MethodTableMember GetTableMember(
     auto method = Decode::Read(session, methodId);
     auto flags  = method.GetFlags();
 
-    ASSERTION(flags.Is(Image::MethodFlag::VIRTUAL), "Only virtual methods are expected");
+    // Entries are normally virtual methods, but a $box-adapter override is
+    // patched with its exact-signature non-virtual sibling (see
+    // MethodTableBuilder::AddMethod / FindExactSibling), so non-virtual
+    // methods are allowed here as well.
 
     auto dynamicMember = [&](Interpretation::DynamicFunctionHandle* fuh) -> MethodTableMember {
         // Static virtual methods keep their slot for I2I dispatch, but fail explicitly when called from native code.
@@ -431,6 +475,137 @@ static std::optional<DYN_GCTib> ConstructGCTib(TypeInfoBuilder& builder, Utils::
 
 static int64_t FakeWhereCond() { return -1; }
 
+/// Locally-built extension data tables bound to a type info.
+struct ExtensionTables {
+    Interpretation::FunctionHandle** dataMT = nullptr;
+    OuterTIFuncUnion* flatMethods           = nullptr;
+    DYN_ExtensionData** extDefs             = nullptr;
+    DYN_ExtensionData* flatExtDefs          = nullptr;
+    uint16_t validInheritNum                = 0;
+};
+
+/// Builds dataMT/extDefs tables for `mt`, bound to `ownerBase` type info.
+///
+/// Factored out of CreateTypeInfoDyn so that type infos which are not created
+/// through the factory (e.g. the preallocated builtin primitive type infos)
+/// can be augmented in-place with the same table layout (see
+/// AugmentBuiltinTypeInfos).
+static std::optional<ExtensionTables> BuildExtensionTables(
+    Engine::Session& session, Engine::TypeInfoManager& tiManager, Engine::MethodTable& mt, Engine::GlobalTerm owner,
+    DYN_TypeInfo* ownerBase
+)
+{
+    auto extDefCount = mt.ClassCount() + mt.InterfaceCount();
+    auto entryCount  = mt.EntryCount();
+
+    if (extDefCount == 0 && entryCount == 0) {
+        // Nothing to install: leave the type info untouched.
+        return ExtensionTables {};
+    }
+
+    // To simplify memory management here, we will preallocate "flat" arrays
+    // where corresponding structures would be filled out.
+    // E.g. function tables are essentionally views in the big array.
+
+    struct FuncDesc {
+        DYN_FuncPtr ptr;
+        Engine::Term declaredType;
+    };
+
+    Utils::Vector<FuncDesc> funcDescs;
+    funcDescs.Resize(entryCount);
+
+    ExtensionTables tables;
+    tables.validInheritNum = static_cast<uint16_t>(extDefCount);
+
+    tables.dataMT      = Alloc<Interpretation::FunctionHandle*>(entryCount);
+    tables.flatMethods = Alloc<OuterTIFuncUnion>(2 * entryCount);
+    tables.extDefs     = Alloc<DYN_ExtensionData*>(extDefCount + 1);
+    tables.flatExtDefs = Alloc<DYN_ExtensionData>(extDefCount);
+
+    if (!tables.dataMT || !tables.flatMethods || !tables.extDefs || !tables.flatExtDefs) {
+        return std::nullopt;
+    }
+
+    // fill out flat methods table and data method table
+    int entryIdx = 0;
+    for (auto entry : mt.Entries()) {
+        auto tm                 = GetTableMember(session, entry.method, entryIdx);
+        tables.dataMT[entryIdx] = tm.handle;
+        funcDescs[entryIdx]     = FuncDesc { tm.function, entry.genericContext };
+        entryIdx++;
+    }
+
+    // Fill out array of pointers to ext defs.
+    for (int i = 0; i < extDefCount; i++) {
+        tables.extDefs[i] = &tables.flatExtDefs[i];
+    }
+
+    tables.extDefs[extDefCount] = nullptr;
+
+    bool resolutionFailed = false;
+    auto prepareExtDef    = [&](DYN_ExtensionData& extDef, Engine::MethodSubTable const& smt) {
+        // We are maintaining disjoint sub method table ranges!
+        auto start      = smt.StartPos();
+        auto end        = smt.EndPos();
+        auto entryCount = end - start;
+
+        // first `entryCount` slots are func ptrs, next `entryCount` slots are outer ti's.
+        auto ft = &tables.flatMethods[2 * start];
+        auto tt = &tables.flatMethods[2 * start + entryCount];
+
+        for (int i = 0; i < entryCount; i++) {
+            auto desc = funcDescs[start + i];
+            if (auto ti = tiManager.AcquireTypeInfo(session, desc.declaredType); ti) {
+                tt[i].typeInfo = UnpackTypeInfo(*ti);
+            } else {
+                resolutionFailed = true;
+            }
+            ft[i].func = desc.ptr;
+        }
+
+        // Values from cjnative runtime.
+        uint8_t hasOuterTIFastPath = 0b00000001;
+        uint8_t isFuncTableUpdated = 0b00000110;
+        uint8_t isDirect           = 0b10000000;
+
+        extDef.funcTable           = reinterpret_cast<DYN_FuncPtr*>(ft);
+        extDef.funcTableSize       = entryCount;
+        extDef.argNum              = 0;
+        extDef.isInterfaceTypeInfo = 1;
+        extDef.flag                = hasOuterTIFastPath | isFuncTableUpdated;
+        extDef.whereCondFn         = (void*)&FakeWhereCond;
+
+        extDef.ti = ownerBase;
+
+        if (smt.DeclaringType() == owner) {
+            extDef.flag |= isDirect;
+        }
+
+        auto interface = smt.DeclaringType();
+        if (auto ti = tiManager.AcquireTypeInfo(session, interface); ti) {
+            extDef.interfaceTypeInfo = UnpackTypeInfo(*ti);
+        } else {
+            resolutionFailed = true;
+        }
+    };
+
+    // fill out ext defs
+    int extDefIndex = 0;
+    for (auto st : mt.Classes()) {
+        prepareExtDef(tables.flatExtDefs[extDefIndex++], st);
+    }
+
+    for (auto st : mt.Interfaces()) {
+        prepareExtDef(tables.flatExtDefs[extDefIndex++], st);
+    }
+
+    if (resolutionFailed) {
+        return std::nullopt;
+    }
+    return tables;
+}
+
 // TODO: factory class, so it can hold state of other managers without recreating them.
 // TODO: split function to smaller ones.
 static std::optional<TypeInfo> CreateTypeInfoDyn(
@@ -502,104 +677,15 @@ static std::optional<TypeInfo> CreateTypeInfoDyn(
         }
         auto mt = *optMT;
 
-        auto extDefCount        = mt->ClassCount() + mt->InterfaceCount();
-        builder.validInheritNum = extDefCount;
-
-        // To simplify memory management here, we will preallocate "flat" arrays
-        // where corresponding structures would be filled out.
-        // E.g. function tables are essentionally views in the big array.
-
-        auto entryCount = mt->EntryCount();
-
-        struct FuncDesc {
-            DYN_FuncPtr ptr;
-            Engine::Term declaredType;
-        };
-
-        Utils::Vector<FuncDesc> funcDescs;
-        funcDescs.Resize(entryCount);
-
-        builder.dataMT      = Alloc<Interpretation::FunctionHandle*>(entryCount);
-        builder.flatMethods = Alloc<OuterTIFuncUnion>(2 * entryCount);
-        builder.extDefs     = Alloc<DYN_ExtensionData*>(extDefCount + 1);
-        builder.flatExtDefs = Alloc<DYN_ExtensionData>(extDefCount);
-
-        if (!builder.dataMT || !builder.flatMethods || !builder.extDefs || !builder.flatExtDefs) {
+        auto extTables = BuildExtensionTables(session, manager, *mt, term, &currentTypeInfo->base);
+        if (!extTables.has_value()) {
             return std::nullopt;
         }
-
-        // fill out flat methods table and data method table
-        int entryIdx = 0;
-        for (auto entry : mt->Entries()) {
-            auto tm                  = GetTableMember(session, entry.method, entryIdx);
-            builder.dataMT[entryIdx] = tm.handle;
-            funcDescs[entryIdx]      = FuncDesc { tm.function, entry.genericContext };
-            entryIdx++;
-        }
-
-        // Fill out array of pointers to ext defs.
-        for (int i = 0; i < extDefCount; i++) {
-            builder.extDefs[i] = &builder.flatExtDefs[i];
-        }
-
-        builder.extDefs[extDefCount] = nullptr;
-
-        bool resolutionFailed = false;
-        auto prepareExtDef    = [&](DYN_ExtensionData& extDef, Engine::MethodSubTable const& smt) {
-            // We are maintaining disjoint sub method table ranges!
-            auto start      = smt.StartPos();
-            auto end        = smt.EndPos();
-            auto entryCount = end - start;
-
-            // first `entryCount` slots are func ptrs, next `entryCount` slots are outer ti's.
-            auto ft = &builder.flatMethods[2 * start];
-            auto tt = &builder.flatMethods[2 * start + entryCount];
-
-            for (int i = 0; i < entryCount; i++) {
-                auto desc = funcDescs[start + i];
-                if (auto ti = acquireTypeInfo(desc.declaredType); ti) {
-                    tt[i].typeInfo = UnpackTypeInfo(*ti);
-                } else {
-                    resolutionFailed = true;
-                }
-                ft[i].func = desc.ptr;
-            }
-
-            // Values from cjnative runtime.
-            uint8_t hasOuterTIFastPath = 0b00000001;
-            uint8_t isFuncTableUpdated = 0b00000110;
-            uint8_t isDirect           = 0b10000000;
-
-            extDef.funcTable           = reinterpret_cast<DYN_FuncPtr*>(ft);
-            extDef.funcTableSize       = entryCount;
-            extDef.argNum              = 0;
-            extDef.isInterfaceTypeInfo = 1;
-            extDef.flag                = hasOuterTIFastPath | isFuncTableUpdated;
-            extDef.whereCondFn         = (void*)&FakeWhereCond;
-
-            extDef.ti = &currentTypeInfo->base;
-
-            if (smt.DeclaringType() == term) {
-                extDef.flag |= isDirect;
-            }
-
-            auto interface = smt.DeclaringType();
-            if (auto ti = acquireTypeInfo(interface); ti) {
-                extDef.interfaceTypeInfo = UnpackTypeInfo(*ti);
-            } else {
-                resolutionFailed = true;
-            }
-        };
-
-        // fill out ext defs
-        int extDefIndex = 0;
-        for (auto st : mt->Classes()) {
-            prepareExtDef(builder.flatExtDefs[extDefIndex++], st);
-        }
-
-        for (auto st : mt->Interfaces()) {
-            prepareExtDef(builder.flatExtDefs[extDefIndex++], st);
-        }
+        builder.dataMT          = extTables->dataMT;
+        builder.flatMethods     = extTables->flatMethods;
+        builder.extDefs         = extTables->extDefs;
+        builder.flatExtDefs     = extTables->flatExtDefs;
+        builder.validInheritNum = extTables->validInheritNum;
     } else if (builder.isLambda) {
         auto& manager = Engine::MethodTableManager::Of(session);
         auto optMT    = manager.GetMethodTable(session, term);
@@ -831,6 +917,17 @@ static std::optional<TypeInfo> CreateTypeInfoDyn(
         }
     }
 
+    if (builder.name != nullptr) {
+        std::string_view name(builder.name);
+        for (auto const& override : SYNC_CLASS_BODY_OVERRIDES) {
+            if (MatchesSyncClassBodyOverride(name, override)) {
+                builder.instanceSize = override.instanceSize;
+                builder.flag |= override.flag;
+                break;
+            }
+        }
+    }
+
     return TypeInfo(builder.Build());
 }
 
@@ -1006,27 +1103,31 @@ struct BuiltinTypeInfoSpec {
     TypeKind type;
     uint32_t instanceSize;
     uint8_t align;
+    // Resolver term of the builtin. `Interpretation::BuiltinType` and
+    // `Engine::TermKind` are NOT numerically aligned, so the mapping is
+    // explicit (mirrors isa_rewriter.cpp ToBuiltin).
+    Engine::TermKind termKind;
 };
 
 constexpr BuiltinTypeInfoSpec builtinTypeInfoSpecs[] = {
-    {Interpretation::BUILTIN_UNIT,    "Unit",       TYPE_KIND_UNIT,        0,             1},
-    {Interpretation::BUILTIN_BOOLEAN, "Bool",       TYPE_KIND_BOOL,        1,             1},
-    {Interpretation::BUILTIN_U8,      "UInt8",      TYPE_KIND_UINT8,       1,             1},
-    {Interpretation::BUILTIN_I8,      "Int8",       TYPE_KIND_INT8,        1,             1},
-    {Interpretation::BUILTIN_U16,     "UInt16",     TYPE_KIND_UINT16,      2,             2},
-    {Interpretation::BUILTIN_I16,     "Int16",      TYPE_KIND_INT16,       2,             2},
-    {Interpretation::BUILTIN_U32,     "UInt32",     TYPE_KIND_UINT32,      4,             4},
-    {Interpretation::BUILTIN_I32,     "Int32",      TYPE_KIND_INT32,       4,             4},
-    {Interpretation::BUILTIN_U64,     "UInt64",     TYPE_KIND_UINT64,      8,             8},
-    {Interpretation::BUILTIN_I64,     "Int64",      TYPE_KIND_INT64,       8,             8},
-    {Interpretation::BUILTIN_UADDR,   "UIntNative", TYPE_KIND_UINT_NATIVE, sizeof(void*), sizeof(void*)},
-    {Interpretation::BUILTIN_IADDR,   "IntNative",  TYPE_KIND_INT_NATIVE,  sizeof(void*), sizeof(void*)},
-    {Interpretation::BUILTIN_F16,     "Float16",    TYPE_KIND_FLOAT16,     2,             2},
-    {Interpretation::BUILTIN_F32,     "Float32",    TYPE_KIND_FLOAT32,     4,             4},
-    {Interpretation::BUILTIN_F64,     "Float64",    TYPE_KIND_FLOAT64,     8,             8},
-    {Interpretation::BUILTIN_RUNE,    "Rune",       TYPE_KIND_RUNE,        4,             4},
-    {Interpretation::BUILTIN_NOTHING, "Nothing",    TYPE_KIND_NOTHING,     0,             1},
-    {Interpretation::BUILTIN_CSTRING, "CString",    TYPE_KIND_CSTRING,     sizeof(void*), sizeof(void*)},
+    {Interpretation::BUILTIN_UNIT,    "Unit",       TYPE_KIND_UNIT,        0,             1,           Engine::TermKind::UNIT},
+    {Interpretation::BUILTIN_BOOLEAN, "Bool",       TYPE_KIND_BOOL,        1,             1,           Engine::TermKind::BOOLEAN},
+    {Interpretation::BUILTIN_U8,      "UInt8",      TYPE_KIND_UINT8,       1,             1,           Engine::TermKind::U8},
+    {Interpretation::BUILTIN_I8,      "Int8",       TYPE_KIND_INT8,        1,             1,           Engine::TermKind::I8},
+    {Interpretation::BUILTIN_U16,     "UInt16",     TYPE_KIND_UINT16,      2,             2,           Engine::TermKind::U16},
+    {Interpretation::BUILTIN_I16,     "Int16",      TYPE_KIND_INT16,       2,             2,           Engine::TermKind::I16},
+    {Interpretation::BUILTIN_U32,     "UInt32",     TYPE_KIND_UINT32,      4,             4,           Engine::TermKind::U32},
+    {Interpretation::BUILTIN_I32,     "Int32",      TYPE_KIND_INT32,       4,             4,           Engine::TermKind::I32},
+    {Interpretation::BUILTIN_U64,     "UInt64",     TYPE_KIND_UINT64,      8,             8,           Engine::TermKind::U64},
+    {Interpretation::BUILTIN_I64,     "Int64",      TYPE_KIND_INT64,       8,             8,           Engine::TermKind::I64},
+    {Interpretation::BUILTIN_UADDR,   "UIntNative", TYPE_KIND_UINT_NATIVE, sizeof(void*), sizeof(void*), Engine::TermKind::UADDR},
+    {Interpretation::BUILTIN_IADDR,   "IntNative",  TYPE_KIND_INT_NATIVE,  sizeof(void*), sizeof(void*), Engine::TermKind::IADDR},
+    {Interpretation::BUILTIN_F16,     "Float16",    TYPE_KIND_FLOAT16,     2,             2,           Engine::TermKind::F16},
+    {Interpretation::BUILTIN_F32,     "Float32",    TYPE_KIND_FLOAT32,     4,             4,           Engine::TermKind::F32},
+    {Interpretation::BUILTIN_F64,     "Float64",    TYPE_KIND_FLOAT64,     8,             8,           Engine::TermKind::F64},
+    {Interpretation::BUILTIN_RUNE,    "Rune",       TYPE_KIND_RUNE,        4,             4,           Engine::TermKind::UCHAR32},
+    {Interpretation::BUILTIN_NOTHING, "Nothing",    TYPE_KIND_NOTHING,     0,             1,           Engine::TermKind::NOTHING},
+    {Interpretation::BUILTIN_CSTRING, "CString",    TYPE_KIND_CSTRING,     sizeof(void*), sizeof(void*), Engine::TermKind::BSTRING},
 };
 
 static_assert(Interpretation::BUILTIN_COUNT == std::size(builtinTypeInfoSpecs));
@@ -1063,6 +1164,98 @@ void InitBuiltinTypeInfos()
 {
     for (auto const& spec : builtinTypeInfoSpecs) {
         Interpretation::builtinTypeInfos[spec.typeKind] = CreateBuiltinTypeInfo(spec);
+    }
+}
+
+/// Installs extension data built from the image `extend <builtin>` declarations
+/// into the preallocated builtin type infos.
+///
+/// Builtin type infos are bare: they carry no extension data of their own, and
+/// boxes reference them directly (NEWBOX2 bakes the type info pointer at emit
+/// time), so they cannot be replaced - the tables must be installed in-place.
+/// Without this, interface dispatch on a boxed builtin (e.g. calling
+/// `toString()` on a boxed `Int8`) falls back to the MRT, which grafts native
+/// metadata onto the bare type info and dispatches to the **native** extension
+/// functions. Those read statics of the native library that are never
+/// initialized in a CBC process (e.g. `std.core`'s `digits100` table), which
+/// makes such calls fail at runtime.
+namespace {
+std::atomic<bool> g_BuiltinAugStarted = false;
+std::atomic<bool> g_BuiltinAugDone    = false;
+} // namespace
+
+/// Returns true once AugmentBuiltinTypeInfos has completed (see its comment).
+/// Intended as a cheap check on hot dispatch paths.
+bool BuiltinTypeInfosAugmented()
+{
+    return g_BuiltinAugDone.load(std::memory_order_acquire);
+}
+
+void AugmentBuiltinTypeInfosOnce(Engine::Session& session)
+{
+    // Interface tables may retain abstract slots (methods of an interface that
+    // the `extend` declaration does not implement), which are bound to the
+    // ThrowAbstractMethodCallError helper. In flows where no function query
+    // happened yet (e.g. the plain launcher), the helpers are not prepared at
+    // this point - prepare them here (idempotent).
+    Interpretation::FunctionHandleManager::Of(session).FindAndPrepareHelpers(session);
+
+    auto& mtManager = Engine::MethodTableManager::Of(session);
+
+    for (auto const& spec : builtinTypeInfoSpecs) {
+        auto cti = reinterpret_cast<CbcTypeInfo*>(Interpretation::builtinTypeInfos[spec.typeKind].Raw());
+        if (cti == nullptr) {
+            continue;
+        }
+        if (cti->base.validInheritNum != 0) {
+            // Already carries extension data - do not touch.
+            continue;
+        }
+
+        auto type  = Engine::Term::Predefined(spec.termKind);
+        auto optMT = mtManager.BuildTableForBuiltinType(session, type);
+        if (!optMT.has_value()) {
+            Log::typeinfo.Log(Logging::Level::ERROR, [&spec](Stream::Output& out) {
+                out.PrintFmt("Failed to build method table for builtin type %s", spec.name);
+                out.NewLine();
+            });
+            continue;
+        }
+
+        auto extTables = BuildExtensionTables(
+            session, Engine::TypeInfoManager::Of(session), *optMT, Engine::TermManager::Of(session).Globalize(type),
+            &cti->base
+        );
+        if (!extTables.has_value()) {
+            Log::typeinfo.Log(Logging::Level::ERROR, [&spec](Stream::Output& out) {
+                out.PrintFmt("Failed to build extension tables for builtin type %s", spec.name);
+                out.NewLine();
+            });
+            continue;
+        }
+        if (extTables->validInheritNum == 0) {
+            // No `extend <builtin>` declarations in the image: nothing to install.
+            continue;
+        }
+
+        cti->base.vExtensionDataStart = extTables->extDefs;
+        cti->base.validInheritNum     = extTables->validInheritNum;
+        cti->dataMT                   = extTables->dataMT;
+    }
+}
+
+void AugmentBuiltinTypeInfos(Engine::Session& session)
+{
+    // Started/done synchronization: concurrent callers (e.g. interface dispatch
+    // from several threads) must not proceed until the tables are installed,
+    // otherwise a dispatch could still fall back to the MRT native metadata.
+    if (!g_BuiltinAugStarted.exchange(true)) {
+        AugmentBuiltinTypeInfosOnce(session);
+        g_BuiltinAugDone.store(true, std::memory_order_release);
+    } else {
+        while (!BuiltinTypeInfosAugmented()) {
+            std::this_thread::yield();
+        }
     }
 }
 

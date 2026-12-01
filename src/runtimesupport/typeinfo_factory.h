@@ -41,6 +41,20 @@ std::optional<TypeInfo> CreateTypeInfo(Engine::Session& session, TypeInfoManager
 /// the emitter reads the array at emit time to bake type info pointers into bytecode.
 void InitBuiltinTypeInfos();
 
+/// Installs extension data built from the image `extend <builtin>` declarations into
+/// `Interpretation::builtinTypeInfos` type infos (in-place, see typeinfo_factory.cpp).
+///
+/// Must be called after the engine is loaded and the runtime bridge is initialized
+/// (building the tables queries type infos of interfaces), but before any interpreted
+/// code performs an interface call on a boxed builtin.
+///
+/// Synchronizes internally: concurrent and repeated calls wait until the first
+/// one has installed the tables.
+void AugmentBuiltinTypeInfos(Engine::Session& session);
+
+/// Cheap check for hot dispatch paths: true once AugmentBuiltinTypeInfos has completed.
+bool BuiltinTypeInfosAugmented();
+
 /// Reconstruct term based on TypeInfo being provided.
 /// Expects that `ti` is not CBC provided!
 Engine::GlobalTerm ReconstructTerm(Engine::Session& session, TypeInfoManager& manager, TypeInfo ti);
