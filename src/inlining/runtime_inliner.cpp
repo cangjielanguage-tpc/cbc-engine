@@ -322,8 +322,8 @@ bool AppendInlineStatePoints(
     const auto callerMap   = std::find_if(callerMaps.begin(), callerMaps.end(), [callEnd](const auto& map) {
         return map.rewrittenPos == callEnd;
     });
-    if (callerMap == callerMaps.end() || !callerMap->paramRecSlots.Empty() ||
-        (!callee.abiInfo.hasTailReg && !callerMap->paramRefSlots.Empty())) {
+    if (callerMap == callerMaps.end() ||
+        (!callee.abiInfo.hasTailReg && (!callerMap->paramRefSlots.Empty() || !callerMap->paramRecSlots.Empty()))) {
         return false;
     }
 
@@ -367,6 +367,7 @@ bool AppendInlineStatePoints(
         map.rewrittenPos = inlineStart + site.entryCode.Size() + *position;
         ShiftGCSlots(map, calleeSlotShift);
         map.paramRefSlots = callerRoots.paramRefSlots;
+        map.paramRecSlots = callerRoots.paramRecSlots;
         map.regMask |= callerRoots.regMask;
         for (auto slot : callerRoots.untypedRefSlots) {
             map.untypedRefSlots.PushBack(slot);
