@@ -129,6 +129,7 @@ struct Execution {
 };
 
 struct MetaInfo {
+    static bool IsClass(TypeInfo ti);
     static const char* GetName(TypeInfo ti);
     static uint32_t GetTypeSize(TypeInfo ti);
     static uint32_t GetAlignedSize(TypeInfo ti);

@@ -4,6 +4,7 @@
 #include "cbc/emitter/segment.h"
 #include "engine/decode/decoder.h"
 #include "interpreter/literals.h"
+#include "runtimesupport/runtime.h"
 #include "utils/assertion.h"
 #include "utils/math.h"
 
@@ -54,7 +55,10 @@ bool IsSupportedInstruction(const Interpretation::Code& code, const RuntimeInstr
             return RT::B7xrrri32::Decode(reader).xr.imm.STK() != Format::StoreAccessKind::ST_REF;
         case Opcode::LOAD_ADDR:  return RT::B4xri16::Decode(reader).xr.imm.LDK() != Format::LoadAccessKind::LD_REF;
         case Opcode::STORE_ADDR: return RT::B4xri16::Decode(reader).xr.imm.STK() != Format::StoreAccessKind::ST_REF;
-        // Calls, allocations, safepoints and exceptional control flow need inline metadata.
+        case Opcode::IOF: {
+            const auto typeInfo = RTSupport::TypeInfo(static_cast<uintptr_t>(RT::IOF::Decode(reader).imm64));
+            return RTSupport::MetaInfo::IsClass(typeInfo);
+        }
         case Opcode::NEWOBJ:
         case Opcode::NEWOBJ_PINNED:
         case Opcode::NEWOBJ_G:
@@ -92,9 +96,7 @@ bool IsSupportedInstruction(const Interpretation::Code& code, const RuntimeInstr
         case Opcode::CHECKED_CONVERT:
         case Opcode::NULLCHECK:
         case Opcode::DIVCHECK:
-        case Opcode::ARRAY_INDEX_CHECK:
-        case Opcode::THROW:
-        case Opcode::CATCH:                  return false;
+        case Opcode::ARRAY_INDEX_CHECK:       return false;
         // Frame operands whose relocation or ABI semantics still need support.
         case Opcode::STK_PARAM:
         case Opcode::STK_PARAM_F:
@@ -107,7 +109,6 @@ bool IsSupportedInstruction(const Interpretation::Code& code, const RuntimeInstr
         case Opcode::INIT_SOME_GENERIC_OPT0:
         case Opcode::INIT_SOME_GENERIC_OPT1:
         case Opcode::LOAD_GENERIC_TI:
-        case Opcode::IOF:
         case Opcode::IOF_GENERIC:
         case Opcode::ASSIGN_GENERIC:
         case Opcode::CAS_REF:
@@ -198,16 +199,6 @@ bool IsInstructionBoundary(const std::vector<RuntimeInstruction>& instructions, 
         [](const RuntimeInstruction& candidate, uint32_t target) { return candidate.offset < target; }
     );
     return instruction != instructions.end() && instruction->offset == static_cast<uint32_t>(offset);
-}
-
-bool IsSupportedBranch(
-    const Interpretation::Code& code,
-    const std::vector<RuntimeInstruction>& instructions,
-    const RuntimeInstruction& instruction
-)
-{
-    const auto target = BranchTarget(code, instruction);
-    return target.has_value() && IsInstructionBoundary(instructions, target->offset);
 }
 
 RT::Opcode LongFrameOpcode(RT::Opcode opcode)
@@ -548,16 +539,26 @@ void ApplyBranchPatches(uint8_t* bytecode, uint32_t bytecodeSize, const std::vec
 
 bool IsSupportedBody(const Interpretation::Code& code, const std::vector<RuntimeInstruction>& instructions)
 {
-    if (instructions.empty() || instructions.back().opcode != RT::Opcode::RET) {
+    if (instructions.empty()) {
+        return false;
+    }
+    const auto& last = instructions.back();
+    const bool trailingThrowPoint = last.opcode == RT::Opcode::GC_POINT && instructions.size() >= 2 &&
+                                    instructions[instructions.size() - 2].opcode == RT::Opcode::THROW;
+    if (last.opcode != RT::Opcode::RET && last.opcode != RT::Opcode::THROW && !trailingThrowPoint) {
         return false;
     }
 
-    for (size_t i = 0; i < instructions.size(); ++i) {
-        const auto opcode = instructions[i].opcode;
-        if (!IsSupportedInstruction(code, instructions[i]) ||
-            (opcode == RT::Opcode::RET && i + 1 != instructions.size()) ||
-            (IsRuntimeBranch(opcode) && !IsSupportedBranch(code, instructions, instructions[i]))) {
+    for (const auto& instruction : instructions) {
+        if (!IsSupportedInstruction(code, instruction)) {
             return false;
+        }
+        if (IsRuntimeBranch(instruction.opcode)) {
+            const auto target = BranchTarget(code, instruction);
+            if (!target.has_value() || !IsInstructionBoundary(instructions, target->offset) ||
+                (trailingThrowPoint && target->offset == last.offset)) {
+                return false;
+            }
         }
     }
     return true;
@@ -609,26 +610,47 @@ std::optional<RelocatedInlineBody> RelocateInlineBody(
     std::vector<Interpretation::Literal>& literals
 )
 {
-    ASSERT(!instructions.empty() && instructions.back().opcode == RT::Opcode::RET);
+    ASSERT(!instructions.empty());
     ASSERT(literalBase + code.literals->size() <= RT::LIT_TABLE_SIZE);
     Emitter::Segment output;
     std::vector<RewrittenCodeEdit> edits;
-    for (size_t i = 0; i + 1 < instructions.size(); ++i) {
+    std::vector<uint32_t> earlyReturns;
+    bool canThrow = false;
+    const auto instructionCount = instructions.size() - (instructions.back().opcode == RT::Opcode::RET);
+    for (size_t i = 0; i < instructionCount; ++i) {
         const auto& instruction = instructions[i];
         const auto begin        = output.Pos();
-        EmitRelocatedInstruction(output, code, instruction, frameShift, literalBase);
+        canThrow |= instruction.opcode == RT::Opcode::THROW;
+        if (instruction.opcode == RT::Opcode::RET) {
+            earlyReturns.push_back(static_cast<uint32_t>(begin));
+            Encode(output, RT::B5i32 { .opc = RT::Opcode::JMP32, .imm32 = { .imm = 0 } });
+        } else {
+            EmitRelocatedInstruction(output, code, instruction, frameShift, literalBase);
+        }
         const auto size = static_cast<uint32_t>(output.Pos() - begin);
         if (size != instruction.size) {
             edits.push_back({ instruction.offset, instruction.offset + instruction.size, size });
         }
     }
+    if (instructionCount != instructions.size()) {
+        const auto& ret = instructions.back();
+        edits.push_back({ ret.offset, ret.offset + ret.size, 0 });
+    }
     auto body          = output.Finish();
-    const auto patches = PrepareBranchPatches(code, instructions, edits, literalBase, literals);
+    auto patches = PrepareBranchPatches(code, instructions, edits, literalBase, literals);
     if (!patches.has_value()) {
         return std::nullopt;
     }
+    for (auto offset : earlyReturns) {
+        patches->push_back(BranchPatch {
+            .opcode    = RT::Opcode::JMP32,
+            .newOpcode = RT::Opcode::JMP32,
+            .offset    = offset,
+            .operand   = static_cast<int64_t>(body.Size()) - offset - RT::B5i32::SIZE,
+        });
+    }
     ApplyBranchPatches(body.Data(), body.Size(), *patches);
-    return RelocatedInlineBody { std::move(body), std::move(edits) };
+    return RelocatedInlineBody { std::move(body), std::move(edits), canThrow };
 }
 
 } // namespace Cbc

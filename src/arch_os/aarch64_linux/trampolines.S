@@ -911,6 +911,8 @@ engine_soe_landing_pad:
   ldr   x0, [x29, #-FUH_SLOT_OFFSET]
   sub   x1, x29, #READER_SLOT_OFFSET // reader
   ldr   x2, [x29, #-PINNED_BYTECODE_SLOT_OFFSET]
+  mov   x3, ECTYPE_REG
+  sub   x4, x29, #LOCAL_SLOTS_OFFSET
   bl    engine_get_exception_handler
 
   mov   x12, EXTRA_REG // use x12 (volatile) as temporary exception holder
