@@ -595,6 +595,14 @@ CBC_EXPORT int interpreter_bridge_init(
     Asm::engine_newarray_function         = g_CJNativeInterfaceInstance.arrayAlloc;
     Asm::engine_stack_grow_stub           = g_CJNativeInterfaceInstance.stackGrowStub;
     Asm::engine_i2n_stub                  = g_CJNativeInterfaceInstance.i2nStub;
+    // Older bridge interfaces do not carry the N2C entry point. Resolve the runtime's exported stub.
+    if (g_HasResolver) {
+        char error[CBC_FIND_SYM_ERR_MAX_LEN + 1] {};
+        Asm::engine_n2c_stub = g_Resolver.find(g_Resolver.ctx, "CJ_MCC_N2CStub", error);
+    }
+    if (Asm::engine_n2c_stub == nullptr) {
+        Asm::engine_n2c_stub = dlsym(RTLD_DEFAULT, "CJ_MCC_N2CStub");
+    }
 
     g_BridgeInitialized = true;
     return 0;
