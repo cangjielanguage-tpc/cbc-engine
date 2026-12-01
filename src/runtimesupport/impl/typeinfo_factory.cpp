@@ -439,6 +439,20 @@ static std::optional<TypeInfo> CreateTypeInfoDyn(
     Engine::Session& session, TypeInfoManager& manager, Engine::GlobalTerm term
 )
 {
+    // Primitive method tables use the native Equal<T> instantiation's UUID.
+    if (term.GetKind() == Engine::TermKind::TYPE && term.GetLength() == 1) {
+        auto kind = term.Subterm(0).GetKind();
+        if (kind >= Engine::TermKind::BOOLEAN && kind <= Engine::TermKind::F64) {
+            auto def = Decode::Read(session, Engine::ExtractTypeDefIdentifier(term));
+            if (Decode::Read(session, def.GetName()) == "std.core:Equal") {
+                auto native = QueryTypeInfoAOT(session, manager, "std.core:Equal", term);
+                if (native && native->Raw()) {
+                    return native;
+                }
+            }
+        }
+    }
+
     auto wrapper = AllocTiWrapper();
     if (!wrapper) {
         return std::nullopt;
