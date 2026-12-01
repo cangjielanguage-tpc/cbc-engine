@@ -413,6 +413,12 @@ TypeInfo MetaInfo::GetElementTypeInfo(TypeInfo ti)
     return TypeInfo(typeInfo->componentTypeInfo);
 }
 
+bool MetaInfo::IsClass(TypeInfo ti)
+{
+    const auto* typeInfo = UnpackTypeInfo(ti);
+    return typeInfo != nullptr && typeInfo->type == TYPE_KIND_CLASS;
+}
+
 TypeInfo Execution::LoadTypeInfo(Engine::GlobalTerm term, Interpretation::Ectype* ectype, void* stackSlots)
 {
     // FIXME: optimize!

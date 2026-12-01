@@ -484,6 +484,8 @@ TypeInfoUUID MetaInfo::GetUUID(TypeInfo ti) { return 0; }
 
 TypeInfo MetaInfo::GetElementTypeInfo(TypeInfo ti) { return TypeInfo(nullptr); }
 
+bool MetaInfo::IsClass(TypeInfo ti) { return false; }
+
 TypeInfo Execution::TypeArg(TypeInfo ti, uint32_t idx) { return TypeInfo(nullptr); }
 
 using OffsetVisitor = Utils::Function<void(uint32_t)>;

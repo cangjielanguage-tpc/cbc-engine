@@ -881,6 +881,8 @@ common_landing_pad:
   mov   rdi, QWORD PTR [rbp - FUH_SLOT_OFFSET]
   lea   rsi, QWORD PTR [rbp - READER_SLOT_OFFSET] // reader
   mov   rdx, QWORD PTR [rbp - PINNED_BYTECODE_SLOT_OFFSET]
+  mov   rcx, ECTYPE_REG
+  lea   r8, [rbp - LOCAL_SLOTS_OFFSET]
   call  engine_get_exception_handler
 
   lea   rcx, [rip + .Lexception_handlers]

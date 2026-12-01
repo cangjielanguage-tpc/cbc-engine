@@ -53,6 +53,7 @@ bool HasSupportedInlineGC(
 struct RelocatedInlineBody {
     Utils::Vector<uint8_t> bytecode;
     std::vector<RewrittenCodeEdit> edits;
+    bool canThrow;
 };
 
 std::optional<RelocatedInlineBody> RelocateInlineBody(
