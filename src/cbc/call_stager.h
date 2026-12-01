@@ -216,7 +216,7 @@ Utils::Vector<TailParamInfo> ComputeTailParams(
         if (target.Kind() == Location::SLOT) {
             tail.PushBack({
                 target.StackOffset(),
-                kind == CbcTypeKind::REC ? Format::LoadAccessKind::LD_64 : Ldk(kind),
+                Ldk(kind == CbcTypeKind::REC ? CbcTypeKind::U64 : kind),
             });
         }
     };
