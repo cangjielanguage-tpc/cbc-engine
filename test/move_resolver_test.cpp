@@ -104,8 +104,8 @@ TEST(MoveResolver, FRegCycle)
 TEST(MoveResolver, SlotCycle)
 {
     MoveResolver mr;
-    mr.AddMove(Location { 32 }, Location { 31 }); // Slot1 <- Slot0
-    mr.AddMove(Location { 31 }, Location { 32 }); // Slot0 <- Slot1
+    mr.AddMove(Location::Slot(1), Location::Slot(0));
+    mr.AddMove(Location::Slot(0), Location::Slot(1));
 
     RegsAndSlots r;
     r.Resolve(mr);
@@ -166,14 +166,16 @@ TEST(MoveResolver, LocationKind)
     EXPECT_EQ(Location { 14 }.Kind(), Location::IREG); // IR_ACC must be encodable as a register
     EXPECT_EQ(Location { 15 }.Kind(), Location::FREG);
     EXPECT_EQ(Location { 30 }.Kind(), Location::FREG);
-    EXPECT_EQ(Location { 31 }.Kind(), Location::SLOT);
-    EXPECT_EQ(Location { 36 }.Kind(), Location::SLOT);
+    EXPECT_EQ(Location::Slot(0).Kind(), Location::SLOT);
+    EXPECT_EQ(Location::Stack(12).Kind(), Location::SLOT);
 
     EXPECT_EQ(Location::IReg(IReg::IR_ACC).IRegIdx(), static_cast<uint32_t>(IReg::IR_ACC));
     EXPECT_EQ(Location { 15 }.FRegIdx(), 0u);
     EXPECT_EQ(Location { 30 }.FRegIdx(), 15u);
-    EXPECT_EQ(Location { 31 }.SlotIdx(), 0u);
-    EXPECT_EQ(Location { 36 }.SlotIdx(), 5u);
+    EXPECT_EQ(Location::Slot(0).SlotIdx(), 0u);
+    EXPECT_EQ(Location::Slot(5).SlotIdx(), 5u);
+    EXPECT_EQ(Location::Stack(12).StackOffset(), 12u);
+    EXPECT_NE(Location::Stack(8), Location::Stack(12));
 }
 
 // --- Similar resource tests: dst and src from the same resource class ---
@@ -252,9 +254,9 @@ TEST(MoveResolver, SimilarSlotNoCycle)
 {
     // Both src and dst are stack slots, no cycles (impossible per doc).
     MoveResolver mr;
-    mr.AddMove(Location { 32 }, Location { 31 }); // Slot1 <- Slot0
-    mr.AddMove(Location { 34 }, Location { 33 }); // Slot3 <- Slot2
-    mr.AddMove(Location { 36 }, Location { 35 }); // Slot5 <- Slot4
+    mr.AddMove(Location::Slot(1), Location::Slot(0));
+    mr.AddMove(Location::Slot(3), Location::Slot(2));
+    mr.AddMove(Location::Slot(5), Location::Slot(4));
 
     RegsAndSlots r;
     r.Resolve(mr);
@@ -370,8 +372,8 @@ TEST(MoveResolver, ThreeIndependentCyclesMixed)
     mr.AddMove(Location { 1 }, Location { 2 });   // IR1 <- IR2
     mr.AddMove(Location { 16 }, Location { 15 }); // FR1 <- FR0
     mr.AddMove(Location { 15 }, Location { 16 }); // FR0 <- FR1
-    mr.AddMove(Location { 32 }, Location { 31 }); // Slot1 <- Slot0
-    mr.AddMove(Location { 34 }, Location { 33 }); // Slot3 <- Slot2
+    mr.AddMove(Location::Slot(1), Location::Slot(0));
+    mr.AddMove(Location::Slot(3), Location::Slot(2));
 
     RegsAndSlots r;
     r.Resolve(mr);
@@ -395,9 +397,9 @@ TEST(MoveResolver, IndependentCyclesWithSlotMoves)
     mr.AddMove(Location { 1 }, Location { 3 });   // IR1 <- IR3
     mr.AddMove(Location { 16 }, Location { 15 }); // FR1 <- FR0
     mr.AddMove(Location { 15 }, Location { 16 }); // FR0 <- FR1
-    mr.AddMove(Location { 32 }, Location { 31 }); // Slot1 <- Slot0
-    mr.AddMove(Location { 34 }, Location { 33 }); // Slot3 <- Slot2
-    mr.AddMove(Location { 36 }, Location { 35 }); // Slot5 <- Slot4
+    mr.AddMove(Location::Slot(1), Location::Slot(0));
+    mr.AddMove(Location::Slot(3), Location::Slot(2));
+    mr.AddMove(Location::Slot(5), Location::Slot(4));
 
     RegsAndSlots r;
     r.Resolve(mr);
@@ -418,12 +420,12 @@ TEST(MoveResolver, ManySlotMovesNoCycle)
 {
     // 6 independent slot moves, no register moves
     MoveResolver mr;
-    mr.AddMove(Location { 32 }, Location { 31 }); // Slot1 <- Slot0
-    mr.AddMove(Location { 34 }, Location { 33 }); // Slot3 <- Slot2
-    mr.AddMove(Location { 36 }, Location { 35 }); // Slot5 <- Slot4
-    mr.AddMove(Location { 38 }, Location { 37 }); // Slot7 <- Slot6
-    mr.AddMove(Location { 40 }, Location { 39 }); // Slot9 <- Slot8
-    mr.AddMove(Location { 42 }, Location { 41 }); // Slot11 <- Slot10
+    mr.AddMove(Location::Slot(1), Location::Slot(0));
+    mr.AddMove(Location::Slot(3), Location::Slot(2));
+    mr.AddMove(Location::Slot(5), Location::Slot(4));
+    mr.AddMove(Location::Slot(7), Location::Slot(6));
+    mr.AddMove(Location::Slot(9), Location::Slot(8));
+    mr.AddMove(Location::Slot(11), Location::Slot(10));
 
     RegsAndSlots r;
     r.Resolve(mr);
@@ -443,10 +445,10 @@ TEST(MoveResolver, SlotMovesWithSingleRegCycle)
     MoveResolver mr;
     mr.AddMove(Location { 6 }, Location { 5 });   // IR6 <- IR5
     mr.AddMove(Location { 5 }, Location { 6 });   // IR5 <- IR6
-    mr.AddMove(Location { 32 }, Location { 31 }); // Slot1 <- Slot0
-    mr.AddMove(Location { 34 }, Location { 33 }); // Slot3 <- Slot2
-    mr.AddMove(Location { 36 }, Location { 35 }); // Slot5 <- Slot4
-    mr.AddMove(Location { 38 }, Location { 37 }); // Slot7 <- Slot6
+    mr.AddMove(Location::Slot(1), Location::Slot(0));
+    mr.AddMove(Location::Slot(3), Location::Slot(2));
+    mr.AddMove(Location::Slot(5), Location::Slot(4));
+    mr.AddMove(Location::Slot(7), Location::Slot(6));
 
     RegsAndSlots r;
     r.Resolve(mr);
@@ -496,8 +498,8 @@ TEST(MoveResolver, MixedCycleSizesWithSlots)
     mr.AddMove(Location { 3 }, Location { 5 });   // IR3 <- IR5
     mr.AddMove(Location { 16 }, Location { 15 }); // FR1 <- FR0
     mr.AddMove(Location { 15 }, Location { 16 }); // FR0 <- FR1
-    mr.AddMove(Location { 32 }, Location { 31 }); // Slot1 <- Slot0
-    mr.AddMove(Location { 34 }, Location { 33 }); // Slot3 <- Slot2
+    mr.AddMove(Location::Slot(1), Location::Slot(0));
+    mr.AddMove(Location::Slot(3), Location::Slot(2));
 
     RegsAndSlots r;
     r.Resolve(mr);
@@ -573,8 +575,8 @@ TEST(MoveResolver, FanOutToSlots)
 {
     // IR1 -> Slot0, IR1 -> Slot1 (register broadcast to two slots)
     MoveResolver mr;
-    mr.AddMove(Location { 31 }, Location { 1 }); // Slot0 <- IR1
-    mr.AddMove(Location { 32 }, Location { 1 }); // Slot1 <- IR1
+    mr.AddMove(Location::Slot(0), Location { 1 }); // Slot0 <- IR1
+    mr.AddMove(Location::Slot(1), Location { 1 }); // Slot1 <- IR1
 
     RegsAndSlots r;
     r.Resolve(mr);
@@ -668,7 +670,7 @@ TEST(MoveResolver, FanOutWithSlotAndCycle)
     // IR1 broadcasts to IR2 and Slot0; IR2 feeds back to IR1.
     MoveResolver mr;
     mr.AddMove(Location { 2 }, Location { 1 });  // IR2 <- IR1
-    mr.AddMove(Location { 31 }, Location { 1 }); // Slot0 <- IR1
+    mr.AddMove(Location::Slot(0), Location { 1 }); // Slot0 <- IR1
     mr.AddMove(Location { 1 }, Location { 2 });  // IR1 <- IR2
 
     RegsAndSlots r;
