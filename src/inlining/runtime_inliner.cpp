@@ -368,9 +368,7 @@ bool AppendInlineStatePoints(
     for (auto map : callee.gcInfo.positionalInfo) {
         const auto oldPosition = map.rewrittenPos;
         const auto position = RelocateRewrittenPosition(map.rewrittenPos, site.body.edits);
-        if (!position.has_value()) {
-            return false;
-        }
+        ASSERTION(position.has_value(), "Validated callee state point must be on an instruction boundary");
         map.rewrittenPos = inlineStart + site.entryCode.Size() + *position;
         ShiftGCSlots(map, calleeSlotShift);
         map.paramRefSlots = callerRoots.paramRefSlots;

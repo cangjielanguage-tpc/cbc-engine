@@ -1,6 +1,5 @@
 #include "inline_eligibility.h"
 
-#include "cbc/abi.h"
 #include "engine/decode/reader.h"
 #include "inlining/runtime_bytecode.h"
 #include "inlining/runtime_frame.h"
@@ -11,15 +10,7 @@ namespace Cbc {
 
 bool HasSupportedInlineAbi(const Interpretation::ExecBytecodeInfo& callee)
 {
-    const auto& abi = callee.abiInfo;
-    uint16_t supportedStackPtrs = 0;
-    if (abi.hasTailReg) {
-        supportedStackPtrs |= 1U << IReg::TAIL_REG;
-    }
-    if (abi.isSRet) {
-        supportedStackPtrs |= 1U << AbiAssigner().ConsumeSret().IRegIdx();
-    }
-    return abi.derivedPairs == 0 && (abi.stackPtrParams & ~supportedStackPtrs) == 0;
+    return callee.abiInfo.derivedPairs == 0;
 }
 
 InlineRejectionReason CheckInlineEligibility(
