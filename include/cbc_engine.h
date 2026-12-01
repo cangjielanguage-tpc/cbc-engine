@@ -198,10 +198,10 @@ CBC_EXPORT CbcStatus engine_apply_hotfix_patches();
 /// All three builtins must be resolvable, otherwise CBC_SYMBOL_NOT_FOUND is returned.
 CBC_EXPORT CbcStatus engine_preset_cjnative_builtins(CbcDlsym resolver);
 
-/// Preset builtins initializer that resolves the builtins from the loaded CBC images
-/// with `engine_query_function` (no AOT libraries involved). Builtins missing from the
-/// images are skipped (see `engine_lib_initialize_builtins`); malformed queries and
-/// engine state errors are reported.
+/// Resolve builtins from the loaded CBC images with `engine_query_function`.
+/// When available, the host's native Thread.setRuntimeCJThreadHandle takes precedence.
+/// Missing builtins are skipped (see `engine_lib_initialize_builtins`).
+/// Malformed queries and engine state errors are reported.
 CBC_EXPORT CbcStatus engine_preset_cbc_builtins(void);
 
 /// Preset staging initialization that uses provided symbol resolver.
