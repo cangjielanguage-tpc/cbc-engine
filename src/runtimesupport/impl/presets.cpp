@@ -10,6 +10,10 @@
 
 namespace {
 
+constexpr char implicitThrowerName[]    = "_CN32cangjie.runtime.cbcengine.helper22throwImplicitExceptionHl";
+constexpr char futureExecuteName[]      = "_CNat6FutureIG_E7executeHv";
+constexpr char threadHandleSetterName[] = "_CNat6Thread24setRuntimeCJThreadHandleHPu";
+
 static void* FindSymbolInLibrary(void* ctx, char const* name, char buffer[CBC_FIND_SYM_ERR_MAX_LEN])
 {
     dlerror(); // clear any error from an earlier loader operation
@@ -51,11 +55,11 @@ CBC_EXPORT CbcStatus engine_preset_cjnative_builtins(CbcDlsym resolver)
         return sym;
     };
 
-    auto futureExecute      = find("_CNat6FutureIG_E7executeHv");
-    auto threadHandleSetter = find("_CNat6Thread24setRuntimeCJThreadHandleHPu");
+    auto futureExecute      = find(futureExecuteName);
+    auto threadHandleSetter = find(threadHandleSetterName);
 
     CbcFunction thrower{};
-    auto status = engine_query_function(&thrower, "$P$cangjie.runtime.cbcengine.helper", "_CN32cangjie.runtime.cbcengine.helper22throwImplicitExceptionHl", true);
+    auto status = engine_query_function(&thrower, "$P$cangjie.runtime.cbcengine.helper", implicitThrowerName, true);
 
     if (status != CBC_OK || futureExecute == nullptr || threadHandleSetter == nullptr) {
         return CBC_SYMBOL_NOT_FOUND;
@@ -73,23 +77,42 @@ CBC_EXPORT CbcStatus engine_preset_cbc_builtins(void)
     CjBuiltins builtins {};
     struct BuiltinQuery {
         char const* typeName;
-        char const* funcName;
+        char const* mangledName;
+        char const* shortName;
         void** slot;
         char const* label;
     };
+
     const BuiltinQuery queries[] = {
-        {"$P$cangjie.runtime.cbcengine.helper", "throwImplicitException", &builtins.implicitThrower.code, "implicit exception thrower"},
-        {"std.core:Future", "execute", &builtins.futureExecute.code, "Future.execute"},
-        {"std.core:Thread", "setRuntimeCJThreadHandle", &builtins.setRuntimeCJThreadHandle.code, "Thread.setRuntimeCJThreadHandle"},
+        { "$P$cangjie.runtime.cbcengine.helper",
+          implicitThrowerName,
+          "throwImplicitException",
+          &builtins.implicitThrower.code,
+          "implicit exception thrower" },
+        { "std.core:Future", futureExecuteName, "execute", &builtins.futureExecute.code, "Future.execute" },
+        { "std.core:Thread",
+          threadHandleSetterName,
+          "setRuntimeCJThreadHandle",
+          &builtins.setRuntimeCJThreadHandle.code,
+          "Thread.setRuntimeCJThreadHandle" },
     };
 
     for (auto const& query : queries) {
         CbcFunction fn {};
-        CbcStatus status = engine_query_function(&fn, query.typeName, query.funcName, 1);
+        CbcStatus status = engine_query_function(&fn, query.typeName, query.mangledName, 1);
+        if (status == CBC_RESOLUTION_ERROR) {
+            status = engine_query_function(&fn, query.typeName, query.shortName, 1);
+        }
         if (status == CBC_RESOLUTION_ERROR) {
             // The builtin is not provided by the loaded CBC images; it stays
             // unavailable and the operations that require it cannot be executed.
-            LOG_ERROR(RTSupport::Log::rt, "cbc builtin {} not found in cbc images: {}:{}", query.label, query.typeName, query.funcName);
+            LOG_ERROR(
+                RTSupport::Log::rt,
+                "cbc builtin {} not found in cbc images: {}:{}",
+                query.label,
+                query.typeName,
+                query.mangledName
+            );
             continue;
         }
         if (status != CBC_OK) {
