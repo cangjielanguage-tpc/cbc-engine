@@ -169,7 +169,6 @@ static_assert(std::is_trivially_destructible_v<MethodTable>);
 static_assert(std::is_trivially_destructible_v<MethodTable::Section>);
 static_assert(std::is_trivially_destructible_v<MethodTable::Entry>);
 
-
 /// Iterates over `s.nominal == true` sections first, and over the rest after
 template <typename F, typename Sections>
 inline void IteratePartitioned(Sections const& sections, F&& f)

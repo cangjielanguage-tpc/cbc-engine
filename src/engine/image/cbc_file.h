@@ -680,6 +680,7 @@ public:
         RefIdentifier<Term> extendedType;
         uint8_t arity;
         RefSequence<Term> interfaces {};
+        RefSequence<Term> genericConstraints {};
     };
 
     Identifier<Extension> const GetIdentifier() { return content.identifier; }
@@ -692,6 +693,8 @@ public:
     }
 
     RefSequence<Term> GetInterfaces() const { return content.interfaces; }
+
+    RefSequence<Term> GetGenericConstraints() const { return content.genericConstraints; }
 
     Content const* operator->() const { return &content; }
 
