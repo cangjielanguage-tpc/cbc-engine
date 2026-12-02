@@ -39,23 +39,19 @@ void load_engine_symbols(void) {
     g_engine.preset_cjnative_builtins = xdlsym(engine_handle, "engine_preset_cjnative_builtins");
     g_engine.apply_hotfix_patches = xdlsym(engine_handle, "engine_apply_hotfix_patches");
     g_engine.preset_in_executable_resolver = xdlsym(engine_handle, "engine_preset_in_executable_resolver");
-    g_engine.interpreter_init = xdlsym(engine_handle, "interpreter_bridge_init");
+    g_engine.interpreter_init              = (INT_InitInterpreter)xdlsym(engine_handle, "interpreter_bridge_init");
 }
 
 enum RTErrorCode init_cbc_interpreter(void) {
     if (!g_engine.interpreter_init) {
         load_engine_symbols();
     }
-    enum RTErrorCode (*init)(struct InterpreterParam *param) =
-        (enum RTErrorCode (*)(struct InterpreterParam *))dlsym(RTLD_DEFAULT, "InitCJInterpreter");
+    enum RTErrorCode (*init)(INT_InitInterpreter) =
+        (enum RTErrorCode(*)(INT_InitInterpreter))dlsym(RTLD_DEFAULT, "InitCJInterpreter");
     if (init == NULL) {
         fprintf(stderr, "dlsym(InitCJInterpreter) failed: %s\n", dlerror());
         return E_FAILED;
     }
 
-    struct InterpreterParam interpParams = {
-        .interpreterInitAddress = g_engine.interpreter_init,
-        .interpreterArgsCount   = 0,
-    };
-    return init(&interpParams);
+    return init(g_engine.interpreter_init);
 }

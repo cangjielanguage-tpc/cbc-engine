@@ -23,8 +23,7 @@
 ///     // Runtime initialization stage: the runtime calls
 ///     // `interpreter_bridge_init` during `InitCJInterpreter`.
 ///     InitCJRuntime(&rtParams);
-///     struct InterpreterParam params = {.interpreterLibName = "libcbcengine.so"};
-///     InitCJInterpreter(&params);
+///     InitCJInterpreter(interpreter_bridge_init);
 ///     engine_preset_init_staging(resolver);
 ///
 ///     // Library initialization stage: either preset AOT builtins
@@ -115,16 +114,12 @@ CBC_EXPORT CbcStatus engine_load();
 
 ////////////////// Runtime initialization stage. //////////////////
 
+struct INT_InterpreterInterface;
+struct DYN_CJNativeInterface;
+
 /// The initialization of the interface for communication between the cbc engine and the runtime.
-///
-/// Deprecated:
-/// - `int size`
-/// - `const char** options` - supposed to be initialized using functions from the configuration stage.
 CBC_EXPORT int interpreter_bridge_init(
-    struct INT_InterpreterInterface* interpInterf,
-    struct DYN_CJNativeInterface* rtInterf,
-    int size,
-    const char** options
+    struct INT_InterpreterInterface* interpInterf, struct DYN_CJNativeInterface* rtInterf
 );
 
 #define READ_WEAK_REF_TOKEN "ReadWeakRef:0"
