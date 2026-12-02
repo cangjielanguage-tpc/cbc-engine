@@ -6,6 +6,7 @@
 #include "cbc/move_resolver.h"
 #include "engine/image/flags.h"
 #include "utils/function.h"
+#include "utils/math.h"
 #include "utils/span.h"
 #include "utils/vector.h"
 
@@ -49,12 +50,25 @@ struct ForeignParam {
     uint32_t flatSize = 0;
 };
 
-struct ForeignCallSignature {
-    Utils::Vector<ForeignParam> params;
-    bool isVarArg = false;
-    Utils::Vector<CAbiField> retFields;
-    uint32_t retSize = 0;
-};
+template <typename Param, typename Transform>
+bool ForEachForeignArg(
+    Utils::Span<Param> params, Transform transform, Utils::Function<void(const ForeignParam&, bool)> visit
+)
+{
+    bool variadic = false;
+    for (const auto& value : params) {
+        auto param = transform(value);
+        if (!param) {
+            return false;
+        }
+        if (param->isVarArgLabel) {
+            variadic = true;
+            continue;
+        }
+        visit(*param, variadic);
+    }
+    return true;
+}
 
 struct CallAbiFlags {
     bool isSRet;
@@ -161,14 +175,110 @@ public:
         return static_cast<uint32_t>(abi.MaxStackBytes());
     }
 
+    template <typename Param, typename Transform>
     ForeignStagingResult StageForeign(
         Utils::Span<const Location> args,
         const CallAbiFlags& flags,
-        const ForeignCallSignature& sig,
-        std::optional<CAbiStructPlan> retPlan
+        Utils::Span<Param> params,
+        bool isVarArg,
+        const std::optional<CAbiStructPlan>& retPlan,
+        Transform transform
+    )
+    {
+        using LDK = Format::LoadAccessKind;
+        ForeignStagingResult staging;
+        auto& result = staging.result;
+        if (!CheckForeignArgCount(args.Size(), flags, params.Size(), isVarArg, result)) {
+            return staging;
+        }
+
+        MoveResolver moves;
+        TrackedAbiAssigner abi(desc, [&](Location target, CbcTypeKind kind) {
+            // Foreign functions cannot receive managed references.
+            ASSERT(kind != CbcTypeKind::REF);
+            if (target.Kind() == Location::SLOT && kind == CbcTypeKind::REC)
+                result.paramRecSlots.PushBack(target.SlotIdx());
+        });
+        Utils::Vector<ForeignStructCopy> structCopies;
+
+        bool returnsInRegisters = retPlan.has_value() && retPlan->passBy == CAbiPassBy::REGS;
+        Location resultAddress  = retPlan.has_value() ? args[0] : Location::Nil();
+        size_t argIndex         = retPlan.has_value() ? 1 : 0;
+
+        if (retPlan.has_value() && retPlan->passBy != CAbiPassBy::EMPTY && !returnsInRegisters) {
+            moves.AddMove(abi.ConsumeSret(), resultAddress, CbcTypeKind::REC);
+        }
+
+        auto visit = [&](const ForeignParam& param, bool variadic) {
+            auto source = args[argIndex++];
+            if (param.kind == CbcTypeKind::REC && !param.isVArray) {
+                StageForeignStructArg(source, param, variadic, moves, abi, structCopies);
+            } else {
+                auto kind   = param.isVArray ? CbcTypeKind::I64 : param.kind;
+                auto target = variadic ? abi.ConsumeVarArg(kind) : abi.Consume(kind);
+                moves.AddMove(target, source, kind);
+            }
+        };
+        if (!ForEachForeignArg(params, transform, visit)) {
+            return { 0, 0, Fail("Unable to flatten struct arguments") };
+        }
+
+        uint32_t sretSpillOffset = 0;
+        if (returnsInRegisters && resultAddress.Kind() != Location::SLOT) {
+            // Preserve the result address before argument moves overwrite its register.
+            sretSpillOffset = abi.ConsumeStackArea(STACK_SLOT_SIZE);
+            moves.AddMove(Location::Stack(sretSpillOffset), resultAddress);
+        }
+
+        // By-reference struct copies are placed after all stack arguments:
+        // the I2N adapter copies only the stack-argument area, so each copy
+        // stays in the frame and only its pointer is passed.
+        staging.stackBytes       = abi.MaxStackBytes();
+        uint32_t passingAreaSize = static_cast<uint32_t>(staging.stackBytes);
+        for (auto& copy : structCopies) {
+            copy.dstOffset = passingAreaSize;
+            for (uint32_t offset = 0; offset < copy.size; offset += STACK_SLOT_SIZE) {
+                moves.AddLoadFromAddr(Location::Stack(copy.dstOffset + offset), copy.srcAddr, offset, LDK::LD_64);
+            }
+            passingAreaSize += MathUtils::AlignUp(copy.size, STACK_SLOT_SIZE);
+        }
+
+        if (!moves.Resolve(moveEmitter)) {
+            return { 0, 0, Fail("Register kind mismatch") };
+        }
+
+        for (const auto& copy : structCopies) {
+            // Materialize pointers only after moves have consumed their original values.
+            if (copy.ptrLoc.Kind() == Location::SLOT) {
+                moveEmitter.LeaParamArea(IReg::IR_ACC, copy.dstOffset);
+                moveEmitter.AssignSlotFromIReg(copy.ptrLoc.StackOffset(), IReg::IR_ACC, Format::StoreAccessKind::ST_64);
+            } else {
+                moveEmitter.LeaParamArea(IReg::From(copy.ptrLoc.IRegIdx()), copy.dstOffset);
+            }
+        }
+
+        if (returnsInRegisters) {
+            // The return-value stores emitted after the call use ACC as their destination address.
+            if (resultAddress.Kind() != Location::SLOT) {
+                moveEmitter.LeaParamArea(IReg::IR_ACC, sretSpillOffset);
+                moveEmitter.AssignIRegFromAddr(IReg::IR_ACC, Location::IReg(IReg::IR_ACC), 0, LDK::LD_64);
+            } else {
+                moveEmitter.AssignRegFromFrame(IReg::IR_ACC, resultAddress.StackOffset(), LDK::LD_64);
+            }
+        }
+
+        staging.fregs              = abi.MaxFRegs();
+        result.maxParamPassingSize = passingAreaSize;
+        return staging;
+    }
+
+    std::optional<CAbiStructPlan> StageForeignStructRet(
+        Resolution::Resolver& resolver, const Resolution::MethodSignature& sig, const CallAbiFlags& flags
     );
 
-    std::optional<CAbiStructPlan> StageForeignStructRet(const ForeignCallSignature& sig, const CallAbiFlags& flags);
+    std::optional<CAbiStructPlan> StageForeignStructRet(
+        Utils::Span<const CAbiField> fields, uint32_t size, const CallAbiFlags& flags
+    );
 
 private:
     struct ForeignStructCopy {
@@ -179,7 +289,7 @@ private:
     };
 
     bool CheckForeignArgCount(
-        size_t argCount, const CallAbiFlags& flags, const ForeignCallSignature& sig, StagingResult& result
+        size_t argCount, const CallAbiFlags& flags, size_t paramCount, bool isVarArg, StagingResult& result
     );
 
     void StageForeignStructArg(
@@ -197,9 +307,7 @@ private:
     AbiAssigner::PlatformDescription desc;
 };
 
-std::optional<ForeignCallSignature> MakeForeignCallSignature(
-    Resolution::Resolver& resolver, const Resolution::MethodSignature& sig
-);
+std::optional<ForeignParam> MakeForeignParam(Resolution::Resolver& resolver, Engine::Term term);
 
 /// Tail layout of a managed method: one entry per stack-passed parameter, in
 /// `ld.tail` ordinal order. Mirrors the placement `StageManaged` produces for
