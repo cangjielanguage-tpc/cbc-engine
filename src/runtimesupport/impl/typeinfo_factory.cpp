@@ -80,7 +80,9 @@ constexpr std::string_view STD_REF_WEAK_REF_TYPE_NAME = "std.ref:WeakRef";
 int64_t FakeWhereCond() { return -1; }
 
 static void* closureField() {
-    return Interpretation::builtinTypeInfos[Interpretation::BUILTIN_I64].Raw();
+    auto res = Interpretation::builtinTypeInfos[Interpretation::BUILTIN_I64].Raw();
+    ASSERT(res != nullptr);
+    return res;
 }
 
 // FIXME: use RTTypes.h
@@ -284,9 +286,9 @@ struct TypeInfoBuilder {
     Engine::Session& session;
     Engine::Term superType = Engine::Term::Predefined(Engine::TermKind::NIL);
 
-    TypeInfoManager& manager;
+    TypeInfoManager* manager;
 
-    TypeInfoBuilder(CbcTypeInfo* typeInfo, Engine::Session& session, Engine::GlobalTerm term, TypeInfoManager& manager)
+    TypeInfoBuilder(CbcTypeInfo* typeInfo, Engine::Session& session, Engine::GlobalTerm term, TypeInfoManager* manager)
         : typeInfo(typeInfo),
           targetTerm(term),
           session(session),
@@ -295,7 +297,7 @@ struct TypeInfoBuilder {
 
     std::optional<TypeInfo> AcquireTypeInfo(Engine::Term term)
     {
-        return manager.AcquireTypeInfo(session, term);
+        return manager->AcquireTypeInfo(session, term);
     }
 
     int InitName()
@@ -465,7 +467,7 @@ struct TypeInfoBuilder {
     void InitFields(bool needGcTib)
     {
         if (errorCode != ERR_OK) return;
-        auto fieldManager = Engine::FieldLayoutManager::New(session, manager);
+        auto fieldManager = Engine::FieldLayoutManager::New(session, *manager);
         auto optlayout    = fieldManager->GetLayout(targetTerm);
 
         bool hasProperLayout = optlayout.has_value();
@@ -580,7 +582,7 @@ struct TypeInfoBuilder {
             return;
         }
         fieldNum = static_cast<uint16_t>(length);
-        auto fields      = Engine::FieldLayoutManager::New(session, manager);
+        auto fields      = Engine::FieldLayoutManager::New(session, *manager);
         auto size        = fields->GetFlatSize(targetTerm);
         if (!size) {
             errorCode = ERR_FIELD_LAYOUT_BUILD;
@@ -626,7 +628,7 @@ struct TypeInfoBuilder {
             return;
         }
         for (int i = 0; i < typeArgsNum; i++) {
-            auto ti = manager.AcquireTypeInfo(session, targetTerm.Subterm(i));
+            auto ti = AcquireTypeInfo(targetTerm.Subterm(i));
             if (!ti) {
                 errorCode = ERR_RESOLUTION;
                 return;
@@ -979,67 +981,66 @@ static std::optional<TypeInfo> QueryFunctional(
 // Shapes of the built-in primitive type infos.
 struct BuiltinTypeInfoSpec {
     Interpretation::BuiltinType typeKind;
-    char const* name;
+    Engine::TermKind termKind;
     TypeKind type;
-    uint32_t instanceSize;
+    uint8_t instanceSize;
     uint8_t align;
 };
 
+// clang-format off
 constexpr BuiltinTypeInfoSpec builtinTypeInfoSpecs[] = {
-    {Interpretation::BUILTIN_UNIT,    "Unit",       TYPE_KIND_UNIT,        0,             1},
-    {Interpretation::BUILTIN_BOOLEAN, "Bool",       TYPE_KIND_BOOL,        1,             1},
-    {Interpretation::BUILTIN_U8,      "UInt8",      TYPE_KIND_UINT8,       1,             1},
-    {Interpretation::BUILTIN_I8,      "Int8",       TYPE_KIND_INT8,        1,             1},
-    {Interpretation::BUILTIN_U16,     "UInt16",     TYPE_KIND_UINT16,      2,             2},
-    {Interpretation::BUILTIN_I16,     "Int16",      TYPE_KIND_INT16,       2,             2},
-    {Interpretation::BUILTIN_U32,     "UInt32",     TYPE_KIND_UINT32,      4,             4},
-    {Interpretation::BUILTIN_I32,     "Int32",      TYPE_KIND_INT32,       4,             4},
-    {Interpretation::BUILTIN_U64,     "UInt64",     TYPE_KIND_UINT64,      8,             8},
-    {Interpretation::BUILTIN_I64,     "Int64",      TYPE_KIND_INT64,       8,             8},
-    {Interpretation::BUILTIN_UADDR,   "UIntNative", TYPE_KIND_UINT_NATIVE, sizeof(void*), sizeof(void*)},
-    {Interpretation::BUILTIN_IADDR,   "IntNative",  TYPE_KIND_INT_NATIVE,  sizeof(void*), sizeof(void*)},
-    {Interpretation::BUILTIN_F16,     "Float16",    TYPE_KIND_FLOAT16,     2,             2},
-    {Interpretation::BUILTIN_F32,     "Float32",    TYPE_KIND_FLOAT32,     4,             4},
-    {Interpretation::BUILTIN_F64,     "Float64",    TYPE_KIND_FLOAT64,     8,             8},
-    {Interpretation::BUILTIN_RUNE,    "Rune",       TYPE_KIND_RUNE,        4,             4},
-    {Interpretation::BUILTIN_NOTHING, "Nothing",    TYPE_KIND_NOTHING,     0,             1},
-    {Interpretation::BUILTIN_CSTRING, "CString",    TYPE_KIND_CSTRING,     sizeof(void*), sizeof(void*)},
+    {Interpretation::BUILTIN_UNIT,    Engine::TermKind::UNIT,    TYPE_KIND_UNIT,        0,             1},
+    {Interpretation::BUILTIN_BOOLEAN, Engine::TermKind::BOOLEAN, TYPE_KIND_BOOL,        1,             1},
+    {Interpretation::BUILTIN_U8,      Engine::TermKind::U8,      TYPE_KIND_UINT8,       1,             1},
+    {Interpretation::BUILTIN_I8,      Engine::TermKind::I8,      TYPE_KIND_INT8,        1,             1},
+    {Interpretation::BUILTIN_U16,     Engine::TermKind::U16,     TYPE_KIND_UINT16,      2,             2},
+    {Interpretation::BUILTIN_I16,     Engine::TermKind::I16,     TYPE_KIND_INT16,       2,             2},
+    {Interpretation::BUILTIN_U32,     Engine::TermKind::U32,     TYPE_KIND_UINT32,      4,             4},
+    {Interpretation::BUILTIN_I32,     Engine::TermKind::I32,     TYPE_KIND_INT32,       4,             4},
+    {Interpretation::BUILTIN_U64,     Engine::TermKind::U64,     TYPE_KIND_UINT64,      8,             8},
+    {Interpretation::BUILTIN_I64,     Engine::TermKind::I64,     TYPE_KIND_INT64,       8,             8},
+    {Interpretation::BUILTIN_UADDR,   Engine::TermKind::UADDR,   TYPE_KIND_UINT_NATIVE, sizeof(void*), sizeof(void*)},
+    {Interpretation::BUILTIN_IADDR,   Engine::TermKind::IADDR,   TYPE_KIND_INT_NATIVE,  sizeof(void*), sizeof(void*)},
+    {Interpretation::BUILTIN_F16,     Engine::TermKind::F16,     TYPE_KIND_FLOAT16,     2,             2},
+    {Interpretation::BUILTIN_F32,     Engine::TermKind::F32,     TYPE_KIND_FLOAT32,     4,             4},
+    {Interpretation::BUILTIN_F64,     Engine::TermKind::F64,     TYPE_KIND_FLOAT64,     8,             8},
+    {Interpretation::BUILTIN_RUNE,    Engine::TermKind::UCHAR32, TYPE_KIND_RUNE,        4,             4},
+    {Interpretation::BUILTIN_NOTHING, Engine::TermKind::NOTHING, TYPE_KIND_NOTHING,     0,             1},
+    {Interpretation::BUILTIN_CSTRING, Engine::TermKind::BSTRING, TYPE_KIND_CSTRING,     sizeof(void*), sizeof(void*)},
 };
+// clang-format on
 
 static_assert(Interpretation::BUILTIN_COUNT == std::size(builtinTypeInfoSpecs));
 
-static TypeInfo CreateBuiltinTypeInfo(BuiltinTypeInfoSpec const& spec)
+static TypeInfo CreateBuiltinTypeInfo(Engine::Session& session, BuiltinTypeInfoSpec const& spec)
 {
     auto wrapper = AllocTiWrapper();
     if (!wrapper) {
-        FATAL("failed to allocate type info for the builtin type %s", spec.name);
+        FATAL("Out of memory");
     }
 
-    // Zero initialization gives the AOT std-core shape of a primitive type info:
-    // flag = 0, fieldNum = 0, gctib = 0, uuid = 0, validInheritNum = 0, and null
-    // fields/typeArgs/extension data/method table.
+    auto term = Engine::Term::Predefined(spec.termKind);
+
     auto info = &wrapper->info;
-    *info     = CbcTypeInfo{};
+    TypeInfoBuilder builder(&wrapper->info, session, term, nullptr);
 
-    info->base.typeInfoName = spec.name;
-    info->base.type         = static_cast<int8_t>(spec.type);
-    info->base.instanceSize = spec.instanceSize;
-    info->base.align        = spec.align;
+    builder.type = spec.type;
+    builder.InitName();
+    builder.InitNoFields();
+    builder.instanceSize = spec.instanceSize;
+    builder.align        = spec.align;
+    if (Options::cbc_only) {
+        builder.InitMethodTable();
+    }
 
-    Log::typeinfo.Log(Logging::Level::INFO, [&spec](Stream::Output& out) {
-        out.PrintFmt(
-            "Builtin type info %s: type=%d instanceSize=%u align=%u", spec.name, spec.type, spec.instanceSize, spec.align
-        );
-        out.NewLine();
-    });
-
-    return TypeInfo(info);
+    return TypeInfo(builder.Build());
 }
 
-void InitBuiltinTypeInfos()
+void InitBuiltinTypeInfos(Engine::Session& session)
 {
+    auto& manager = TypeInfoManager::Of(session);
     for (auto const& spec : builtinTypeInfoSpecs) {
-        Interpretation::builtinTypeInfos[spec.typeKind] = CreateBuiltinTypeInfo(spec);
+        Interpretation::builtinTypeInfos[spec.typeKind] = CreateBuiltinTypeInfo(session, spec);
     }
 }
 
@@ -1293,7 +1294,7 @@ static std::optional<TypeInfo> BuildTypeDef(TypeInfoBuilder& builder, bool needG
     if (mustBeCJNativeComputed) {
         // FIXME: Pure cbc mode of execution must skip this path.
         std::string n(name);
-        auto res = QueryTypeInfoAOT(builder.session, builder.manager, n.c_str(), builder.targetTerm);
+        auto res = QueryTypeInfoAOT(builder.session, *builder.manager, n.c_str(), builder.targetTerm);
         if (res) {
             LogTypeInfo(builder.session, builder.targetTerm, (DYN_TypeInfo*) res->Raw(), "(aot)");
         }
@@ -1434,7 +1435,7 @@ static std::optional<TypeInfo> CreateTypeInfoDyn(
     }
     auto currentTypeInfo = &wrapper->info;
 
-    TypeInfoBuilder builder(currentTypeInfo, session, term, manager);
+    TypeInfoBuilder builder(currentTypeInfo, session, term, &manager);
     builder.InitName();
 
     manager.RegisterPartial(term, TypeInfo(currentTypeInfo));

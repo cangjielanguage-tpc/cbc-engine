@@ -41,7 +41,7 @@ std::optional<TypeInfo> CreateTypeInfo(Engine::Session& session, TypeInfoManager
 ///
 /// Must be called once during engine initialization, before any emitter or interpreter run:
 /// the emitter reads the array at emit time to bake type info pointers into bytecode.
-void InitBuiltinTypeInfos();
+void InitBuiltinTypeInfos(Engine::Session& session);
 
 /// Reconstruct term based on TypeInfo being provided.
 /// Expects that `ti` is not CBC provided!

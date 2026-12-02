@@ -521,7 +521,6 @@ MethodTable const* TypeEnvironment::Build(Node* node)
 
 MethodTable const* TypeEnvironment::GetMethodTable(Term type)
 {
-    tablesRequested = true;
     if (type.GetKind() == TermKind::UNDEFINED) {
         return nullptr;
     }

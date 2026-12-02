@@ -160,7 +160,6 @@ private:
     Arena arena;
     std::unordered_map<Term, Node*, Term::Hasher> nodes;
     bool changed         = false;
-    bool tablesRequested = false;
 
     /// The set of all constrained nodes.
     Node* cnodes = nullptr;
