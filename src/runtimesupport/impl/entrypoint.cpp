@@ -341,7 +341,7 @@ static INT_FrameKind ClassifyFrame(void* fa, void* pc)
     auto inRange = [address](void (*start)(), void (*end)()) {
         return reinterpret_cast<uintptr_t>(start) <= address && address < reinterpret_cast<uintptr_t>(end);
     };
-    INT_FrameKind kind = INT_OUTSIDE;
+    INT_FrameKind kind = INT_ILLEGAL;
     if (inRange(Asm::engine_c2i_call_pc_start, Asm::engine_c2i_call_pc_end)) {
         kind = INT_C2I;
     } else if (inRange(Asm::engine_i2n_stub, Asm::engine_i2n_stub_end)) {
@@ -350,7 +350,7 @@ static INT_FrameKind ClassifyFrame(void* fa, void* pc)
                inRange(Asm::engine_exception_start, Asm::engine_exception_end)) {
         kind = INT_INTERPRETED;
     }
-    return kind != INT_OUTSIDE && fa == nullptr ? INT_ILLEGAL : kind;
+    return kind;
 }
 
 extern "C" {

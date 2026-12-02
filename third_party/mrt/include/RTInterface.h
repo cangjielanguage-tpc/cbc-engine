@@ -112,8 +112,7 @@ enum {
     INT_INTERPRETED = 1,
     INT_C2I = 2,
     INT_I2N = 4,
-    INT_N2I = 5,
-    INT_OUTSIDE = 6
+    INT_N2I = 5
 };
 typedef int INT_FrameKind;
 
@@ -269,7 +268,8 @@ typedef void (*INT_LandingPadFn)();
 // params:
 // - fa - frame address being inspected.
 // - pc - instruction pointer in the frame.
-// return: frame kind, INT_OUTSIDE for non-interpreter frames, or INT_ILLEGAL on error.
+// return: interpreter frame kind, or INT_ILLEGAL if the frame could not be classified
+// as an interpreter frame. The runtime then applies its own frame classification.
 // Notes:
 // This method may be called by another thread while the inspected thread is suspended
 // or in a saferegion. It must not change the inspected frame or runtime context.
