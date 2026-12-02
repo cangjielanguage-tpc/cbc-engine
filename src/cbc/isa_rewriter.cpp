@@ -35,7 +35,6 @@
 #include <cstring>
 #include <optional>
 #include <sys/types.h>
-#include <tuple>
 #include <variant>
 
 namespace Cbc {
@@ -323,21 +322,25 @@ struct IsaRewriter : public IsaParser {
         }
     }
 
-    std::tuple<int, int> StageForeignCallArgs(
+    ForeignStagingResult StageForeignCallArgs(
         Utils::Span<const Location> args,
         CallAbiFlags const& flags,
-        ForeignCallSignature const& sig,
-        std::optional<CAbiStructPlan> retPlan
+        Resolution::MethodSignature const& sig,
+        const std::optional<CAbiStructPlan>& retPlan
     )
     {
-        auto staging = stager.StageForeign(args, flags, sig, retPlan);
+        auto transform = [&](Engine::Term term) { return MakeForeignParam(resolver, term); };
+        bool isVarArg  = false;
+        for (auto term : sig.Params()) {
+            isVarArg |= term.GetKind() == Engine::TermKind::VARARGLABEL;
+        }
+        auto staging = stager.StageForeign(args, flags, sig.Params(), isVarArg, retPlan, transform);
         if (!staging.result.ok) {
-            Fail(std::move(staging.result.failure));
-            return {};
+            return staging;
         }
         maxParamPassingSize  = std::max(maxParamPassingSize, staging.result.maxParamPassingSize);
         pendingParamRecSlots = std::move(staging.result.paramRecSlots);
-        return { staging.stackBytes, staging.fregs };
+        return staging;
     }
 
     void StageManagedCallArgs(
@@ -1384,20 +1387,19 @@ public:
         Resolution::MethodSignature methodSig = { .resolver = &resolver,
                                                   .term     = sig,
                                                   .tvars    = tvars }; // synthetic method signature
-        auto info                             = MakeForeignCallSignature(resolver, methodSig);
-        if (!info.has_value()) {
-            Fail("Unable to flatten struct arguments");
-            return;
-        }
         auto flags   = MakeCallAbiFlags(ref.flags, ref.abiKind);
-        auto retPlan = stager.StageForeignStructRet(*info, flags);
+        auto retPlan                          = stager.StageForeignStructRet(resolver, methodSig, flags);
         if (flags.isSRet && !retPlan.has_value()) {
             Fail("Unable to plan struct returning");
             return;
         }
-        auto [stackBytes, fregsCount] = StageForeignCallArgs(args, flags, *info, retPlan);
-        ASSERTION(stackBytes <= UINT8_MAX, "too many stack arguments in foreign call");
-        emit.CallCFunc(target, stackBytes, fregsCount);
+        auto staged = StageForeignCallArgs(args, flags, methodSig, retPlan);
+        if (!staged.result.ok) {
+            Fail(std::move(staged.result.failure));
+            return;
+        }
+        ASSERTION(staged.stackBytes <= UINT8_MAX, "too many stack arguments in foreign call");
+        emit.CallCFunc(target, staged.stackBytes, staged.fregs);
         EmitFillSRetAreaByRegs(retPlan);
         BindStatePoint();
         EmitReturnedTo();
@@ -1424,21 +1426,20 @@ public:
         auto callFlags = MakeCallAbiFlags(ref.flags, ref.abiKind);
 
         if (compiled && compiled->isForeign) {
-            auto foreignSig = MakeForeignCallSignature(resolver, method->signature);
-            if (!foreignSig.has_value()) {
-                Fail("Unable to flatten struct arguments");
-                return;
-            }
             auto sym     = emit.NewAddressSym(compiled->funcPtr);
-            auto retPlan = stager.StageForeignStructRet(*foreignSig, callFlags);
+            auto retPlan = stager.StageForeignStructRet(resolver, method->signature, callFlags);
             if (callFlags.isSRet && !retPlan.has_value()) {
                 Fail("Unable to plan struct returning");
                 return;
             }
-            auto [stackBytes, fregsCount] = StageForeignCallArgs(args, callFlags, *foreignSig, retPlan);
+            auto staged = StageForeignCallArgs(args, callFlags, method->signature, retPlan);
+            if (!staged.result.ok) {
+                Fail(std::move(staged.result.failure));
+                return;
+            }
             EmitLogCall("call.2n", method);
-            ASSERTION(stackBytes <= UINT8_MAX, "too many stack arguments in foreign call");
-            emit.DirectCall2n(sym, stackBytes, fregsCount);
+            ASSERTION(staged.stackBytes <= UINT8_MAX, "too many stack arguments in foreign call");
+            emit.DirectCall2n(sym, staged.stackBytes, staged.fregs);
             BindStatePoint();
             EmitFillSRetAreaByRegs(retPlan);
         } else if (compiled) {
