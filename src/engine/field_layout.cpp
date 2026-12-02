@@ -131,8 +131,13 @@ struct FLManager : public FieldLayoutManager {
             case TK::FUNC_TYPE_VAR:
             case TK::CLASS_TYPE_VAR: return std::nullopt;
 
+            // A generic class instantiated with Nothing (e.g. `spawn { throw ... }`
+            // produces Future<Nothing>, whose FutureOk<Nothing> has a `v: Nothing`
+            // field) still needs a usable layout: Nothing occupies no storage,
+            // exactly like Unit.
+            case TK::NOTHING: return 0;
+
             case TK::NIL:
-            case TK::NOTHING:
             case TK::UNDEFINED: return std::nullopt;
 
             default: {
