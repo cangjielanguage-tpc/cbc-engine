@@ -147,11 +147,9 @@ struct DYN_CJNativeInterface;
 // params:
 // - interpreterInterface - [OUT] Interface to be filled by the interpreter.
 // - cjnativeInterface - runtime callbacks owned by the caller; copy before returning.
-// - interpreterArgsCount - number of startup arguments.
-// - interpreterArgs - startup arguments owned by the caller; copy any retained values.
 // return: 0 on success, non-zero on failure.
 typedef int (*INT_InitInterpreter)(struct INT_InterpreterInterface* interpreterInterface,
-    struct DYN_CJNativeInterface* cjnativeInterface, int interpreterArgsCount, const char** interpreterArgs);
+    struct DYN_CJNativeInterface* cjnativeInterface);
 
 // Prepares state and calls callback with initialized state and provided context. After callback returns, performs
 // necessary cleanup of the state.
@@ -771,7 +769,6 @@ struct DYN_CJNativeInterface {
     // current supported version is DYN_CJNATIVE_INTERFACE_VERSION
     int64_t version;
 
-    void* appLibHandle;
     size_t carrierSpecificOffset;
     size_t cjThreadSpecificOffset;
     DYN_NewCJThreadFn newCJThread;
