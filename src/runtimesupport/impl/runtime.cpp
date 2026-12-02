@@ -485,6 +485,16 @@ TypeInfo Execution::LoadTypeInfo(Engine::GlobalTerm term, Interpretation::Ectype
 
     // resolution error should be handled in rewriter.
     auto res = tiManager.AcquireTypeInfo(session, type);
+    if (!res.has_value()) {
+        // Without this diagnostic the failure surfaces as an obscure
+        // std::bad_optional_access abort deep in a worker thread; print the
+        // term and its type arguments instead.
+        Stream::StringBuffer nameBuf;
+        Stream::StringBuffer argBuf;
+        Engine::Term(term).GetName(session, nameBuf, /* hasDebugPrefix = */ false);
+        Engine::Term(terms.Back()).GetName(session, argBuf, /* hasDebugPrefix = */ false);
+        FATAL("LoadTypeInfo failed: term=%s typeArg=%s", nameBuf.ToCString(), argBuf.ToCString());
+    }
     return res.value();
 }
 
