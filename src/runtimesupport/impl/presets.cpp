@@ -51,20 +51,53 @@ CBC_EXPORT CbcStatus engine_preset_cjnative_builtins(CbcDlsym resolver)
         return sym;
     };
 
-    auto futureExecute      = find("_CNat6FutureIG_E7executeHv");
-    auto threadHandleSetter = find("_CNat6Thread24setRuntimeCJThreadHandleHPu");
+    // Prefer the CBC images: the AOT std libraries loaded into the process (e.g.
+    // libcangjie-std-core.so) export the same symbols, but their implementations
+    // operate on AOT type infos and layouts, which are incompatible with the
+    // interpreted objects created by the engine. A builtin missing from the
+    // images falls back to the symbol resolver (AOT std libraries).
+    //
+    // The image method index is keyed by the mangled names, so the image queries
+    // use them as well (the same names the symbol resolver looks up).
+    CjBuiltins builtins {};
+    struct BuiltinQuery {
+        char const* typeName;
+        char const* funcName;
+        void** slot;
+        char const* label;
+    };
+    const BuiltinQuery queries[] = {
+        {
+            "$P$cangjie.runtime.cbcengine.helper",
+            "_CN32cangjie.runtime.cbcengine.helper22throwImplicitExceptionHl",
+            &builtins.implicitThrower.code, "implicit exception thrower"
+        },
+        {"std.core:Future", "_CNat6FutureIG_E7executeHv", &builtins.futureExecute.code, "Future.execute"},
+        {
+            "std.core:Thread", "_CNat6Thread24setRuntimeCJThreadHandleHPu",
+            &builtins.setRuntimeCJThreadHandle.code, "Thread.setRuntimeCJThreadHandle"
+        },
+    };
 
-    CbcFunction thrower{};
-    auto status = engine_query_function(&thrower, "$P$cangjie.runtime.cbcengine.helper", "_CN32cangjie.runtime.cbcengine.helper22throwImplicitExceptionHl", true);
-
-    if (status != CBC_OK || futureExecute == nullptr || threadHandleSetter == nullptr) {
-        return CBC_SYMBOL_NOT_FOUND;
+    for (auto const& query : queries) {
+        CbcFunction fn {};
+        CbcStatus status = engine_query_function(&fn, query.typeName, query.funcName, true);
+        if (status == CBC_OK) {
+            *query.slot = fn.code;
+            continue;
+        }
+        if (status != CBC_RESOLUTION_ERROR) {
+            return status;
+        }
+        LOG_ERROR(RTSupport::Log::rt, "cbc builtin {} not found in cbc images, falling back to the symbol resolver: {}:{}", query.label,
+            query.typeName, query.funcName);
+        void* sym = find(query.funcName);
+        if (sym == nullptr) {
+            return CBC_SYMBOL_NOT_FOUND;
+        }
+        *query.slot = sym;
     }
 
-    CjBuiltins builtins {};
-    builtins.implicitThrower.code           = thrower.code;
-    builtins.futureExecute.code             = futureExecute;
-    builtins.setRuntimeCJThreadHandle.code  = threadHandleSetter;
     return engine_lib_initialize_builtins(&builtins);
 }
 
