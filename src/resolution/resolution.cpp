@@ -568,15 +568,13 @@ struct ResolverProxy {
 
     static std::optional<VirtualCall::Content> ResolveCbcCall(Resolver& resolver, ResolvedMethodReference& ref)
     {
-        auto& manager = MethodTableManager::Of(resolver.session);
-        auto optMT    = manager.GetMethodTable(resolver, ref.refType);
+        auto* mt     = TypeEnvironment::Of(resolver.session).GetMethodTable(ref.refType);
         auto refType  = Type(ref.refType, resolver);
         auto sret     = ref.flags.Is(Image::MethodRefFlag::SRET);
 
-        if (!optMT.has_value()) {
+        if (!mt) {
             return std::nullopt;
         }
-        auto mt = *optMT;
 
         MethodTable::Reference mtRef = {
             .name      = ref.name,
@@ -618,8 +616,10 @@ struct ResolverProxy {
         } else {
             auto call = ResolveCbcCall(resolver, ref);
             if (call.has_value()) {
+                auto* table        = TypeEnvironment::Of(resolver.session).GetMethodTable(ref.refType);
+                auto declaringType = table->Sections()[call->extDefNum].declaringType;
                 return InterfaceCall::Content {
-                    call->refType, call->name, std::move(call->signature), call->methodNum, ref.flags
+                    resolver.Wrap(declaringType), call->name, std::move(call->signature), call->methodNum, ref.flags
                 };
             }
             return std::nullopt;

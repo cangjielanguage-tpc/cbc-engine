@@ -3,200 +3,189 @@
 #include "engine/engine.h"
 #include "engine/identifiers.h"
 #include "engine/terms.h"
-#include "utils/iterators.h"
 #include "utils/logger.h"
 #include "utils/span.h"
-#include <memory>
+#include <cstdint>
+#include <optional>
+#include <sys/types.h>
+#include <unordered_map>
 
 namespace Engine {
 
-/// Each method table can be constructed for some type definition or term that instantiates type definition.
-/// The method table is needed for virtual and interface method resolution (including dynamic "static" methods).
-///
-/// The table consists of two layers, so any entry could be referenced by two indexes or actual type + method index.
-/// To perform a method reference resolution of form `(ref type, method name, signature)` we need to:
-/// 1. Find a sub-table that corresponds to `ref type`;
-/// 2. Find entry that corresponds to `method name; signature` (can require generic instantiation).
-/// The entry found is resolution result.
-///
-/// The table is structured as an array of all entries, where each sub table is a view to the array,
-/// so intersections are allowed.
-/// This layout can help to abstract away an actual data needed in run time to perform dynamic call.
-/// E.g. if VMT is structured as:
-/// - flat array of methods
-/// - mapping: interface type info -> offset in the flat array
-/// so virtual methods could be referenced by one number, we can map our method table to this kind of layout easily.
-///
-/// A new table of class `A <: C & I & J` will look like as table for `C` with added interface sub tables from `I` and
-/// `J`, where entries for overridden methods are patched. New methods would be added as new class sub table.
-
-/// The value of that describe an entry in method table.
 struct MethodTableEntry {
-    /// The method which is being referenced.
     Identifier<Image::MethodDefinition> method;
-
-    /// The generic context of method. This context is used to access class type variables, referenced in the method.
-    /// Most of the time, the context is the same as subterms of declaring type (with corresponding parameterization).
     Term genericContext;
-
-    /// Method number in sub table.
     int methodNum;
-
-    /// Number of sub table.
     int subTableNum;
-
-    /// idx in all entries array
     int flatMethodNum;
 };
 
-class MethodSubTable;
-
-/// @see description on top of current header.
 class MethodTable {
-    struct SubTable {
-        Term declaringType;
-        int start;
-        int end;
-    };
-
 public:
-    MethodTable() = default;
+    enum class SlotState : uint8_t {
+        ABSTRACT,
+        CONCRETE,
+        COLLISION
+    };
 
     struct Entry {
-        /// The method which is being referenced.
         Identifier<Image::MethodDefinition> method;
-
-        /// Declaring type, where method is actually declared. Additionally to type definition,
-        /// stores an generic variable parameterization.
         Term genericContext;
+        Identifier<Image::MethodDefinition> contract;
+        Term contractContext;
+        SlotState state;
     };
 
-    struct SubTableGenerator {
-        MethodTable const& table;
-        Utils::Span<SubTable const> subtables;
-        int const disp;
-        int cursor;
+    struct Section {
+        Term declaringType;
+        Utils::Span<Entry> methods;
+        bool isNominal;
+        int start;
+        int ordinal;
 
-        std::optional<MethodSubTable> operator()();
+        int StartPos() const { return start; }
+
+        int EndPos() const { return start + methods.Size(); }
+
+        int Size() const { return methods.Size(); }
+
+        int Num() const { return ordinal; }
+
+        Term DeclaringType() const { return declaringType; }
     };
-
-    using Range = Iterators::SimpleRange<SubTableGenerator>;
-
-    auto Entries()
-    {
-        struct EntryView {
-            MethodTable const& table;
-
-            auto begin() { return table.allEntries.begin(); }
-
-            auto end() { return table.allEntries.end(); }
-        };
-
-        return EntryView { *this };
-    };
-
-    void Globalize(Session& session);
-
-    Range Classes() const;
-    Range Interfaces() const;
-
-    int ClassCount() const;
-    int InterfaceCount() const;
-    int EntryCount() const;
 
     struct Reference {
         std::string_view name;
         Term signature;
     };
 
-    /// Resolve the reference passed in hierarchy, e.g.:
-    /// interfaces:
-    ///   I: foo(0), bar(1), baz(2)
-    ///   J <: I: qwe(0)
-    /// class Foo <: I & J {}
-    ///
-    /// reference:
-    /// - J.foo will be resolved up to (I, 0)
-    /// - J.baz will be resolved up to (I, 2)
-    /// - J.qwe will be resolved up to (J, 0)
-    std::optional<MethodTableEntry> Resolve(Session& session, Reference const& reference) const;
+    Utils::Span<Section const> Sections() const { return sections; }
 
-    void ResolveAll(Session& session, Reference const& reference, Utils::Vector<MethodTableEntry>& buffer) const;
+    Utils::Span<Entry const> Entries() const { return entries; }
+
+    int ClassCount() const { return classCount; }
+
+    int InterfaceCount() const { return sections.Size() - classCount; }
+
+    int EntryCount() const { return entries.Size(); }
+
+    std::optional<MethodTableEntry> Resolve(Session& session, Reference const& reference) const;
 
 private:
     friend struct MethodTableBuilder;
-    friend class MethodSubTable;
-    friend class MethodTableManager;
-
-    MethodTable(
-        Utils::Vector<Entry>&& allEntries,
-        Utils::Vector<SubTable>&& classTables,
-        Utils::Vector<SubTable>&& interfaceTables
-    );
-
-    Utils::Vector<Entry> allEntries;
-    Utils::Vector<SubTable> classTables;
-    Utils::Vector<SubTable> interfaceTables;
+    Utils::Span<Section const> sections;
+    Utils::Span<Entry> entries;
+    int classCount = 0;
 };
 
-/// Second layer of the table. Can query entries in this sub table and type that corresponds to
-/// one of a super types of the owner of whole method table.
-class MethodSubTable {
+class TypeEnvironment {
 public:
-    struct EntryGenerator {
-        MethodSubTable const& st;
-        int cursor;
+    explicit TypeEnvironment(Session& session) : session(session) {}
 
-        std::optional<MethodTableEntry> operator()();
-    };
+    TypeEnvironment(TypeEnvironment const&)            = delete;
+    TypeEnvironment& operator=(TypeEnvironment const&) = delete;
 
-    using Range = Iterators::SimpleRange<EntryGenerator>;
-
-    int StartPos() const;
-    int EndPos() const;
-    int Size() const;
-    int Num() const;
-    Term DeclaringType() const;
-    Range Entries() const;
+    static TypeEnvironment& Of(Session& session);
+    MethodTable const* GetMethodTable(Term type);
+    bool IsSubtype(Term subject, Term supertype);
 
 private:
-    friend struct MethodTable::SubTableGenerator;
-    friend class MethodTableManager;
+    friend struct MethodTableBuilder;
+    friend struct TypeEnvironmentTestAccess;
 
-    MethodSubTable(MethodTable const& table, Term declaringType, int start, int end, int num);
+    enum class EdgeKind : uint8_t {
+        SUPERCLASS,
+        SUPERINTERFACE,
+        EXTEND_INTERFACE
+    };
 
-    MethodTable const* table;
-    Term declaringType;
-    int start;
-    int end;
-    int num;
+    struct Bound {
+        Term subject;
+        Term supertype;
+    };
+
+    struct Extension {
+        Identifier<Image::Extension> definition;
+        Term context;
+        Utils::Span<Term const> interfaces;
+        Utils::Span<Bound const> bounds;
+        bool active;
+    };
+
+    struct Node;
+
+    struct Edge {
+        struct Node* supertype;
+        EdgeKind kind;
+        Extension const* extension;
+        Edge const* next;
+    };
+
+    struct Node {
+        enum class BuildState : uint8_t { UNBUILT, BUILDING, FINISHED };
+
+        enum : uint8_t {
+            CYCLE_UNKNOWN  = 0,
+            CYCLE_PENDING  = 1,
+            CYCLE_DETECTED = 2,
+            CYCLE_SAFE = 3,
+        };
+
+        Term type;
+        Edge const* edges = nullptr;
+        Utils::Span<Extension> extensions;
+        MethodTable const* table = nullptr;
+        BuildState buildState    = BuildState::UNBUILT;
+
+        uint8_t cycleState = CYCLE_UNKNOWN;
+
+        /// Link for constrained nodes list.
+        struct Node* clink = nullptr;
+    };
+
+    static_assert(std::is_trivially_destructible_v<Node>);
+    static_assert(std::is_trivially_destructible_v<Edge>);
+    static_assert(std::is_trivially_destructible_v<Extension>);
+
+    Node* Intern(Term type);
+    bool CycleCheck(Node* node) const;
+    void Discover(Node* node);
+    Node* Complete(Term type);
+    bool Reachable(Node* subject, Node* supertype) const;
+    void AddEdge(Node* node, Term supertype, EdgeKind kind, Extension const* extension);
+    void AddEdge(Node* node, Node* supertype, EdgeKind kind, Extension const* extension);
+    MethodTable const* Build(Node* node);
+
+    Session& session;
+    Arena arena;
+    std::unordered_map<Term, Node*, Term::Hasher> nodes;
+    bool changed         = false;
+    bool tablesRequested = false;
+
+    /// The set of all constrained nodes.
+    Node* cnodes = nullptr;
 };
 
-class MethodTableManager {
-public:
-    static MethodTableManager& Of(Engine& engine);
-    static MethodTableManager& Of(Session& session);
+static_assert(std::is_trivially_destructible_v<MethodTable>);
+static_assert(std::is_trivially_destructible_v<MethodTable::Section>);
+static_assert(std::is_trivially_destructible_v<MethodTable::Entry>);
 
-    static std::unique_ptr<MethodTableManager> NewInstance();
 
-    virtual ~MethodTableManager() = default;
-
-    /// Returns an method table for the given type.
-    virtual std::optional<std::shared_ptr<MethodTable>> GetMethodTableCached(Session& session, GlobalTerm term) = 0;
-
-    /// Returns an method table for the given type.
-    std::optional<std::shared_ptr<MethodTable>> GetMethodTable(Session& session, Term term);
-
-protected:
-    std::optional<MethodTable> BuildTable(Session& session, GlobalTerm type);
-    MethodTable BaseTable();
-};
+/// Iterates over `s.nominal == true` sections first, and over the rest after
+template <typename F, typename Sections>
+inline void IteratePartitioned(Sections const& sections, F&& f)
+{
+    int idx = 0;
+    for (bool nominal : { true, false }) {
+        for (auto const& s : sections) {
+            if (nominal == s.isNominal) {
+                f(s, idx++);
+            }
+        }
+    }
+}
 
 namespace Log {
-/// Logger for method table building and querying.
-/// DEBUG - log method tables structure
-/// INFO  - log queries of method table
-/// ERROR - log errors
 extern Logging::Logger mt;
-} // namespace Log
+}
 } // namespace Engine

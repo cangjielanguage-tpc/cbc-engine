@@ -52,6 +52,7 @@ private:
 
 class Loader;
 class Session;
+class TypeEnvironment;
 
 /// The main instance of cbc engine.
 /// Mainly the engine is responsible for:
@@ -110,6 +111,8 @@ public:
     Decode::Decoder& Decoder() const { return *decoder; }
 
 private:
+    friend class TypeEnvironment;
+    std::unique_ptr<TypeEnvironment> typeEnvironment;
     Decode::Decoder* decoder;
     Arena arena;
     Engine& engine;

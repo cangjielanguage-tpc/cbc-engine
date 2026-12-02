@@ -312,10 +312,9 @@ struct TypeInfoBuilder {
     void InitMethodTable()
     {
         if (errorCode != ERR_OK) return;
-        auto& methodTableManager = Engine::MethodTableManager::Of(session);
-        auto optMT               = methodTableManager.GetMethodTable(session, targetTerm);
+        auto* mt = Engine::TypeEnvironment::Of(session).GetMethodTable(targetTerm);
 
-        if (!optMT.has_value()) {
+        if (!mt) {
             Log::typeinfo.Log(Logging::Level::ERROR, [&](Stream::Output& out) {
                 Stream::ResolvingOutput stream(session, out);
                 stream << "Failed to build method table for " << targetTerm << Stream::endl;
@@ -323,7 +322,6 @@ struct TypeInfoBuilder {
             errorCode = ERR_METHOD_TABLE_FAILURE;
             return;
         }
-        auto mt = *optMT;
 
         auto extDefCount = mt->ClassCount() + mt->InterfaceCount();
         validInheritNum  = extDefCount;
@@ -368,7 +366,7 @@ struct TypeInfoBuilder {
 
         extDefs[extDefCount] = nullptr;
 
-        auto prepareExtDef    = [&](DYN_ExtensionData& extDef, Engine::MethodSubTable const& smt) {
+        auto prepareExtDef    = [&](DYN_ExtensionData& extDef, Engine::MethodTable::Section const& smt) {
             // We are maintaining disjoint sub method table ranges!
             auto start      = smt.StartPos();
             auto end        = smt.EndPos();
@@ -419,23 +417,17 @@ struct TypeInfoBuilder {
         };
 
         // fill out ext defs
-        int extDefIndex = 0;
-        for (auto st : mt->Classes()) {
-            prepareExtDef(flatExtDefs[extDefIndex++], st);
-        }
-
-        for (auto st : mt->Interfaces()) {
-            prepareExtDef(flatExtDefs[extDefIndex++], st);
-        }
+        Engine::IteratePartitioned(mt->Sections(), [&](auto const& section, int extDefIndex) {
+            prepareExtDef(flatExtDefs[extDefIndex], section);;
+        });
     }
 
     void InitLambdaMethods()
     {
         if (errorCode != ERR_OK) return;
-        auto& manager = Engine::MethodTableManager::Of(session);
-        auto optMT    = manager.GetMethodTable(session, targetTerm);
+        auto* mt = Engine::TypeEnvironment::Of(session).GetMethodTable(targetTerm);
 
-        if (!optMT.has_value()) {
+        if (!mt) {
             Log::typeinfo.Log(Logging::Level::ERROR, [&](Stream::Output& out) {
                 Stream::ResolvingOutput stream(session, out);
                 stream << "Failed to build method table for " << targetTerm << Stream::endl;
@@ -443,7 +435,6 @@ struct TypeInfoBuilder {
             errorCode = ERR_METHOD_TABLE_FAILURE;
             return;
         }
-        auto mt = *optMT;
 
         // In cbc closures are represented as type definitions with two virtual methods,
         // which are represent "generic" and "instantiated" version of closure.

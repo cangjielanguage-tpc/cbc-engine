@@ -258,31 +258,20 @@ ResolvingOutput& ResolvingOutput::operator<<(Image::TypeDefinition const& td) { 
 ResolvingOutput& ResolvingOutput::operator<<(Engine::MethodTable const& mt)
 {
     PrintLn("method table:");
-    PrintLn("  classes:");
-
-    auto writeEntry = [&](Engine::MethodTableEntry& entry) {
-        auto def = Decode::Read(session, entry.method);
-
-        Engine::MethodSignatureSubstitution sub(session, entry.genericContext);
-        auto signature = Engine::TermManager::Resolve(session, def.Signature());
-        signature = sub.Substitute(signature);
-
-        PrintLn("      {}: {} {} from: {}", entry.methodNum, Detailed(def.Name()), signature, entry.genericContext);
-    };
-
-    auto writeTable = [&](Engine::MethodSubTable& st) {
-        PrintLn("    {} [{}, {}]:", st.DeclaringType(), st.StartPos(), st.EndPos());
-        for (auto entry : st.Entries()) {
-            writeEntry(entry);
+    for (bool nominal : { true, false }) {
+        PrintLn(nominal ? "  classes:" : "  interfaces:");
+        for (auto const& section : mt.Sections()) {
+            if (section.isNominal != nominal)
+                continue;
+            PrintLn("    {} [{}, {}]:", section.DeclaringType(), section.StartPos(), section.EndPos());
+            size_t index = 0;
+            for (auto const& entry : section.methods) {
+                auto def = Decode::Read(session, entry.method);
+                Engine::MethodSignatureSubstitution sub(session, entry.genericContext);
+                auto signature = sub(Engine::TermManager::Resolve(session, def.Signature()));
+                PrintLn("      {}: {} {} from: {}", index++, Detailed(def.Name()), signature, entry.genericContext);
+            }
         }
-    };
-
-    for (auto st : mt.Classes()) {
-        writeTable(st);
-    }
-    PrintLn("  interfaces:");
-    for (auto st : mt.Interfaces()) {
-        writeTable(st);
     }
     return *this;
 }
