@@ -29,6 +29,18 @@ struct StagerTest : public testing::TestWithParam<Platform> {
     RegsAndSlots sink;
     CallStager stager { sink, desc };
 
+    ForeignStagingResult StageForeign(
+        Utils::Span<const Location> args,
+        const CallAbiFlags& flags,
+        Utils::Span<const ForeignParam> params,
+        bool isVarArg                                = false,
+        const std::optional<CAbiStructPlan>& retPlan = std::nullopt
+    )
+    {
+        auto transform = [](const ForeignParam& param) { return &param; };
+        return stager.StageForeign(args, flags, params, isVarArg, retPlan, transform);
+    }
+
     StagingResult StageManaged(
         Utils::Span<const Location> args,
         const CallAbiFlags& flags,
@@ -323,9 +335,8 @@ TEST_P(StagerTest, ForeignMixedArgsKeepFpRegistersWhenIntegersOverflow)
     params.PushBack(CbcTypeKind::F32);
     args.PushBack(FRegLoc(5));
 
-    ForeignCallSignature sig { params };
     RecordArgs(args);
-    auto staging = stager.StageForeign(args, StaticFlags(), sig, std::nullopt);
+    auto staging = StageForeign(args, StaticFlags(), params);
 
     ASSERT_TRUE(staging.result.ok) << staging.result.failure;
     for (int i = 0; i < regs; i++) {
@@ -349,9 +360,8 @@ TEST_P(StagerTest, ForeignStackArgFromUntypedSlotLandsInStackSlot)
     }
     args[spillIdx] = SlotLoc(2);
 
-    ForeignCallSignature sig { params };
     RecordArgs(args);
-    auto staging = stager.StageForeign(args, StaticFlags(), sig, std::nullopt);
+    auto staging = StageForeign(args, StaticFlags(), params);
 
     ASSERT_TRUE(staging.result.ok) << staging.result.failure;
     ExpectStack(0, Format::StoreAccessKind::ST_64, Cell::Move(argValues[spillIdx]));
@@ -364,11 +374,10 @@ TEST_P(StagerTest, ForeignVarArgLabelIsNotAnArgument)
     label.isVarArgLabel = true;
 
     Utils::Vector<ForeignParam> params { CbcTypeKind::I64, label, CbcTypeKind::I64 };
-    ForeignCallSignature sig { params, /*isVarArg=*/true };
     Utils::Vector<Location> args { IRegLoc(3), IRegLoc(4) };
 
     RecordArgs(args);
-    auto staging = stager.StageForeign(args, StaticFlags(), sig, std::nullopt);
+    auto staging = StageForeign(args, StaticFlags(), params, /*isVarArg=*/true);
 
     ASSERT_TRUE(staging.result.ok) << staging.result.failure;
     ExpectPlaced(0, IRegLoc(1));
@@ -385,11 +394,10 @@ TEST_P(StagerTest, ForeignVArrayArgIsPassedByReference)
     varray.isVArray = true;
 
     Utils::Vector<ForeignParam> params { varray };
-    ForeignCallSignature sig { params };
     Utils::Vector<Location> args { IRegLoc(4) };
 
     RecordArgs(args);
-    auto staging = stager.StageForeign(args, StaticFlags(), sig, std::nullopt);
+    auto staging = StageForeign(args, StaticFlags(), params);
 
     ASSERT_TRUE(staging.result.ok) << staging.result.failure;
     ExpectPlaced(0, IRegLoc(1));
@@ -398,10 +406,9 @@ TEST_P(StagerTest, ForeignVArrayArgIsPassedByReference)
 TEST_P(StagerTest, ForeignArgCountMismatchFails)
 {
     Utils::Vector<ForeignParam> params { CbcTypeKind::I64 };
-    ForeignCallSignature sig { params };
     Utils::Vector<Location> args { IRegLoc(1), IRegLoc(2) };
 
-    auto staging = stager.StageForeign(args, StaticFlags(), sig, std::nullopt);
+    auto staging = StageForeign(args, StaticFlags(), params);
 
     EXPECT_FALSE(staging.result.ok);
     EXPECT_FALSE(staging.result.failure.empty());
@@ -413,11 +420,11 @@ TEST_P(StagerTest, VariadicVArrayPointerAndFollowingScalar)
     label.isVarArgLabel = true;
     ForeignParam varray;
     varray.isVArray = true;
-    ForeignCallSignature sig { { CbcTypeKind::I64, label, varray, CbcTypeKind::I64 }, true };
+    Utils::Vector<ForeignParam> params { CbcTypeKind::I64, label, varray, CbcTypeKind::I64 };
     Utils::Vector<Location> args { IRegLoc(3), SlotLoc(0), IRegLoc(4) };
     RecordArgs(args);
 
-    auto staging = stager.StageForeign(args, StaticFlags(), sig, std::nullopt);
+    auto staging = StageForeign(args, StaticFlags(), params, /*isVarArg=*/true);
 
     ASSERT_TRUE(staging.result.ok) << staging.result.failure;
     ExpectPlaced(0, IRegLoc(1));
@@ -437,11 +444,11 @@ TEST_P(StagerTest, VariadicLargeStructCopyAndFollowingScalar)
     ForeignParam label;
     label.isVarArgLabel = true;
     auto record         = FlatRecParam({ { 0, 8, false }, { 8, 8, false }, { 16, 8, false } }, 24);
-    ForeignCallSignature sig { { CbcTypeKind::I64, label, record, CbcTypeKind::I64 }, true };
+    Utils::Vector<ForeignParam> params { CbcTypeKind::I64, label, record, CbcTypeKind::I64 };
     Utils::Vector<Location> args { IRegLoc(3), SlotLoc(0), IRegLoc(4) };
     RecordArgs(args);
 
-    auto staging = stager.StageForeign(args, StaticFlags(), sig, std::nullopt);
+    auto staging = StageForeign(args, StaticFlags(), params, /*isVarArg=*/true);
 
     ASSERT_TRUE(staging.result.ok) << staging.result.failure;
     ExpectPlaced(0, IRegLoc(1));
@@ -477,19 +484,19 @@ TEST_P(StagerTest, VariadicLargeStructCopyAndFollowingScalar)
 
 TEST_P(StagerTest, SpilledHfaExhaustsRemainingFpRegisters)
 {
-    ForeignCallSignature sig;
+    Utils::Vector<ForeignParam> params;
     Utils::Vector<Location> args;
     for (int i = 0; i < 7; i++) {
-        sig.params.PushBack(CbcTypeKind::F64);
+        params.PushBack(CbcTypeKind::F64);
         args.PushBack(FRegLoc(i));
     }
-    sig.params.PushBack(FlatRecParam({ { 0, 4, true }, { 4, 4, true } }, 8));
+    params.PushBack(FlatRecParam({ { 0, 4, true }, { 4, 4, true } }, 8));
     args.PushBack(SlotLoc(0));
-    sig.params.PushBack(CbcTypeKind::F32);
+    params.PushBack(CbcTypeKind::F32);
     args.PushBack(FRegLoc(9));
     RecordArgs(args);
 
-    auto staging = stager.StageForeign(args, StaticFlags(), sig, std::nullopt);
+    auto staging = StageForeign(args, StaticFlags(), params);
 
     ASSERT_TRUE(staging.result.ok) << staging.result.failure;
     for (int i = 0; i < 7; i++) {
@@ -511,26 +518,26 @@ TEST_P(StagerTest, SpilledHfaExhaustsRemainingFpRegisters)
 
 TEST_P(StagerTest, SpilledHfaRespectsAlignmentAndTrailingArgument)
 {
-    ForeignCallSignature sig;
+    Utils::Vector<ForeignParam> params;
     Utils::Vector<Location> args;
     for (int i = 0; i < IntRegCount(); i++) {
-        sig.params.PushBack(CbcTypeKind::I64);
+        params.PushBack(CbcTypeKind::I64);
         args.PushBack(SlotLoc(i));
     }
     for (int i = 0; i < FloatRegCount(); i++) {
-        sig.params.PushBack(CbcTypeKind::F64);
+        params.PushBack(CbcTypeKind::F64);
         args.PushBack(FRegLoc(i));
     }
     size_t prefixIndex = args.Size();
-    sig.params.PushBack(CbcTypeKind::I8);
+    params.PushBack(CbcTypeKind::I8);
     args.PushBack(IRegLoc(11));
-    sig.params.PushBack(FlatRecParam({ { 0, 4, true }, { 4, 4, true }, { 8, 4, true } }, 12));
+    params.PushBack(FlatRecParam({ { 0, 4, true }, { 4, 4, true }, { 8, 4, true } }, 12));
     args.PushBack(SlotLoc(20));
-    sig.params.PushBack(CbcTypeKind::F32);
+    params.PushBack(CbcTypeKind::F32);
     args.PushBack(FRegLoc(9));
     RecordArgs(args);
 
-    auto staging = stager.StageForeign(args, StaticFlags(), sig, std::nullopt);
+    auto staging = StageForeign(args, StaticFlags(), params);
 
     ASSERT_TRUE(staging.result.ok) << staging.result.failure;
     ExpectStack(0, Format::StoreAccessKind::ST_8, Cell::Move(argValues[prefixIndex]));
@@ -559,19 +566,17 @@ TEST_P(StagerTest, SpilledHfaRespectsAlignmentAndTrailingArgument)
 
 TEST_P(StagerTest, ForeignRegisterReturnPreservesSretAddressAcrossShuffle)
 {
-    ForeignCallSignature sig { { CbcTypeKind::I64, CbcTypeKind::I64 } };
-    sig.retFields.PushBack({ 0, 8, false });
-    sig.retFields.PushBack({ 8, 8, false });
-    sig.retSize = 16;
+    Utils::Vector<ForeignParam> params { CbcTypeKind::I64, CbcTypeKind::I64 };
+    Utils::Vector<CAbiField> retFields { { 0, 8, false }, { 8, 8, false } };
     CallAbiFlags flags { true, false, Image::MethodAbiKind::STATIC };
     Utils::Vector<Location> args { IRegLoc(1), IRegLoc(2), IRegLoc(3) };
     RecordArgs(args);
-    auto plan = stager.StageForeignStructRet(sig, flags);
+    auto plan = stager.StageForeignStructRet(retFields, 16, flags);
     ASSERT_TRUE(plan.has_value());
     ASSERT_EQ(plan->passBy, CAbiPassBy::REGS);
     EXPECT_EQ(plan->PiecesNum(), 2);
 
-    auto staging = stager.StageForeign(args, flags, sig, plan);
+    auto staging = StageForeign(args, flags, params, /*isVarArg=*/false, plan);
 
     ASSERT_TRUE(staging.result.ok) << staging.result.failure;
     ExpectPlaced(1, IRegLoc(1));
@@ -583,19 +588,16 @@ TEST_P(StagerTest, ForeignRegisterReturnPreservesSretAddressAcrossShuffle)
 
 TEST_P(StagerTest, ForeignIndirectReturnUsesSretLocation)
 {
-    ForeignCallSignature sig { { CbcTypeKind::I64 } };
-    sig.retFields.PushBack({ 0, 8, false });
-    sig.retFields.PushBack({ 8, 8, false });
-    sig.retFields.PushBack({ 16, 8, false });
-    sig.retSize = 24;
+    Utils::Vector<ForeignParam> params { CbcTypeKind::I64 };
+    Utils::Vector<CAbiField> retFields { { 0, 8, false }, { 8, 8, false }, { 16, 8, false } };
     CallAbiFlags flags { true, false, Image::MethodAbiKind::STATIC };
     Utils::Vector<Location> args { SlotLoc(0), IRegLoc(3) };
     RecordArgs(args);
-    auto plan = stager.StageForeignStructRet(sig, flags);
+    auto plan = stager.StageForeignStructRet(retFields, 24, flags);
     ASSERT_TRUE(plan.has_value());
     ASSERT_NE(plan->passBy, CAbiPassBy::REGS);
 
-    auto staging = stager.StageForeign(args, flags, sig, plan);
+    auto staging = StageForeign(args, flags, params, /*isVarArg=*/false, plan);
 
     ASSERT_TRUE(staging.result.ok) << staging.result.failure;
     ExpectPlaced(0, IRegLoc(desc.sretShifts ? 1 : desc.sretIrIdx));
@@ -632,11 +634,10 @@ TEST_P(StagerTest, HiddenTypeInfosSpillAfterExplicitParameters)
 TEST_P(StagerTest, ForeignSmallStructIsPassedInIntegerRegisters)
 {
     Utils::Vector<ForeignParam> params { FlatRecParam({ { 0, 8, false }, { 8, 8, false } }, 16) };
-    ForeignCallSignature sig { params };
     Utils::Vector<Location> args { SlotLoc(0) };
 
     RecordArgs(args);
-    auto staging = stager.StageForeign(args, StaticFlags(), sig, std::nullopt);
+    auto staging = StageForeign(args, StaticFlags(), params);
 
     ASSERT_TRUE(staging.result.ok) << staging.result.failure;
     EXPECT_EQ(staging.stackBytes, 0);
@@ -649,11 +650,10 @@ TEST_P(StagerTest, ForeignLargeStructAbove16Bytes)
     Utils::Vector<ForeignParam> params {
         FlatRecParam({ { 0, 8, false }, { 8, 8, false }, { 16, 8, false }, { 24, 8, false } }, 32)
     };
-    ForeignCallSignature sig { params };
     Utils::Vector<Location> args { SlotLoc(0) };
 
     RecordArgs(args);
-    auto staging = stager.StageForeign(args, StaticFlags(), sig, std::nullopt);
+    auto staging = StageForeign(args, StaticFlags(), params);
 
     ASSERT_TRUE(staging.result.ok) << staging.result.failure;
     switch (CAbiOf()) {
@@ -681,11 +681,10 @@ TEST_P(StagerTest, ForeignAllFloatStruct)
     Utils::Vector<ForeignParam> params {
         FlatRecParam({ { 0, 4, true }, { 4, 4, true }, { 8, 4, true }, { 12, 4, true } }, 16)
     };
-    ForeignCallSignature sig { params };
     Utils::Vector<Location> args { SlotLoc(0) };
 
     RecordArgs(args);
-    auto staging = stager.StageForeign(args, StaticFlags(), sig, std::nullopt);
+    auto staging = StageForeign(args, StaticFlags(), params);
 
     ASSERT_TRUE(staging.result.ok) << staging.result.failure;
     switch (CAbiOf()) {
@@ -708,11 +707,9 @@ TEST_P(StagerTest, ForeignAllFloatStruct)
 
 TEST_P(StagerTest, ForeignStructRetIsSkippedWhenNotSRet)
 {
-    ForeignCallSignature sig;
-    sig.retFields.PushBack({ 0, 8, false });
-    sig.retSize = 8;
+    Utils::Vector<CAbiField> retFields { { 0, 8, false } };
 
-    auto plan = stager.StageForeignStructRet(sig, StaticFlags());
+    auto plan = stager.StageForeignStructRet(retFields, 8, StaticFlags());
 
     EXPECT_FALSE(plan.has_value());
 }
@@ -744,11 +741,9 @@ TEST_P(StagerTest, ManagedSRetOccupiesDedicatedOrShiftedSlot)
 
 TEST_P(StagerTest, ForeignStructRetUsesPlatformFpBudget)
 {
-    ForeignCallSignature sig;
-    sig.retFields = { { 0, 4, true }, { 4, 4, true }, { 8, 4, true }, { 12, 4, true } };
-    sig.retSize   = 16;
+    Utils::Vector<CAbiField> retFields { { 0, 4, true }, { 4, 4, true }, { 8, 4, true }, { 12, 4, true } };
 
-    auto plan = stager.StageForeignStructRet(sig, { true, false, Image::MethodAbiKind::STATIC });
+    auto plan = stager.StageForeignStructRet(retFields, 16, { true, false, Image::MethodAbiKind::STATIC });
 
     ASSERT_TRUE(plan.has_value());
     ASSERT_EQ(plan->passBy, CAbiPassBy::REGS);
@@ -968,9 +963,8 @@ TEST_P(StagerTest, CompactSlotsForForeignNamedArgs)
         args.PushBack(SlotLoc(i));
     }
 
-    ForeignCallSignature sig { params };
     RecordArgs(args);
-    auto staging = stager.StageForeign(args, StaticFlags(), sig, std::nullopt);
+    auto staging = StageForeign(args, StaticFlags(), params);
 
     ASSERT_TRUE(staging.result.ok) << staging.result.failure;
     for (uint32_t i = 0; i < 4; i++) {
