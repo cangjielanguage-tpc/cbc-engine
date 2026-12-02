@@ -14,7 +14,7 @@
 char *g_arg_buffer[MAX_ARGS]; // global args buffer
 
 extern int   InitCJRuntime(struct RuntimeParam *param);
-extern enum RTErrorCode InitCJInterpreter(struct InterpreterParam* param);
+extern enum RTErrorCode InitCJInterpreter(INT_InitInterpreter init);
 extern int   LoadCJLibraryWithInit(const char *libName);
 extern void *FindCJSymbol(const char *libName, const char *symbolName);
 extern void *RunCJTask(const void *func, void *args);
@@ -76,18 +76,13 @@ static void init_cangjie_runtime(int arg_count) {
         exit(-1);
     }
 
-    void* interpreter_init = dlsym(engine_handle, "interpreter_bridge_init");
+    INT_InitInterpreter interpreter_init = (INT_InitInterpreter)dlsym(engine_handle, "interpreter_bridge_init");
     if (!interpreter_init) {
         fprintf(stderr, "dlsym(interpreter_bridge_init) failed: %s\n", dlerror());
         exit(-1);
     }
 
-    struct InterpreterParam interpParams = {
-        .interpreterInitAddress = interpreter_init,
-        .interpreterArgsCount   = 0,
-    };
-
-    enum RTErrorCode interpInitCode = InitCJInterpreter(&interpParams);
+    enum RTErrorCode interpInitCode = InitCJInterpreter(interpreter_init);
     if (interpInitCode != E_OK) {
         fprintf(stderr, "Interpreter initialization failed with code: %d\n", interpInitCode);
         exit(-1);

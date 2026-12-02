@@ -356,10 +356,7 @@ static INT_FrameKind ClassifyFrame(void* fa, void* pc)
 extern "C" {
 /// This symbol is exported to the runtime, which would initialize engine.
 CBC_EXPORT int interpreter_bridge_init(
-    struct INT_InterpreterInterface* interpInterf,
-    struct DYN_CJNativeInterface* rtInterf,
-    int size,
-    const char** options
+    struct INT_InterpreterInterface* interpInterf, struct DYN_CJNativeInterface* rtInterf
 );
 
 CBC_EXPORT CbcStatus engine_set_cbcpath(char const* cbcPath)
@@ -561,14 +558,9 @@ CBC_EXPORT CbcStatus engine_apply_hotfix_patches()
 }
 
 CBC_EXPORT int interpreter_bridge_init(
-    struct INT_InterpreterInterface* interpInterf,
-    struct DYN_CJNativeInterface* rtInterf,
-    int size,
-    const char** options
+    struct INT_InterpreterInterface* interpInterf, struct DYN_CJNativeInterface* rtInterf
 )
 {
-    (void)size;
-    (void)options; // deprecated: options are set through the configuration stage functions
     static_assert(std::is_same_v<decltype(&interpreter_bridge_init), INT_InitInterpreter>);
     if (rtInterf == nullptr || rtInterf->version != DYN_CJNATIVE_INTERFACE_VERSION) {
         LOG_ERROR(
