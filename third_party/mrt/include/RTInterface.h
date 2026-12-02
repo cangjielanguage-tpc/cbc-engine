@@ -111,9 +111,8 @@ enum {
     INT_ILLEGAL = 0,
     INT_INTERPRETED = 1,
     INT_C2I = 2,
-    INT_I2I = 3,
-    INT_I2N = 4,
-    INT_N2I = 5
+    INT_I2N = 3,
+    INT_N2I = 4
 };
 typedef int INT_FrameKind;
 
