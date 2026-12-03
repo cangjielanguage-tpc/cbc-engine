@@ -518,7 +518,16 @@ struct TypeInfoBuilder {
                 // So we will use Object to represent such fields,
                 // since we do not (and will not) support reflection using
                 // TypeInfo/TypeTemplate machinery.
-                return QueryTypeInfoAOTByName("std.core:Object");
+                if (!Options::cbc_only) {
+                    return QueryTypeInfoAOTByName("std.core:Object");
+                }
+                auto object = session.GetEngine().FindType(session, "std.core:Object");
+                if (!object) {
+                    return std::optional<TypeInfo> {};
+                }
+                return AcquireTypeInfo(
+                    Engine::TermManager::NewTermWithId(session, Engine::TypeTermId(*object), true, {})
+                );
             }
             return AcquireTypeInfo(term);
         };
@@ -1044,6 +1053,8 @@ void InitBuiltinTypeInfos(Engine::Session& session)
     }
 }
 
+bool UsesCbcOnlyTypeInfo() { return Options::cbc_only; }
+
 std::optional<TypeInfo> CreateTypeInfo(Engine::Session& session, TypeInfoManager& manager, Engine::GlobalTerm term)
 {
     Log::typeinfo.Log(Logging::Level::TRACE, [&](Stream::Output& out) {
@@ -1288,9 +1299,9 @@ static std::optional<TypeInfo> BuildTypeDef(TypeInfoBuilder& builder, bool needG
     bool isAot = def.GetFlags().Is(Image::TypeFlag::AOT);
     auto name  = Decode::Read(builder.session, def.GetName());
 
-    bool mustBeCJNativeComputed = false
-        || (isAot && builder.targetTerm.GetLength() == 0) // some require special handling in runtime, conservatively treat any non-generic type as such.
-        || (name.compare(CORE_FUTURE_TYPE_NAME) == 0);    // std.core:Future<T> are generic type that have a special treatment from runtime/compiler.
+    bool isFuture = name == CORE_FUTURE_TYPE_NAME;
+    bool mustBeCJNativeComputed =
+        (isAot && builder.targetTerm.GetLength() == 0) || (isFuture && !Options::cbc_only);
     if (mustBeCJNativeComputed) {
         // FIXME: Pure cbc mode of execution must skip this path.
         std::string n(name);

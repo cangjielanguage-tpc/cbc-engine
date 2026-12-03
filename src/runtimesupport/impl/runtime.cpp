@@ -13,6 +13,7 @@
 #include "runtimesupport/adapters.h"
 #include "runtimesupport/impl/rt_syms.h"
 #include "runtimesupport/impl/typeinfo_ext.h"
+#include "runtimesupport/typeinfo_factory.h"
 #include "utils/assertion.h"
 #include "utils/math.h"
 #include <cstddef>
@@ -247,7 +248,29 @@ uint32_t Execution::GetFieldOffset(TypeInfo ti, int ordinal, bool adjustByHeader
 
 bool Execution::IsInstanceOf(Reference base, TypeInfo ti)
 {
-    return g_CJNativeInterfaceInstance.instanceOf(reinterpret_cast<DYN_ObjRef>(base.value), UnpackTypeInfo(ti)) != 0;
+    auto target = UnpackTypeInfo(ti);
+    if (UsesCbcOnlyTypeInfo()) {
+        auto isClass = [](DYN_TypeInfo* type) {
+            return type->type == TYPE_KIND_CLASS || type->type == TYPE_KIND_TEMP_ENUM ||
+                   type->type == TYPE_KIND_WEAKREF_CLASS || type->type == TYPE_KIND_EXPORTED_REF ||
+                   type->type == TYPE_KIND_FOREIGN_PROXY;
+        };
+        if (base.value == 0) {
+            return false;
+        }
+        auto actual = UnpackTypeInfo(GetTypeInfo(base));
+        if (isClass(actual) && isClass(target)) {
+            // The native class check requires Object metadata in its AOT registry.
+            // CBC class metadata already has the complete superclass chain.
+            for (auto type = actual; type != nullptr; type = type->superTypeInfo) {
+                if (type == target || MetaInfo::GetUUID(TypeInfo(type)) == MetaInfo::GetUUID(ti)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+    }
+    return g_CJNativeInterfaceInstance.instanceOf(reinterpret_cast<DYN_ObjRef>(base.value), target) != 0;
 }
 
 bool Execution::IsReference(TypeInfo ti)

@@ -826,6 +826,7 @@ CFI_LABEL .Lspawn_future_success
   adrp  x9, Page(engine_set_runtime_cjthread_handle_function)
   ldr   x9, [x9, PageOff(engine_set_runtime_cjthread_handle_function)]
   blr   x9
+  restore_tls
   b     .Lrestart_interpretation
 
 // expects: (ECTYPE_REG: ectype, TLS_REG: th, x0: exception type)
