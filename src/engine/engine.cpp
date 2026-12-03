@@ -2,6 +2,7 @@
 #include "decode/decoder.h"
 #include "engine/image/io/random_access_file.h"
 #include "engine/method_table.h"
+#include "engine/options.h"
 #include "engine/statics_manager.h"
 #include "engine/terms.h"
 #include "engine/typeinfo_manager.h"
@@ -11,6 +12,8 @@
 #include "interpreter/function_handle.h"
 #include "utils/assertion.h"
 #include "utils/heap.h"
+#include "utils/options.h"
+#include "utils/vector.h"
 #include <cstdint>
 #include <cstring>
 #include <memory>
@@ -284,22 +287,37 @@ static Utils::Vector<Dependencies> ReadDependencies(
     return allDeps;
 }
 
+bool cbc_only = false;
+
+constexpr Options::Option options[] = {
+    { "engine.cbc.only", &cbc_only, &Options::SetBoolValue },
+};
+
+Options::Table optTable(options);
+
+OPTIONS_CONSTRUCTOR void Init() { Options::AddTable(&g_tables, &optTable); }
+
 Engine& Loader::Build()
 {
-    Utils::Vector<std::shared_ptr<Utils::SharedObject>> aotBase;
-    Utils::Vector<std::shared_ptr<Utils::SharedObject>> foreignBase;
+    Utils::Vector<Dependencies> deps;
+    Utils::Vector<Dependencies> foreignLibs;
 
-    // FIXME: Do not inject `executable` as dependency unconditionally.
-    //        Use special name for such dependencies as `aot deps` field in cbc file.
-    auto executable = std::make_shared<Utils::SharedObject>(Utils::SharedObject::OpenCurrentExecutable());
-    aotBase.EmplaceBack(executable);
+    if (!cbc_only) {
+        Utils::Vector<std::shared_ptr<Utils::SharedObject>> aotBase;
+        Utils::Vector<std::shared_ptr<Utils::SharedObject>> foreignBase;
 
-    auto libc = std::make_shared<Utils::SharedObject>(Utils::SharedObject::OpenLibc());
-    foreignBase.EmplaceBack(libc);
-    foreignBase.EmplaceBack(executable);
+        // FIXME: Do not inject `executable` as dependency unconditionally.
+        //        Use special name for such dependencies as `aot deps` field in cbc file.
+        auto executable = std::make_shared<Utils::SharedObject>(Utils::SharedObject::OpenCurrentExecutable());
+        aotBase.EmplaceBack(executable);
 
-    auto deps        = ReadDependencies(loader.get(), &CbcFile::AotDependencies, aotBase);
-    auto foreignLibs = ReadDependencies(loader.get(), &CbcFile::ForeignLibs, foreignBase);
+        auto libc = std::make_shared<Utils::SharedObject>(Utils::SharedObject::OpenLibc());
+        foreignBase.EmplaceBack(libc);
+        foreignBase.EmplaceBack(executable);
+
+        deps        = ReadDependencies(loader.get(), &CbcFile::AotDependencies, aotBase);
+        foreignLibs = ReadDependencies(loader.get(), &CbcFile::ForeignLibs, foreignBase);
+    }
 
     auto engineInstance = new Engine(std::make_unique<Engine::Impl>(
         std::move(loader->files), std::move(loader->rafs), std::move(deps), std::move(foreignLibs)

@@ -233,11 +233,16 @@ static void load_stdlibs(void) {
 static int start_with_engine(int arg_count) {
     CbcStatus status;
     if (g_cbc_only_builtins) {
-        char const* cbc_only = "ti.cbc.only";
-        status = engine_set_kv_option(cbc_only, "true");
-        if (status != CBC_OK) {
-            fprintf(stderr, "Failed to initialize %s option: %d\n", cbc_only, status);
-            return -1;
+        char const* options[] = {
+            "ti.cbc.only",
+            "engine.cbc.only",
+        };
+        for (int i = 0; i < (sizeof(options) / sizeof(options[0])); i++) {
+            status = engine_set_kv_option(options[i], "true");
+            if (status != CBC_OK) {
+                fprintf(stderr, "Failed to initialize %s option: %d\n", options[i], status);
+                return -1;
+            }
         }
     }
 
@@ -307,6 +312,7 @@ static int parse_args_and_start(int argc, char **argv) {
     struct Option options[] = {
         {"--cbc-path", &parse_cbc_path},
         {"-cp", &parse_cbc_path},
+        {"--cbc-only", &parse_cbc_only},
         {"-c", &parse_cbc_only},
         {"--help", &print_help},
         {"-h", &print_help},
