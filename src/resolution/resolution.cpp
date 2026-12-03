@@ -713,10 +713,9 @@ struct ResolverProxy {
 
         // FIXME: search in hierarchy
         auto method = [&]() -> std::optional<Identifier<Image::MethodDefinition>> {
-            MethodSignatureSubstitution sub(resolver.session, ref.refType);
             for (auto m : Decode::FindBucket(resolver, type.GetMethods(), ref.name)) {
                 auto def = Decode::Read(resolver, m);
-                auto sig = sub(TermManager::Resolve(resolver, def.Signature()));
+                auto sig = InstantiateABISignature(resolver, TermManager::Resolve(resolver, def.Signature()), ref.refType);
 
                 if (sig == ref.signature) {
                     return m;
@@ -729,7 +728,7 @@ struct ResolverProxy {
             for (auto m : Decode::Resolve(resolver, type.GetVirtualMethods())) {
                 auto def  = Decode::Read(resolver, m);
                 auto name = Decode::Read(resolver, def.Name());
-                auto sig  = sub(TermManager::Resolve(resolver, def.Signature()));
+                auto sig  = InstantiateABISignature(resolver, TermManager::Resolve(resolver, def.Signature()), ref.refType);
                 if (name == ref.name && sig == ref.signature) {
                     return m;
                 }
