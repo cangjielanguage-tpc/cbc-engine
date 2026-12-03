@@ -18,12 +18,20 @@ python3 build.py clean
 python3 build.py build --target-os=linux --target-arch=<x86_64 or aarch64>
 ```
 
-For Android builds, set `ANDROID_NDK_HOME` first:
+For Android release builds, select the NDK explicitly:
 
 ```bash
-export ANDROID_NDK_HOME=/path/to/android-ndk
-python3 build.py build --target-os=android --target-arch=aarch64
+python3 build.py build --target-os=android --target-arch=aarch64 \
+    --android-ndk=/opt/android-ndk-r26d --build-type=release
 ```
+
+`ANDROID_NDK_HOME` is also supported. Android targets API 26 with 16 KiB
+load-segment alignment. Release builds require IPO, hide private exports, and
+write `libcbcengine.map`. The unstripped library stays in the build directory;
+ship `output/android_aarch64/package/arm64-v8a/libcbcengine.so` instead.
+The wrapper reports its byte size. Static libc++ is the default; use
+`--android-stl=c++_shared` only when the application also packages a matching
+`libc++_shared.so`. Do not compare the smaller engine alone in that mode.
 
 For iOS device and simulator builds, run the build directly on macOS with Xcode installed:
 

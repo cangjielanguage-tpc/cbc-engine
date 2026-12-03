@@ -251,9 +251,15 @@ endif()
 set(CMAKE_CXX_FLAGS_RELEASE "-O2 -DNDEBUG")
 
 include(CheckIPOSupported)
-check_ipo_supported(RESULT ipo_supported)
+check_ipo_supported(RESULT ipo_supported OUTPUT ipo_error)
 if(ipo_supported)
   set(CMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE ON)
+elseif(ANDROID AND CMAKE_BUILD_TYPE STREQUAL "Release")
+  message(FATAL_ERROR "Android Release requires IPO: ${ipo_error}")
+endif()
+
+if(NOT APPLE)
+  add_compile_options("$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:CXX>>:-ffunction-sections;-fdata-sections>")
 endif()
 
 # cbc_lib is core part that is shared between unit tests and resulting cbcengine shared lib
@@ -270,6 +276,7 @@ add_library(cbc_lib OBJECT ${LIB_SOURCES})
 
 set_target_properties(cbc_lib PROPERTIES
   CXX_VISIBILITY_PRESET hidden
+  VISIBILITY_INLINES_HIDDEN ON
   POSITION_INDEPENDENT_CODE ON)
 
 target_compile_options(cbc_lib PRIVATE
@@ -308,6 +315,42 @@ target_link_libraries(cbcengine PRIVATE
   ${CMAKE_DL_LIBS}
 )
 
+if(ANDROID AND CMAKE_BUILD_TYPE STREQUAL "Release" AND NOT INT_SYMS)
+  set_target_properties(cbcengine PROPERTIES
+    CXX_VISIBILITY_PRESET hidden
+    VISIBILITY_INLINES_HIDDEN ON)
+  set(api_header "${CMAKE_CURRENT_SOURCE_DIR}/include/cbc_engine.h")
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${api_header}")
+  file(STRINGS "${api_header}" api_declarations REGEX "^CBC_EXPORT ")
+  set(export_map "{\n  global:\n")
+  foreach(declaration IN LISTS api_declarations)
+    if(NOT declaration MATCHES "^CBC_EXPORT [A-Za-z0-9_ ]+ ([A-Za-z0-9_]+)\\(")
+      message(FATAL_ERROR "Cannot extract public symbol from ${declaration}")
+    endif()
+    string(APPEND export_map "    ${CMAKE_MATCH_1};\n")
+  endforeach()
+  string(APPEND export_map "  local: *;\n};\n")
+  set(export_map_path "${CMAKE_CURRENT_BINARY_DIR}/cbcengine.exports")
+  file(GENERATE OUTPUT "${export_map_path}" CONTENT "${export_map}")
+  set_property(TARGET cbcengine APPEND PROPERTY LINK_DEPENDS "${export_map_path}")
+  target_link_options(cbcengine PRIVATE "LINKER:--version-script=${export_map_path}")
+endif()
+
+if(ANDROID)
+  target_link_options(cbcengine PRIVATE
+    "LINKER:-z,max-page-size=16384"
+    "$<$<CONFIG:Release>:-Wl,--pack-dyn-relocs=android>"
+    "$<$<CONFIG:Release>:-Wl,-Map,${CMAKE_CURRENT_BINARY_DIR}/libcbcengine.map>")
+  if(CMAKE_BUILD_TYPE STREQUAL "Release")
+    set(android_package_dir "${CMAKE_CURRENT_BINARY_DIR}/package/${ANDROID_ABI}")
+    add_custom_command(TARGET cbcengine POST_BUILD
+      COMMAND ${CMAKE_COMMAND} -E make_directory "${android_package_dir}"
+      COMMAND "${CMAKE_STRIP}" --strip-unneeded -o "${android_package_dir}/libcbcengine.so" "$<TARGET_FILE:cbcengine>"
+      BYPRODUCTS "${android_package_dir}/libcbcengine.so"
+      VERBATIM)
+  endif()
+endif()
+
 option(STATIC_HELPER "Resolve cbcengine helper symbols from the application" OFF)
 if(STATIC_HELPER)
   if(NOT APPLE)
@@ -321,8 +364,10 @@ if(NOT APPLE)
     "-Wl,-z,noexecstack"
     "-Wl,-z,relro"
     "-Wl,-z,now"
+    "$<$<CONFIG:Release>:LINKER:--gc-sections>"
   )
 else()
+  target_link_options(cbcengine PRIVATE "$<$<CONFIG:Release>:LINKER:-dead_strip>")
   # rt_syms.cpp dlopens "@rpath/libcbcengine-helper.dylib"; libcbcengine.dylib
   # needs its own rpath or dyld fails with "no LC_RPATH's found"
   # (DYLD_FALLBACK_LIBRARY_PATH is not consulted for @rpath dlopens, and the
@@ -357,7 +402,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
 endif()
 
 string(TOLOWER "${CMAKE_OSX_SYSROOT}" CBC_OSX_SYSROOT_LOWER)
-if(NOT (CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND CBC_OSX_SYSROOT_LOWER MATCHES "iphone"))
+if(NOT ANDROID AND NOT (CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND CBC_OSX_SYSROOT_LOWER MATCHES "iphone"))
   add_subdirectory(tools/dis)
 endif()
 
