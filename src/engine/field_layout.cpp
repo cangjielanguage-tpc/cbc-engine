@@ -131,8 +131,9 @@ struct FLManager : public FieldLayoutManager {
             case TK::FUNC_TYPE_VAR:
             case TK::CLASS_TYPE_VAR: return std::nullopt;
 
+            case TK::NOTHING: return 0;
+
             case TK::NIL:
-            case TK::NOTHING:
             case TK::UNDEFINED: return std::nullopt;
 
             default: {
