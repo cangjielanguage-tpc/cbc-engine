@@ -526,7 +526,8 @@ template <> Extension Reader::Read(Engine::Session& session, Image::FileId fileI
         switch (tag) {
             case 0x1: def.interfaces = Reader::ReadRefSeq<Term>(reader, fileId); break;
             case 0x5: def.arity = reader.ReadULEB(); break; // TODO: check range
-            default:  FATAL("unexpected tag: %d", tag);
+            case 0xa: def.genericConstraints = Reader::ReadRefSeq<Term>(reader, fileId); break;
+            default: FATAL("unexpected tag: %d", tag);
         }
     }
     return Extension(std::move(def));

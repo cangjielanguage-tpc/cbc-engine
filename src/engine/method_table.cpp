@@ -3,6 +3,7 @@
 #include "engine/image/cbc_file.h"
 #include "engine/image/flags.h"
 #include "engine/resolving_output.h"
+#include "engine/terms.h"
 #include "utils/assertion.h"
 #include "utils/ostream.h"
 #include "utils/span.h"
@@ -166,13 +167,35 @@ void TypeEnvironment::Discover(Node* node)
             for (auto interface : Decode::Resolve(session, extension.GetInterfaces())) {
                 interfaces.PushBack(substitution(TermManager::Resolve(session, interface)));
             }
+            // The constraint sequence is either empty or has one slot per type parameter.
+            auto constraints = extension.GetGenericConstraints();
+            Utils::Span<Bound const> bounds;
+            if (constraints.startPos != constraints.endPos && extension->arity != 0) {
+                auto* storage = static_cast<Bound*>(arena.Allocate(extension->arity * sizeof(Bound), alignof(Bound)));
+                size_t count = 0;
+                size_t index = 0;
+                for (auto reference : Decode::Resolve(session, constraints)) {
+                    // A valid sequence cannot exceed arity; guard against malformed input.
+                    if (index >= extension->arity) {
+                        break;
+                    }
+                    auto supertype = TermManager::Resolve(session, reference);
+                    if (supertype.GetKind() != TermKind::NIL) {
+                        storage[count++] = Bound { matcher.vars[index], substitution(supertype) };
+                    }
+                    ++index;
+                }
+
+                bounds = Utils::Span<Bound const>(storage, count);
+            }
+            hasBounds = hasBounds || !bounds.Empty();
             auto context =
                 TermManager::NewTermWithId(session, TagTermId(TermKind::GENERIC_CONTEXT), true, matcher.vars);
             extensions.PushBack(
                 Extension { .definition = identifier,
                             .context    = context,
                             .interfaces = arena.Copy(Utils::Span<Term>(interfaces.Data(), interfaces.Size())),
-                            .bounds     = {}, // TODO
+                            .bounds     = bounds,
                             .active     = false }
             );
         }
