@@ -33,7 +33,6 @@ FiberProfileManager::Run
       ├─ LogProfilerPass
       ├─ BuildInlinePlans                      только горячие места
       │  └─ CheckInlineEligibility
-      │     ├─ HasSupportedInlineAbi
       │     ├─ DecodeRuntimeBytecode
       │     ├─ IsSupportedBody
       │     │  └─ IsSupportedInstruction
@@ -42,7 +41,7 @@ FiberProfileManager::Run
          └─ FunctionHandleManager::RebuildAndPublish
 ```
 
-`ResolveCall` проверяет, что записанный адрес принадлежит текущей версии caller, и находит callee по литералу `DIRECT_CALL_2I`. Интерпретатор читает тот же литерал перед записью вызова. `BuildInlinePlans` группирует разрешённые места по версии caller и сортирует их по runtime-смещению. [Запись вызова](../../interpreter/interpretation_loop.cpp#L1400) · [Разбор вызова](../../profiler/profiler.cpp#L135) · [Построение плана](../../profiler/profiler.cpp#L169) · [Фильтр callee](../inline_eligibility.cpp#L15)
+`ResolveCall` проверяет, что записанный адрес принадлежит текущей версии caller, и находит callee по литералу `DIRECT_CALL_2I`. Интерпретатор читает тот же литерал перед записью вызова. `BuildInlinePlans` группирует разрешённые места по версии caller и сортирует их по runtime-смещению. [Запись вызова](../../interpreter/interpretation_loop.cpp#L1400) · [Разбор вызова](../../profiler/profiler.cpp#L135) · [Построение плана](../../profiler/profiler.cpp#L169) · [Фильтр callee](../inline_eligibility.cpp#L10)
 
 ## Перестроение runtime-байткода
 
@@ -58,7 +57,6 @@ FunctionHandleManager::RebuildAndPublish
 │  │  │  ├─ AppendLiteralTable                   таблица caller и уникальные таблицы callee
 │  │  │  └─ PrepareSite
 │  │  │     ├─ InstructionOffsetsIndex::FindContainingCbcOffset
-│  │  │     ├─ HasSupportedInlineAbi
 │  │  │     ├─ DecodeRuntimeBytecode             callee
 │  │  │     ├─ IsSupportedBody и HasSupportedInlineGC
 │  │  │     ├─ RelocateInlineBody                тело callee без RET
