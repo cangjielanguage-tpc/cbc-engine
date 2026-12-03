@@ -21,16 +21,17 @@ public:
     void* Allocate(size_t bytes, size_t alignment) override;
     void Free(void* memory, size_t bytes, size_t alignment) override;
 
-    template <typename T> Utils::Span<T> Copy(Utils::Span<T> span)
+    template <typename T> auto Copy(Utils::Span<T> span)
     {
         static_assert(std::is_trivially_destructible_v<T>, "T must not have a destructor (or it must be empty)");
 
         auto size = span.Size();
-        T* memory = reinterpret_cast<T*>(Allocate(sizeof(T) * size, alignof(T)));
+        using Element = std::remove_const_t<T>;
+        auto* memory = static_cast<Element*>(Allocate(sizeof(Element) * size, alignof(Element)));
         for (size_t i = 0; i < size; i++) {
-            new (memory + i) T(span[i]);
+            new (memory + i) Element(span[i]);
         }
-        return Utils::Span<T>(memory, size);
+        return Utils::Span<Element>(memory, size);
     }
 
 private:

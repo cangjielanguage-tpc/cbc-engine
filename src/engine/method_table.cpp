@@ -1,585 +1,533 @@
 #include "method_table.h"
 #include "engine/decode/reader.h"
-#include "engine/engine.h"
-#include "engine/identifiers.h"
 #include "engine/image/cbc_file.h"
 #include "engine/image/flags.h"
 #include "engine/resolving_output.h"
-#include "engine/terms.h"
 #include "utils/assertion.h"
-#include "utils/iterators.h"
-#include "utils/logger.h"
 #include "utils/ostream.h"
 #include "utils/span.h"
 #include "utils/vector.h"
-#include <cstdio>
-#include <memory>
-#include <mutex>
-#include <optional>
-#include <unordered_map>
 
 namespace Engine {
-
-using namespace Stream;
 using namespace Image;
 
-// ---- MethodTable ----
-
-MethodTable::MethodTable(
-    Utils::Vector<Entry>&& allEntries, Utils::Vector<SubTable>&& classTables, Utils::Vector<SubTable>&& interfaceTables
-)
-    : allEntries(std::move(allEntries)),
-      classTables(std::move(classTables)),
-      interfaceTables(std::move(interfaceTables))
-{}
-
-MethodTable::Range MethodTable::Classes() const
+static MethodTable::Reference ReferenceOf(Session& session, Identifier<MethodDefinition> method, Term context)
 {
-    return Iterators::MakeRange(MethodTable::SubTableGenerator {
-        .table     = *this,
-        .subtables = classTables,
-        .disp      = 0,
-        .cursor    = 0,
-    });
+    auto definition = Decode::Read(session, method);
+    MethodSignatureSubstitution substitute(session, context);
+    return { Decode::Read(session, definition.Name()),
+             substitute(TermManager::Resolve(session, definition.Signature())) };
 }
 
-MethodTable::Range MethodTable::Interfaces() const
+static bool Matches(MethodTable::Reference left, MethodTable::Reference right)
 {
-    return Iterators::MakeRange(MethodTable::SubTableGenerator {
-        .table     = *this,
-        .subtables = interfaceTables,
-        .disp      = static_cast<int>(classTables.Size()),
-        .cursor    = 0,
-    });
+    return left.name == right.name && left.signature == right.signature;
 }
 
-int MethodTable::ClassCount() const { return classTables.Size(); }
-
-int MethodTable::InterfaceCount() const { return interfaceTables.Size(); }
-
-int MethodTable::EntryCount() const { return allEntries.Size(); }
-
-void MethodTable::Globalize(Session& session)
+std::optional<MethodTableEntry> MethodTable::Resolve(Session& session, Reference const& reference) const
 {
-    auto& termManager = TermManager::Of(session);
-    for (auto& entry : allEntries) {
-        entry.genericContext = termManager.Globalize(entry.genericContext);
-    }
-    for (auto& st : classTables) {
-        st.declaringType = termManager.Globalize(st.declaringType);
-    }
-    for (auto& st : interfaceTables) {
-        st.declaringType = termManager.Globalize(st.declaringType);
-    }
-}
-
-static bool Compare(Session& session, MethodTable::Reference const& reference, MethodTableEntry const& entry)
-{
-    auto method = Decode::Read(session, entry.method);
-    auto name   = Decode::Read(session, method.Name());
-
-    if (name.compare(reference.name) != 0) {
-        return false;
-    }
-
-    MethodSignatureSubstitution sub(session, entry.genericContext);
-    auto signature = TermManager::Resolve(session, method.Signature());
-    signature = sub.Substitute(signature);
-    return signature == reference.signature;
-}
-
-std::optional<MethodTableEntry> MethodTable::Resolve(Session& session, MethodTable::Reference const& reference) const
-{
-    for (auto st : Classes()) {
-        for (auto entry : st.Entries()) {
-            if (Compare(session, reference, entry)) {
-                return entry;
+    for (bool nominal : { true, false }) {
+        for (auto const& section : sections) {
+            if (section.isNominal != nominal) {
+                continue;
             }
-        }
-    }
-    for (auto st : Interfaces()) {
-        for (auto entry : st.Entries()) {
-            if (Compare(session, reference, entry)) {
-                return entry;
+            for (size_t index = 0; index < section.methods.Size(); ++index) {
+                auto const& entry = section.methods[index];
+                if (Matches(reference, ReferenceOf(session, entry.contract, entry.contractContext))) {
+                    return MethodTableEntry { entry.method,
+                                              entry.genericContext,
+                                              static_cast<int>(index),
+                                              section.ordinal,
+                                              section.start + static_cast<int>(index) };
+                }
             }
         }
     }
     return std::nullopt;
 }
 
-void MethodTable::ResolveAll(Session& session, Reference const& reference, Utils::Vector<MethodTableEntry>& buffer)
-    const
+/// Reachability calls this after recursive discovery has linked declared supertypes.
+/// A pending node is on the current DFS path, so reaching it again closes a cycle.
+/// A failure propagates to each predecessor on that path. A node is safe only
+/// after all its supertypes have been proved safe.
+/// Later extension edges go from non-interface types to interfaces. If declared
+/// interface inheritance is acyclic and stays within interfaces, those edges
+/// preserve the cached cycle results.
+bool TypeEnvironment::CycleCheck(Node* node) const
 {
-    for (auto st : Classes()) {
-        for (auto entry : st.Entries()) {
-            if (Compare(session, reference, entry)) {
-                buffer.PushBack(entry);
+    if (node->cycleState == TypeEnvironment::Node::CYCLE_SAFE) {
+        return true;
+    }
+    if (node->cycleState != Node::CYCLE_UNKNOWN) {
+        return node->cycleState == Node::CYCLE_SAFE;
+    }
+    node->cycleState = Node::CYCLE_PENDING;
+    for (auto* edge = node->edges; edge; edge = edge->next) {
+        if (!CycleCheck(edge->supertype)) {
+            node->cycleState = Node::CYCLE_DETECTED;
+            return false;
+        }
+    }
+    node->cycleState = Node::CYCLE_SAFE;
+    return true;
+}
+
+TypeEnvironment::Node* TypeEnvironment::Intern(Term type)
+{
+    auto found = nodes.find(type);
+    if (found != nodes.end()) {
+        return found->second;
+    }
+    auto* node = arena.New<Node>();
+    node->type = type;
+    nodes.emplace(type, node);
+
+    Discover(node);
+
+    changed = true;
+    return node;
+}
+
+void TypeEnvironment::AddEdge(Node* node, Node* supertype, EdgeKind kind, Extension const* extension)
+{
+    for (auto* edge = node->edges; edge; edge = edge->next) {
+        if (edge->supertype == supertype && edge->kind == kind && edge->extension == extension) {
+            return;
+        }
+    }
+    node->edges = arena.New<Edge>(Edge { supertype, kind, extension, node->edges });
+    changed = true;
+}
+void TypeEnvironment::AddEdge(Node* node, Term supertype, EdgeKind kind, Extension const* extension)
+{
+    if (supertype.GetKind() == TermKind::NIL) {
+        return;
+    }
+    AddEdge(node, Intern(supertype), kind, extension);
+}
+
+static bool HasTypeDefinition(Term type)
+{
+    switch (type.GetKind()) {
+        case TermKind::TYPE:
+        case TermKind::OPTION:
+        case TermKind::UNION_ENUM:
+        case TermKind::PRIMITIVE_ENUM: return true;
+        default:                       return false;
+    }
+}
+
+void TypeEnvironment::Discover(Node* node)
+{
+    auto type = node->type;
+    bool isInterface = false;
+    if (HasTypeDefinition(type)) {
+        auto definition = Decode::Read(session, ExtractTypeDefIdentifier(type));
+        auto flags      = definition.GetFlags();
+        ClassSubstitution substitute(session, type);
+        isInterface = flags.Is(TypeKind::INTERFACE);
+        if (flags.Is(TypeKind::CLASS)) {
+            auto superClass = Intern(substitute(TermManager::Resolve(session, definition.GetSuperType())));
+            AddEdge(node, superClass, EdgeKind::SUPERCLASS, nullptr);
+        }
+        for (auto interface : Decode::Resolve(session, definition.GetInterfaces())) {
+            auto superInterface = Intern(substitute(TermManager::Resolve(session, interface)));
+            AddEdge(node, superInterface, EdgeKind::SUPERINTERFACE, nullptr);
+        }
+    }
+
+    // Extensions are allowed for .
+    // Extensions are allowed to add new `C <: I` relationship, where:
+    // - `I` is interface;
+    // - `C` is primitive type (or value), class or struct;
+    //
+    // This implies that: "extension can not add any cycle to the existing graph".
+
+    if (isInterface) {
+        // Skip extension discovery for interfaces.
+        return;
+    }
+
+    Utils::Vector<Extension> extensions;
+    bool hasBounds = false;
+    for (auto file : session.GetEngine().Files()) {
+        for (auto identifier : Decode::Resolve(session, file.extensions)) {
+            auto extension = Decode::Read(session, identifier);
+            TermMatcher matcher;
+            if (!matcher.IsPrefix(TermManager::Resolve(session, extension.GetExtendedType()), type) ||
+                matcher.HasErrors()) {
+                continue;
             }
-        }
-    }
-    for (auto st : Interfaces()) {
-        for (auto entry : st.Entries()) {
-            if (Compare(session, reference, entry)) {
-                buffer.PushBack(entry);
+            if (matcher.vars.Size() != extension->arity) {
+                continue;
             }
+            ClassSubstitution substitution(session, matcher.vars);
+            Utils::Vector<Term> interfaces;
+            for (auto interface : Decode::Resolve(session, extension.GetInterfaces())) {
+                interfaces.PushBack(substitution(TermManager::Resolve(session, interface)));
+            }
+            auto context =
+                TermManager::NewTermWithId(session, TagTermId(TermKind::GENERIC_CONTEXT), true, matcher.vars);
+            extensions.PushBack(
+                Extension { .definition = identifier,
+                            .context    = context,
+                            .interfaces = arena.Copy(Utils::Span<Term>(interfaces.Data(), interfaces.Size())),
+                            .bounds     = {}, // TODO
+                            .active     = false }
+            );
+        }
+    }
+    if (hasBounds) {
+        node->clink = cnodes;
+        cnodes = node;
+    }
+    node->extensions = arena.Copy(Utils::Span<Extension>(extensions.Data(), extensions.Size()));
+
+    // Bounded extensions would be handled separately during `Complete` step.
+    for (auto& extension : node->extensions) {
+        if (!extension.bounds.Empty()) {
+            continue;
+        }
+        ASSERT(!extension.active);
+        extension.active = true;
+        for (auto interface : extension.interfaces) {
+            AddEdge(node, interface, EdgeKind::EXTEND_INTERFACE, &extension);
         }
     }
 }
 
-// ---- MethodTable::SubTableGenerator ----
-
-std::optional<MethodSubTable> MethodTable::SubTableGenerator::operator()()
+bool TypeEnvironment::Reachable(Node* subject, Node* supertype) const
 {
-    if (cursor < subtables.Size()) {
-        auto cursor = this->cursor++;
-        auto& st    = subtables[cursor];
-        return MethodSubTable(table, st.declaringType, st.start, st.end, cursor + disp);
-    } else {
-        return std::nullopt;
+    if (!CycleCheck(subject)) {
+        return false;
     }
-}
-
-// ---- MethodSubTable ----
-MethodSubTable::MethodSubTable(MethodTable const& table, Term declaringType, int start, int end, int num)
-    : table(&table),
-      declaringType(declaringType),
-      start(start),
-      end(end),
-      num(num)
-{}
-
-int MethodSubTable::StartPos() const { return start; }
-
-int MethodSubTable::EndPos() const { return end; }
-
-int MethodSubTable::Num() const { return num; }
-
-Term MethodSubTable::DeclaringType() const { return declaringType; }
-
-MethodSubTable::Range MethodSubTable::Entries() const
-{
-    return Iterators::MakeRange(MethodSubTable::EntryGenerator {
-        .st     = *this,
-        .cursor = start,
-    });
-}
-
-std::optional<MethodTableEntry> MethodSubTable::EntryGenerator::operator()()
-{
-    if (cursor < st.end) {
-        auto cursor             = this->cursor++;
-        auto entry              = st.table->allEntries[cursor];
-        MethodTableEntry mEntry = {
-            .method         = entry.method,
-            .genericContext = entry.genericContext,
-            .methodNum      = cursor - st.start,
-            .subTableNum    = st.num,
-            .flatMethodNum  = cursor,
-        };
-        return mEntry;
-    } else {
-        return std::nullopt;
-    }
-}
-
-// ---- MethodTable building ----
-
-static Term AcquireGenericContext(Session& session, Utils::Span<Term const> genericContext)
-{
-    TagTermId termId(TermKind::GENERIC_CONTEXT);
-    return TermManager::NewTermWithId(session, termId, true, genericContext);
-}
-
-struct MethodTableBuilder {
-    MethodTableManager& manager;
-    GlobalTerm tableOwner;
-    MethodTable table {};
-
-    Utils::Vector<MethodTableEntry> entryBuffer;
-    std::unordered_set<Term, Term::Hasher> interfaces;
-
-    using MethodReference = MethodTable::Reference;
-
-    struct MRefTraits {
-        size_t operator()(MethodReference const& ref) const
-        {
-            std::hash<std::string_view> hstr;
-            return hstr(ref.name) + ref.signature.Hash();
-        }
-
-        bool operator()(MethodReference const& a, MethodReference const& b) const
-        {
-            return a.name == b.name && a.signature == b.signature;
-        }
-    };
-
-    struct MethodSymbol {
-        MethodReference ref;
-        MethodTable::Entry* mtEntry;
-        bool isOverride;
-        bool isAbstract;
-        bool isNewEntry;
-    };
-
-    bool AddInterface(Session& session, Term interface)
-    {
-        if (interfaces.find(interface) != interfaces.end()) {
-            // In case if interfaces were mentioned for second time in extension
+    Utils::Vector<Node*> pending { subject };
+    while (!pending.Empty()) {
+        auto current = pending.Back();
+        pending.PopBack();
+        if (current == supertype) {
             return true;
         }
-        auto optInterfTable = manager.GetMethodTable(session, interface);
-        if (!optInterfTable.has_value()) {
-            LOGS_ERROR(Log::mt, session, "Interface {} not found", interface);
-            return false;
-        }
-
-        auto interfTable = *optInterfTable;
-
-        ASSERTION(interfTable->classTables.Empty(), "interface tables should not have class table");
-
-        auto oldEntryCount = table.EntryCount();
-        for (auto& e : interfTable->allEntries) {
-            table.allEntries.PushBack(e);
-        }
-
-        for (auto st : interfTable->interfaceTables) {
-            table.interfaceTables.EmplaceBack(MethodTable::SubTable {
-                .declaringType = st.declaringType,
-                .start          = st.start + oldEntryCount,
-                .end            = st.end + oldEntryCount,
-            });
-        }
-        interfaces.insert(interface);
-        return true;
-    }
-
-    bool AddExtensions(Session& session)
-    {
-        Utils::Vector<Term> storage;
-        TermMatcher matcher;
-
-        auto& arena = session.Allocator();
-
-        for (auto file : session.GetEngine().Files()) {
-            for (auto extId : Image::Reader::Resolve(session, file.extensions)) {
-                auto ext    = Image::Reader::Read(session, extId);
-                auto prefix = TermManager::Resolve(session, ext.GetExtendedType());
-                bool isPrefix = matcher.IsPrefix(prefix, tableOwner);
-                bool completeMatch = isPrefix && !matcher.HasErrors();
-
-                LOGS_DEBUG(Log::mt, session, "Matching {} against {} (prefix={}, complete={})", prefix, tableOwner, isPrefix, completeMatch);
-
-                if (completeMatch) {
-                    ASSERTION(
-                        matcher.vars.Size() == ext->arity,
-                        "Language constraint: all variables in `extend` should be used in the extended type"
-                    );
-
-                    ClassSubstitution sub(session, matcher.vars);
-                    for (auto interf : Reader::Resolve(session, ext.GetInterfaces())) {
-                        auto interface = TermManager::Resolve(session, interf);
-                        interface      = sub(interface);
-
-                        if (!AddInterface(session, interface)) {
-                            return false;
-                        }
-                    }
-
-                    auto gctx = AcquireGenericContext(session, matcher.vars);
-                    for (auto methodId : Reader::Resolve(session, ext.GetVirtualMethods())) {
-                        AddMethod(session, methodId, gctx);
-                    }
-                }
-                matcher.Clear();
-            }
-        }
-        return true;
-    }
-
-    void AddMethod(Session& session, Identifier<MethodDefinition> methodId, Term genericContext)
-    {
-        auto newEntry = MethodTable::Entry {
-            .method         = methodId,
-            .genericContext = genericContext,
-        };
-
-        auto method = Reader::Read(session, methodId);
-        auto methodSig = TermManager::Resolve(session, method.Signature());
-        MethodSignatureSubstitution sub(session, genericContext);
-        methodSig      = sub(methodSig);
-
-        MethodTable::Reference ref { .name      = Reader::Read(session, method.Name()),
-                                     .signature = methodSig };
-
-        // TODO: Do not override protected methods that are not visible from the current type.
-        table.ResolveAll(session, ref, entryBuffer);
-
-        if (entryBuffer.Empty()) {
-            // 3.2 add newly declared methods
-            table.allEntries.EmplaceBack(newEntry);
-        } else {
-            // 3.1 patch overriden methods
-            for (auto& entry : entryBuffer) {
-                table.allEntries[entry.flatMethodNum] = newEntry;
-            }
-            entryBuffer.Clear();
+        for (auto* edge = current->edges; edge; edge = edge->next) {
+            pending.PushBack(edge->supertype);
         }
     }
-
-    bool VerifyAndResolveConflicts(Session& session, size_t newEntriesStartIdx, size_t currentClassEntriesStartIdx)
-    {
-        if (table.allEntries.Empty()) {
-            return false;
-        }
-
-        Utils::Vector<MethodSymbol> symbols;
-        symbols.Reserve(table.allEntries.Size());
-
-        auto* newEntriesStart = &table.allEntries[newEntriesStartIdx];
-        auto* currentClassEntriesStart = &table.allEntries[currentClassEntriesStartIdx];
-
-        for (auto& entry : table.allEntries) {
-            auto method = Reader::Read(session, entry.method);
-            auto methodSig = TermManager::Resolve(session, method.Signature());
-            MethodSignatureSubstitution sub(session, entry.genericContext);
-            methodSig      = sub(methodSig);
-            MethodReference ref { .name      = Reader::Read(session, method.Name()),
-                                  .signature = methodSig };
-
-            bool isOverride = &entry >= currentClassEntriesStart;
-            bool isNewEntry = &entry >= newEntriesStart;
-            bool isAbstract = method.GetFlags().Is(MethodFlag::ABSTRACT);
-
-            MethodSymbol desc {
-                .ref = ref,
-                .mtEntry = &entry,
-                .isOverride = isOverride,
-                .isAbstract = isAbstract,
-                .isNewEntry = isNewEntry,
-            };
-
-            symbols.PushBack(desc);
-        }
-
-        std::unordered_map<MethodReference, std::vector<MethodSymbol*>, MRefTraits, MRefTraits> refUses;
-        for (auto& sym : symbols) {
-            refUses[sym.ref].push_back(&sym);
-        }
-
-        bool conflictFound = false;
-
-        for (auto& [ref, syms] : refUses) {
-            if (syms.size() <= 1) {
-                // safe usage
-                continue;
-            }
-            // possible conflict
-            auto refName = ref.name;
-            auto refSig = ref.signature;
-
-            MethodSymbol* override = nullptr;
-            MethodSymbol* oldNonAbstract = nullptr;
-            MethodSymbol* nonAbstract = nullptr;
-            int nonAbstractCount = 0;
-            for (auto& sym : syms) {
-                if (sym->isOverride) {
-                    override = sym;
-                }
-                if (!sym->isAbstract) {
-                    nonAbstract = sym;
-                    nonAbstractCount++;
-                }
-                if (!sym->isAbstract && !sym->isNewEntry) {
-                    oldNonAbstract = sym;
-                }
-            }
-
-            // if there is override or old non-abstract symbol, conflict is not possible
-            if (override || oldNonAbstract || (nonAbstractCount == 1)) {
-                MethodSymbol *choice = override;
-                choice = choice ? choice : oldNonAbstract;
-                choice = choice ? choice : nonAbstract;
-
-                // no conflicts
-                for (auto& sym : syms) {
-                    *sym->mtEntry = *choice->mtEntry;
-                }
-                continue;
-            }
-            // no override, no old non-abstract symbols
-            // if two non-abstract sybols found => conflict found
-            if (nonAbstractCount <= 1) {
-                continue;
-            }
-            // conflict is possibly present, final corner case:
-            // "the same method could present in different entries method"
-            auto refMethod = nonAbstract->mtEntry->method;
-
-            for (auto& sym : syms) {
-                if (!sym->isAbstract && nonAbstract != sym && nonAbstract->mtEntry->method != sym->mtEntry->method) {
-                    LOGS_ERROR(Log::mt, session, "Conflict found for reference {}{} in {} with {}",
-                            refName, refSig, Detailed(refMethod), Detailed(sym->mtEntry->method));
-                    conflictFound = true;
-                }
-            }
-        }
-        return conflictFound;
-    }
-};
-
-std::optional<MethodTable> MethodTableManager::BuildTable(Session& session, GlobalTerm type)
-{
-    auto def   = Reader::Read(session, ExtractTypeDefIdentifier(type));
-    auto flags = def.GetFlags();
-
-    // 1. Get table of super type for claseses or empty table for other types
-    MethodTableBuilder builder { *this, type };
-
-    ClassSubstitution substitute(session, type);
-
-    if (flags.Is(TypeKind::CLASS)) {
-        auto superType = TermManager::Resolve(session, def.GetSuperType());
-        superType      = substitute(superType);
-
-        auto superMT = GetMethodTable(session, superType);
-        if (!superMT.has_value()) {
-            ResolvingOutput out(session, Log::mt.Stream(Logging::Level::ERROR));
-            out << "Super " << def.GetSuperType() << " of type " << Detailed(def.GetName()) << " not found." << endl;
-            return std::nullopt;
-        }
-        builder.table = **superMT;
-    }
-
-    int oldEntryCount = builder.table.EntryCount();
-
-    // 2. Copy all entries and sub tables of interfaces, adjusting their views
-    for (auto interf : Reader::Resolve(session, def.GetInterfaces())) {
-        auto interface = TermManager::Resolve(session, interf);
-        interface      = substitute(interface);
-
-        if (!builder.AddInterface(session, interface)) {
-            return std::nullopt;
-        }
-    }
-
-    if (!builder.AddExtensions(session)) {
-        return std::nullopt;
-    }
-
-    LOGS_DEBUG(Log::mt, session, "Intermediate table for {} {}", Detailed(def.GetName()), builder.table);
-
-    // 3. Patch all overriden methods and add newly declared methods
-    // to the subtable of current type.
-    auto thisType      = type;
-    auto entryCountWithInterfaces = builder.table.EntryCount();
-    MethodSignatureSubstitution methodSigSub(session, type);
-
-    Utils::Vector<MethodTableEntry> entryBuffer;
-    for (auto methodId : Reader::Resolve(session, def.GetVirtualMethods())) {
-        builder.AddMethod(session, methodId, thisType);
-    }
-
-    // 3.3 add new subtable for current type (even if new methods were not added)
-    auto tables = flags.Is(TypeKind::INTERFACE) ? &builder.table.interfaceTables : &builder.table.classTables;
-
-    auto entryCountWithoutCurrentClass = builder.table.EntryCount();
-
-    tables->EmplaceBack(MethodTable::SubTable {
-        .declaringType = thisType,
-        .start          = entryCountWithInterfaces,
-        .end            = builder.table.EntryCount(),
-    });
-
-    bool conflictFound = builder.VerifyAndResolveConflicts(session, oldEntryCount, entryCountWithoutCurrentClass);
-    if (conflictFound) {
-        return std::nullopt;
-    }
-    return builder.table;
+    return false;
 }
 
-std::optional<std::shared_ptr<MethodTable>> MethodTableManager::GetMethodTable(Session& session, Term term)
+TypeEnvironment::Node* TypeEnvironment::Complete(Term type)
 {
-    Log::mt.Log(Logging::Level::INFO, [&](Output& stream) {
-        ResolvingOutput out(session, stream);
-        out << "Requesting of method table for " << term << endl;
-    });
+    auto result = Intern(type);
 
-    std::optional<std::shared_ptr<MethodTable>> result = std::nullopt;
+    do {
+        // FIXME: reduce the observed set of fixed-point iteration here (it should only iterate over types somehow related to the current type).
+        changed = false;
 
-    if (term.GetKind() == TermKind::NIL) {
-        static auto mt = std::make_shared<MethodTable>();
-        result         = std::atomic_load(&mt);
-    } else if (term.GetKind() == TermKind::UNDEFINED) {
-        result = std::nullopt;
-    } else {
-        auto gterm = TermManager::Of(session).Globalize(term);
-        result     = GetMethodTableCached(session, gterm);
-    }
-
-    Log::mt.Log(Logging::Level::DEBUG, [&](Output& stream) {
-        ResolvingOutput out(session, stream);
-        if (result.has_value()) {
-            out << term << " " << **result << endl;
-        } else {
-            out << "MT for " << term << " not built." << endl;
+        // Iterate over nodes that have constraints (only they can be changed).
+        // Addition of new node doesn't change the existing tail of the list.
+        for (auto* node = cnodes; node; node = node->clink) {
+            for (auto& extension : node->extensions) {
+                if (extension.active) {
+                    continue;
+                }
+                bool applicable = true;
+                for (auto bound : extension.bounds) {
+                    applicable = applicable && Reachable(Intern(bound.subject), Intern(bound.supertype));
+                }
+                if (!applicable) {
+                    continue;
+                }
+                extension.active = true;
+                for (auto interface : extension.interfaces) {
+                    AddEdge(node, interface, EdgeKind::EXTEND_INTERFACE, &extension);
+                }
+            }
         }
-    });
-
+    } while (changed);
     return result;
 }
 
-/// Caching policy notice.
-///
-/// Each method table can be build from the ground-up without side effects, using simple procedure
-/// that involves only read-only data from cbc files. So any caching of result
-/// is not functionally required.
-struct CachingMethodTableManager : public MethodTableManager {
-    using Ident = Identifier<TypeDefinition>;
-    // FIXME: this global caching is not efficient. Either remove caching entirely or use per-session cache.
-    std::unordered_map<GlobalTerm, std::shared_ptr<MethodTable>, Term::Hasher> tables;
-
-    /// Returns an method table for the given type definition.
-    std::optional<std::shared_ptr<MethodTable>> GetMethodTableCached(Session& session, GlobalTerm type) override
-    {
-        auto& tables = this->tables;
-
-        auto it = tables.find(type);
-        if (it != tables.end()) {
-            return it->second;
-        }
-
-        auto optMT = MethodTableManager::BuildTable(session, type);
-        if (!optMT.has_value()) {
-            return std::nullopt;
-        }
-
-        auto mt = *optMT;
-
-        mt.Globalize(session);
-
-        auto res = std::make_shared<MethodTable>(std::move(mt));
-        tables.insert_or_assign(type, res);
-        return res;
-    }
-};
-
-struct LockedMethodTableManager : public MethodTableManager {
-    CachingMethodTableManager delegate;
-    std::mutex lock;
-
-    std::optional<std::shared_ptr<MethodTable>> GetMethodTableCached(Session& session, GlobalTerm type) override
-    {
-        std::lock_guard guard(lock);
-        return delegate.GetMethodTableCached(session, type);
-    }
-};
-
-std::unique_ptr<MethodTableManager> MethodTableManager::NewInstance()
+bool TypeEnvironment::IsSubtype(Term subject, Term supertype)
 {
-    return std::make_unique<LockedMethodTableManager>();
+    return Reachable(Complete(subject), Intern(supertype));
 }
 
-static Descripted stream(cerr, "[MT] ");
-Logging::Logger Log::mt(&stream, Logging::Level::ERROR);
+/// Discover declared supertypes and activate extensions whose bounds hold until
+/// no further subtype relationships can be established. Then build tables in
+/// dependency order, merging inherited slots by their original contract and
+/// applying extension bodies within the interfaces contributed by that extension.
+/// Local declarations may resolve inherited collisions before they are diagnosed.
+/// Concrete class and other non-interface methods then take precedence over
+/// matching interface defaults. Finally, a unique matching default can fill an
+/// abstract slot. Separate concrete interface contracts keep their own bodies
+/// when no overriding implementation applies.
+struct MethodTableBuilder {
+    using Entry = MethodTable::Entry;
+    using State = MethodTable::SlotState;
 
+    struct Section {
+        Term type;
+        bool isNominal;
+        Utils::Span<Entry> methods;
+    };
+
+    TypeEnvironment& environment;
+    Session& session;
+    Utils::Vector<Section> sections;
+
+    Arena& arena;
+
+    bool SameBody(Entry const& left, Entry const& right)
+    {
+        return left.method == right.method && left.genericContext == right.genericContext;
+    }
+
+    Entry MakeEntry(Identifier<MethodDefinition> identifier, Term context)
+    {
+        auto method = Decode::Read(session, identifier);
+        return { identifier,
+                 context,
+                 identifier,
+                 context,
+                 method.GetFlags().Is(MethodFlag::ABSTRACT) ? State::ABSTRACT : State::CONCRETE };
+    }
+
+    bool Match(Entry const& left, Entry const& right)
+    {
+        return Matches(
+            ReferenceOf(session, left.contract, left.contractContext),
+            ReferenceOf(session, right.contract, right.contractContext)
+        );
+    }
+
+    static void Bind(Entry& target, Entry const& provider)
+    {
+        target.method         = provider.method;
+        target.genericContext = provider.genericContext;
+        target.state          = provider.state;
+    }
+
+    void Merge(MethodTable const& parent, TypeEnvironment::Extension const* extension)
+    {
+        Decode::OffsetSequence<MethodDefinition> extensionMethods;
+        if (extension) {
+            auto definition = Decode::Read(session, extension->definition);
+            extensionMethods = Decode::Resolve(session, definition.GetVirtualMethods());
+        }
+        for (auto const& source : parent.Sections()) {
+            Section* targetSection = [this, source]() -> Section* {
+                for (auto& s : sections) {
+                    if (s.type == source.declaringType) {
+                        return &s;
+                    }
+                }
+                return nullptr;
+            }();
+            if (targetSection == nullptr) {
+                auto size = source.methods.Size();
+                Utils::Span<Entry> methods = arena.Copy(source.methods);
+                sections.PushBack({ source.declaringType, source.isNominal, methods });
+
+                for (auto identifier : extensionMethods) {
+                    auto provider = MakeEntry(identifier, extension->context);
+                    for (auto& target : methods) {
+                        if (Match(target, provider)) {
+                            Bind(target, provider);
+                        }
+                    }
+                }
+            } else {
+                ASSERT(targetSection->methods.Size() == source.methods.Size());
+                for (size_t index = 0; index < source.methods.Size(); ++index) {
+                    auto incoming  = source.methods[index];
+                    auto& target   = targetSection->methods[index];
+                    for (auto identifier : extensionMethods) {
+                        auto provider = MakeEntry(identifier, extension->context);
+                        if (Match(incoming, provider)) {
+                            Bind(incoming, provider);
+                        }
+                    }
+                    if (target.state == State::ABSTRACT) {
+                        Bind(target, incoming);
+                    } else if (incoming.state != State::ABSTRACT && !SameBody(target, incoming)) {
+                        target.state = State::COLLISION;
+                    }
+                }
+            }
+        }
+    }
+
+    MethodTable const* Finish(Term type)
+    {
+        auto definition = Decode::Read(session, ExtractTypeDefIdentifier(type));
+        bool nominal = !definition.GetFlags().Is(TypeKind::INTERFACE);
+        Utils::Vector<Entry> ownMethods;
+        for (auto identifier : Decode::Resolve(session, definition.GetVirtualMethods())) {
+            auto provider   = MakeEntry(identifier, type);
+            bool overridden = false;
+            for (auto& section : sections) {
+                for (auto& target : section.methods) {
+                    if (Match(target, provider)) {
+                        Bind(target, provider);
+                        overridden |= (section.isNominal == nominal);
+                    }
+                }
+            }
+            if (!overridden) {
+                ownMethods.PushBack(provider);
+            }
+        }
+        Section own { type, nominal, arena.Copy(Utils::Span<Entry const>(ownMethods)) };
+        sections.PushBack(std::move(own));
+        for (auto const& section : sections) {
+            for (auto const& entry : section.methods) {
+                if (entry.state == State::COLLISION) {
+                    auto contract = ReferenceOf(session, entry.contract, entry.contractContext);
+                    LOGS_ERROR(
+                        Log::mt, session, "Unresolved inherited contract collision for {}.{}{} in {}",
+                        section.type, contract.name, contract.signature, type
+                    );
+                    return nullptr;
+                }
+            }
+        }
+        for (auto const& nominal : sections) {
+            if (!nominal.isNominal) {
+                continue;
+            }
+            for (auto const& provider : nominal.methods) {
+                if (provider.state != State::CONCRETE) {
+                    continue;
+                }
+                for (auto& section : sections) {
+                    if (section.isNominal) {
+                        continue;
+                    }
+                    for (auto& target : section.methods) {
+                        if (Match(target, provider)) {
+                            Bind(target, provider);
+                        }
+                    }
+                }
+            }
+        }
+        Utils::Vector<Entry> defaults;
+        for (auto const& section : sections) {
+            if (section.isNominal) {
+                continue;
+            }
+            for (auto const& entry : section.methods) {
+                if (entry.state == State::CONCRETE) {
+                    defaults.PushBack(entry);
+                }
+            }
+        }
+        for (auto& section : sections) {
+            for (auto& target : section.methods) {
+                if (target.state != State::ABSTRACT) {
+                    continue;
+                }
+                Entry const* selected = nullptr;
+                for (auto const& provider : defaults) {
+                    if (!Match(target, provider)) {
+                        continue;
+                    }
+                    if (selected && !SameBody(*selected, provider)) {
+                        auto contract = ReferenceOf(session, target.contract, target.contractContext);
+                        LOGS_ERROR(
+                            Log::mt, session,
+                            "Conflicting interface implementations for {}.{}{} in {} (method {} in {} and method {} in {})",
+                            section.type, contract.name, contract.signature, type,
+                            selected->method, selected->genericContext, provider.method, provider.genericContext
+                        );
+                        return nullptr;
+                    }
+                    selected = &provider;
+                }
+                if (selected) {
+                    Bind(target, *selected);
+                }
+            }
+        }
+
+        size_t entryCount = 0;
+        size_t sectionCount = 0;
+        for (auto& s : sections) {
+            sectionCount += 1;
+            entryCount += s.methods.Size();
+        }
+
+        Utils::Span<Entry> entries = { (Entry*) arena.Allocate(entryCount * sizeof(Entry), alignof(Entry)), entryCount };
+        Utils::Span<MethodTable::Section> built = { (MethodTable::Section*) arena.Allocate(sectionCount * sizeof(MethodTable::Section), alignof(MethodTable::Section)), sectionCount };
+
+        int entryIdx = 0;
+        int nominalCount = 0;
+
+        IteratePartitioned(sections, [&](Section const& section, int builtIdx) {
+            int start = entryIdx;
+            for (auto entry : section.methods) {
+                entries[entryIdx++] = entry;
+            }
+
+            Utils::Span<Entry> methods = { entries.Data() + start, section.methods.Size() };
+            built[builtIdx] = { section.type, methods, section.isNominal, start, static_cast<int>(builtIdx) };
+
+            if (section.isNominal) {
+                ++nominalCount;
+            }
+        });
+        auto* table    = environment.arena.New<MethodTable>();
+        table->entries = entries;
+        table->sections   = built;
+        table->classCount = nominalCount;
+        return table;
+    }
+};
+
+MethodTable const* TypeEnvironment::Build(Node* node)
+{
+    using BuildState = Node::BuildState;
+    if (node->buildState == BuildState::FINISHED) {
+        return node->table;
+    }
+    if (node->buildState == BuildState::BUILDING) {
+        LOGS_ERROR(Log::mt, session, "Cyclic method table dependency at {}", node->type);
+        return nullptr;
+    }
+    node->buildState = BuildState::BUILDING;
+    MethodTableBuilder builder { *this, session, {}, session.Allocator() };
+
+    for (auto kind : { EdgeKind::SUPERCLASS, EdgeKind::SUPERINTERFACE, EdgeKind::EXTEND_INTERFACE }) {
+        for (auto* edge = node->edges; edge; edge = edge->next) {
+            if (edge->kind != kind) {
+                continue;
+            }
+            auto* parent = Build(edge->supertype);
+            if (!parent) {
+                node->buildState = BuildState::FINISHED;
+                return nullptr;
+            }
+            builder.Merge(*parent, edge->extension);
+        }
+    }
+    if (node->type.GetKind() == TermKind::NIL) {
+        node->table = arena.New<MethodTable>();
+    } else if (HasTypeDefinition(node->type)) {
+        node->table = builder.Finish(node->type);
+    }
+    node->buildState = BuildState::FINISHED;
+    return node->table;
+}
+
+MethodTable const* TypeEnvironment::GetMethodTable(Term type)
+{
+    if (type.GetKind() == TermKind::UNDEFINED) {
+        return nullptr;
+    }
+    Complete(type);
+    return Build(Intern(type));
+}
+
+static Stream::Descripted stream(Stream::cerr, "[MT] ");
+Logging::Logger Log::mt(&stream, Logging::Level::ERROR);
 } // namespace Engine

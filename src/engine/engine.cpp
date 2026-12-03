@@ -36,7 +36,6 @@ public:
     )
         : files(std::move(files)),
           rafs(std::move(rafs)),
-          mtManager(MethodTableManager::NewInstance()),
           typeInfoManager(TypeInfoManager::NewInstance()),
           dependencies(std::move(deps)),
           foreignLibs(std::move(foreignLibs))
@@ -51,7 +50,6 @@ public:
     Utils::Vector<std::unique_ptr<IO::RandomAccessFile>> rafs;
 
     Interpretation::FunctionHandleManager fuhManager;
-    std::unique_ptr<MethodTableManager> mtManager;
     TermManager termManager;
     StaticsManager staticsManager;
     std::unique_ptr<TypeInfoManager> typeInfoManager;
@@ -431,9 +429,13 @@ using EngineImpl = Engine::Engine::Impl;
 
 namespace Engine {
 
-MethodTableManager& MethodTableManager::Of(Engine& engine) { return *EngineImpl::Of(engine).mtManager; }
-
-MethodTableManager& MethodTableManager::Of(Session& session) { return MethodTableManager::Of(session.GetEngine()); }
+TypeEnvironment& TypeEnvironment::Of(Session& session)
+{
+    if (!session.typeEnvironment) {
+        session.typeEnvironment = std::make_unique<TypeEnvironment>(session);
+    }
+    return *session.typeEnvironment;
+}
 
 TermManager& TermManager::Of(Engine& engine) { return EngineImpl::Of(engine).termManager; }
 

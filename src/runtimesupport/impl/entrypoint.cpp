@@ -113,6 +113,11 @@ static CbcStatus LoadEngine()
 
     loader.Build();
 
+    {
+        Engine::Session session(Engine::GetEngineInstance());
+        RTSupport::InitBuiltinTypeInfos(session);
+    }
+
     RTSupport::Log::rt.Log(Logging::Level::INFO, [](Stream::Output& out) { out << "end engine init" << Stream::endl; });
 
     g_Loaded = true;
@@ -590,8 +595,6 @@ CBC_EXPORT int interpreter_bridge_init(
     Asm::engine_newarray_function         = g_CJNativeInterfaceInstance.arrayAlloc;
     Asm::engine_stack_grow_stub           = g_CJNativeInterfaceInstance.stackGrowStub;
     Asm::engine_i2n_stub                  = g_CJNativeInterfaceInstance.i2nStub;
-
-    RTSupport::InitBuiltinTypeInfos();
 
     g_BridgeInitialized = true;
     return 0;
