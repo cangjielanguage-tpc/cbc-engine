@@ -625,6 +625,11 @@ CFI_LABEL .Lthunk_op_I2ICall
   bl    perform_2i_call
   b     .Lrestart_interpretation
 
+.macro restore_tls // spoils volatile registers!
+  bl    get_tls
+  mov   TLS_REG, x0
+.endm
+
 // expects: (ECTYPE_REG: ectype, TLS_REG: th, x0: target)
 // preserved: ECTYPE_REG, x29
 // TLS_REG can be changed after context-switch
@@ -640,6 +645,7 @@ CFI_LABEL .Lthunk_op_I2ICall
   str   x0, [ECTYPE_REG, #(ECTYPE_IREGS_OFFSET + ECTYPE_REG_SIZE)]
   str   d0, [ECTYPE_REG, #(ECTYPE_FREGS_OFFSET)]
 
+  restore_tls
   b     .Lrestart_interpretation
 .endm
 
@@ -669,6 +675,7 @@ CFI_LABEL .Lengine_i2n_call
   ldr   x10, [x10, PageOff(engine_i2n_stub)]
   blr   x10  // call I2N adapter
 
+  restore_tls
   b     .Lrestart_interpretation
 
 .balign 16
@@ -676,11 +683,6 @@ CFI_LABEL get_tls
   adrp  x10, Page(engine_tls_function)
   ldr   x10, [x10, PageOff(engine_tls_function)]
   br    x10
-
-.macro restore_tls // spoils volatile registers!
-  bl    get_tls
-  mov   TLS_REG, x0
-.endm
 
 .balign 16
 // expects: (ECTYPE_REG: ectype, TLS_REG: th, x0: mask)
