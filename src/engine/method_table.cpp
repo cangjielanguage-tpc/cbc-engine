@@ -4,6 +4,7 @@
 #include "engine/image/flags.h"
 #include "engine/resolving_output.h"
 #include "engine/terms.h"
+#include "runtimesupport/typeinfo_factory.h"
 #include "utils/assertion.h"
 #include "utils/ostream.h"
 #include "utils/span.h"
@@ -289,6 +290,8 @@ struct MethodTableBuilder {
     using Entry = MethodTable::Entry;
     using State = MethodTable::SlotState;
 
+    enum class ProviderPriority { INTERFACE_DEFAULT, AOT_IMPORT, IMPLEMENTATION };
+
     struct Section {
         Term type;
         bool isNominal;
@@ -304,6 +307,20 @@ struct MethodTableBuilder {
     bool SameBody(Entry const& left, Entry const& right)
     {
         return left.method == right.method && left.genericContext == right.genericContext;
+    }
+
+    ProviderPriority ImplementationPriority(Entry const& entry)
+    {
+        if (HasTypeDefinition(entry.genericContext) &&
+            Decode::Read(session, ExtractTypeDefIdentifier(entry.genericContext)).GetFlags().Is(TypeKind::INTERFACE)) {
+            // An interface default may have replaced the original contract in a parent table.
+            return ProviderPriority::INTERFACE_DEFAULT;
+        }
+        // CBC images can contain both a body and an imported AOT declaration for the same slot.
+        if (RTSupport::UsesCbcOnlyTypeInfo() && Decode::Read(session, entry.method).GetFlags().Is(MethodFlag::AOT)) {
+            return ProviderPriority::AOT_IMPORT;
+        }
+        return ProviderPriority::IMPLEMENTATION;
     }
 
     Entry MakeEntry(Identifier<MethodDefinition> identifier, Term context)
@@ -373,8 +390,15 @@ struct MethodTableBuilder {
                     }
                     if (target.state == State::ABSTRACT) {
                         Bind(target, incoming);
-                    } else if (incoming.state != State::ABSTRACT && !SameBody(target, incoming)) {
-                        target.state = State::COLLISION;
+                    } else if (target.state == State::CONCRETE && incoming.state == State::CONCRETE &&
+                               !SameBody(target, incoming)) {
+                        auto currentPriority = ImplementationPriority(target);
+                        auto incomingPriority = ImplementationPriority(incoming);
+                        if (incomingPriority > currentPriority) {
+                            Bind(target, incoming);
+                        } else if (incomingPriority == currentPriority) {
+                            target.state = State::COLLISION;
+                        }
                     }
                 }
             }
