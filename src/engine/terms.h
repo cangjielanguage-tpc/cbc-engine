@@ -273,7 +273,6 @@ public:
     virtual Term SubstituteFuncTv(uint8_t typeVar)  = 0;
 
     Session& session;
-    int depth = 0;
 };
 
 /// Routine that substitutes class type variables with corresponding subterms provided as array.
@@ -291,19 +290,9 @@ private:
     size_t size;
 };
 
-/// Routine that substitutes type variables in the
-/// TODO: handle function type vars
-class MethodSignatureSubstitution : public Substitution {
-public:
-    MethodSignatureSubstitution(Session& session, Term term);
-    MethodSignatureSubstitution(Session& session, Utils::Span<Term const> terms);
-
-    Term SubstituteClassTv(uint8_t typeVar) override;
-    Term SubstituteFuncTv(uint8_t typeVar) override;
-
-private:
-    ClassSubstitution sub;
-};
+/// Instantiate signature components, applying ABI boxing based on the original
+/// declaration's variable-size types. Function type variables remain symbolic.
+Term InstantiateABISignature(Session& session, Term signature, Term context);
 
 /// Term manager provides utilities for caching (and interning) of global terms,
 /// and responsible for resolution of term identifiers.

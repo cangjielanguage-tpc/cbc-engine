@@ -15,9 +15,8 @@ using namespace Image;
 static MethodTable::Reference ReferenceOf(Session& session, Identifier<MethodDefinition> method, Term context)
 {
     auto definition = Decode::Read(session, method);
-    MethodSignatureSubstitution substitute(session, context);
-    return { Decode::Read(session, definition.Name()),
-             substitute(TermManager::Resolve(session, definition.Signature())) };
+    auto signature = TermManager::Resolve(session, definition.Signature());
+    return { Decode::Read(session, definition.Name()), InstantiateABISignature(session, signature, context) };
 }
 
 static bool Matches(MethodTable::Reference left, MethodTable::Reference right)

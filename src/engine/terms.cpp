@@ -1109,12 +1109,10 @@ Term Substitution::Substitute(Term term)
         auto flags     = data->flags;
         auto isGeneric = false;
 
-        depth++;
         for (int i = 0; i < length; i++) {
             newData->subterms[i] = Substitute(data->subterms[i]);
             isGeneric            = isGeneric || newData->subterms[i].IsGeneric();
         }
-        depth--;
 
         if (term.GetKind() == TermKind::OPTION) {
             auto id  = ExtractTypeDefIdentifier(term);
@@ -1149,29 +1147,70 @@ Term ClassSubstitution::SubstituteClassTv(uint8_t typeVar)
     return terms[typeVar];
 }
 
-MethodSignatureSubstitution::MethodSignatureSubstitution(Session& session, Term term)
-    : MethodSignatureSubstitution(session, term.data->Subterms())
-{}
-
-MethodSignatureSubstitution::MethodSignatureSubstitution(Session& session, Utils::Span<Term const> terms)
-    : Substitution(session),
-      sub(session, terms)
-{}
-
-Term MethodSignatureSubstitution::SubstituteFuncTv(uint8_t typeVar) { return Term::FuncTypeVariable(typeVar); }
-
-Term MethodSignatureSubstitution::SubstituteClassTv(uint8_t typeVar)
+// Mirrors SignatureType.isVariableSizeType. Reference type arguments do not
+// affect the size of the value itself.
+static bool IsVariableSizeType(Session& session, Term type)
 {
-    auto substituted = sub.SubstituteClassTv(typeVar);
-    if (depth == 1 && !substituted.IsReference()) {
-        // To prevent method resolution ambiguity, outermost type variables which
-        // are substituted as records/primitives must be wrapped as boxes.
-        // depth == 0 -> method signature itself
-        // depth == 1 -> method signature arguments
-        Term subterms[] = { substituted };
-        substituted     = NewTermWithId(session, TagTermId(TermKind::BOX), true, Utils::Span<Term const> { subterms, 1 });
+    if (!type.IsGeneric()) {
+        return false;
     }
-    return substituted;
+    switch (type.GetKind()) {
+        case TermKind::CLASS_TYPE_VAR:
+        case TermKind::FUNC_TYPE_VAR:
+            return true;
+        case TermKind::TUPLE:
+        case TermKind::VARRAY:
+            for (auto component : type.SubTerms()) {
+                if (IsVariableSizeType(session, component)) {
+                    return true;
+                }
+            }
+            return false;
+        case TermKind::OPTION: {
+            auto definition = Decode::Read(session, ExtractTypeDefIdentifier(type));
+            ClassSubstitution substitute(session, type);
+            return IsVariableSizeType(session, substitute(TermManager::Resolve(session, definition.GetEnumType())));
+        }
+        case TermKind::TYPE: {
+            if (type.IsReference()) {
+                return false;
+            }
+            auto definition = Decode::Read(session, ExtractTypeDefIdentifier(type));
+            ClassSubstitution substitute(session, type);
+            for (auto identifier : Decode::Resolve(session, definition.GetInstanceFields())) {
+                auto field = Decode::Read(session, identifier);
+                if (IsVariableSizeType(session, substitute(TermManager::Resolve(session, field.FieldType())))) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        case TermKind::AOT_TYPE:
+            return !type.IsReference() && !type.Flags().isFixedSize;
+        default:
+            return false;
+    }
+}
+
+Term InstantiateABISignature(Session& session, Term signature, Term context)
+{
+    if (!signature.IsGeneric()) {
+        return signature;
+    }
+    ClassSubstitution substitute(session, context);
+    Utils::Vector<Term> components;
+    for (auto original : signature.SubTerms()) {
+        auto component = substitute(original);
+        // Ordinary reference replacements do not need a box. Options and
+        // unresolved type variables retain it, matching compiler instantiation.
+        if (IsVariableSizeType(session, original) &&
+            (!component.IsReference() || component.GetKind() == TermKind::OPTION ||
+             component.GetKind() == TermKind::CLASS_TYPE_VAR || component.GetKind() == TermKind::FUNC_TYPE_VAR)) {
+            component = TermManager::NewTermWithId(session, TagTermId(TermKind::BOX), true, { &component, 1 });
+        }
+        components.PushBack(component);
+    }
+    return TermManager::NewTermWithId(session, signature.GetId(), true, components);
 }
 
 Identifier<Image::TypeDefinition> ExtractTypeDefIdentifier(Term term)
