@@ -152,14 +152,11 @@ private:
             return std::nullopt;
         }
         const auto args = Cbc::RT::B3xi12::Decode(reader);
-        if (args.xi12.imm12 >= bytecode->code.literals->size()) {
-            return std::nullopt;
-        }
 
         const auto callee                = bytecode->code.literals->at(args.xi12.imm12).uintptr;
         auto* calleeFuh                  = reinterpret_cast<Interpretation::DynamicFunctionHandle*>(callee);
         const auto runtimeCallSiteOffset = static_cast<uint32_t>(edge.callSite - bytecodeStart);
-        const auto cbcCallSiteOffset = bytecode->offsetsIndex.FindContainingCbcOffset(runtimeCallSiteOffset);
+        const auto cbcCallSiteOffset     = bytecode->offsetsIndex.FindContainingCbcOffset(runtimeCallSiteOffset);
         if (!cbcCallSiteOffset.has_value()) {
             return std::nullopt;
         }
@@ -284,7 +281,8 @@ private:
                     );
                 } else {
                     out.PrintLn(
-                        "Rebuild failed: function {} bytecode {} version {} was stale or the runtime transformation was rejected",
+                        "Rebuild failed: function {} bytecode {} version {} was stale or the runtime transformation "
+                        "was rejected",
                         ResolveFunctionName(session, *plan.callerFuh),
                         reinterpret_cast<const void*>(plan.expectedBytecode),
                         plan.expectedVersion

@@ -2,7 +2,6 @@
 
 #include "engine/decode/reader.h"
 #include "inlining/runtime_bytecode.h"
-#include "inlining/runtime_frame.h"
 #include "interpreter/function_handle.h"
 #include "utils/ostream.h"
 
@@ -39,9 +38,6 @@ InlineRejectionReason CheckInlineEligibility(
     if (calleeCode.bytecodeSize > MAX_CODE_SIZE) {
         return InlineRejectionReason::TOO_LARGE;
     }
-    if (!HasSupportedInlineFrame(*expectedCalleeBytecode)) {
-        return InlineRejectionReason::STACK_SLOTS;
-    }
     if (!expectedCalleeBytecode->exceptionHandlers || !expectedCalleeBytecode->inlineExceptionRegions.empty()) {
         return InlineRejectionReason::EXCEPTION_REGIONS;
     }
@@ -52,7 +48,7 @@ InlineRejectionReason CheckInlineEligibility(
     if (!IsSupportedBody(calleeCode, instructions)) {
         return InlineRejectionReason::UNSUPPORTED_INSTRUCTION;
     }
-    if (!HasSupportedInlineGC(*expectedCalleeBytecode, instructions)) {
+    if (!HasSupportedInlineGC(*expectedCalleeBytecode)) {
         return InlineRejectionReason::LIVENESS_INFO;
     }
     return InlineRejectionReason::NONE;
@@ -65,8 +61,7 @@ Stream::Output& operator<<(Stream::Output& out, InlineRejectionReason reason)
         case InlineRejectionReason::RECURSION:               return out << "recursion";
         case InlineRejectionReason::MISSING_BYTECODE:        return out << "missing bytecode";
         case InlineRejectionReason::TOO_LARGE:               return out << "callee is too large";
-        case InlineRejectionReason::STACK_SLOTS:             return out << "callee has an unsupported frame layout";
-        case InlineRejectionReason::LIVENESS_INFO:           return out << "callee has unsupported GC or stack pointer maps";
+        case InlineRejectionReason::LIVENESS_INFO:           return out << "callee GC maps use outgoing parameter slots";
         case InlineRejectionReason::EXCEPTION_REGIONS:       return out << "callee has unsupported exception regions";
         case InlineRejectionReason::UNSUPPORTED_ABI:         return out << "callee has unsupported ABI";
         case InlineRejectionReason::UNSUPPORTED_INSTRUCTION: return out << "callee contains an unsupported instruction";

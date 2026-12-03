@@ -24,33 +24,34 @@ InlineFramePlacement PlaceInlineFrame(
 )
 {
     const auto frameShift = layout.staticFrameSize - layout.inlineAreaSize + areaOffset;
-    InlineFramePlacement placement {
-        .frameShift      = frameShift,
-        .gcSlotByteShift = layout.inlineAreaSize - areaOffset - callee.staticFrameSize,
-        .iRegSaveOffsets = {},
-        .fRegSaveOffsets = {},
-        .localsOffset    = static_cast<int32_t>(-static_cast<int64_t>(frameShift) - callee.staticFrameSize),
-        .localsSize      = 0,
-        .clearOnReturn   = dedicated,
-    };
+    std::array<int32_t, IReg::COUNT> iRegSaveOffsets {};
+    std::array<int32_t, FReg::COUNT> fRegSaveOffsets {};
     auto offset = -static_cast<int64_t>(frameShift);
     // Reserve the callee's full save area in trampoline order.
     for (auto regs = callee.savedIRegs; !regs.IsEmpty();) {
         const auto reg  = regs.ExtractReg();
         offset         -= STACK_SLOT_SIZE;
         if ((callerIMask & (1U << reg)) != 0) {
-            placement.iRegSaveOffsets[reg] = static_cast<int32_t>(offset);
+            iRegSaveOffsets[reg] = static_cast<int32_t>(offset);
         }
     }
     for (auto regs = callee.savedFRegs; !regs.IsEmpty();) {
         const auto reg  = regs.ExtractReg();
         offset         -= STACK_SLOT_SIZE;
         if ((callerFMask & (1U << reg)) != 0) {
-            placement.fRegSaveOffsets[reg] = static_cast<int32_t>(offset);
+            fRegSaveOffsets[reg] = static_cast<int32_t>(offset);
         }
     }
-    placement.localsSize = static_cast<uint32_t>(offset - placement.localsOffset);
-    return placement;
+    const auto localsOffset = static_cast<int32_t>(-static_cast<int64_t>(frameShift) - callee.staticFrameSize);
+    return InlineFramePlacement {
+        .frameShift      = frameShift,
+        .gcSlotByteShift = layout.inlineAreaSize - areaOffset - callee.staticFrameSize,
+        .iRegSaveOffsets = iRegSaveOffsets,
+        .fRegSaveOffsets = fRegSaveOffsets,
+        .localsOffset    = localsOffset,
+        .localsSize      = static_cast<uint32_t>(offset - localsOffset),
+        .clearOnReturn   = dedicated,
+    };
 }
 
 } // namespace
@@ -84,18 +85,6 @@ std::optional<ExpandedFrameLayout> ExpandFrame(
     };
 }
 
-bool HasSupportedInlineFrame(const Interpretation::ExecBytecodeInfo& callee)
-{
-    using RegMask = std::bitset<Interpretation::NonVolatileRegs::REGS_MAX_NUM>;
-    const auto saveSize =
-        (RegMask(callee.savedIRegs.Mask()).count() + RegMask(callee.savedFRegs.Mask()).count()) * STACK_SLOT_SIZE;
-    const auto untypedSize = callee.untypedSlotCount * STACK_SLOT_SIZE;
-    const auto staticSize  = callee.staticFrameSize;
-    return staticSize >= saveSize + untypedSize && staticSize % STACK_SLOT_SIZE == 0 &&
-           staticSize <= std::numeric_limits<uint32_t>::max() - (FRAME_ALIGNMENT - 1U) &&
-           callee.frameSize == MathUtils::AlignUp(staticSize, FRAME_ALIGNMENT);
-}
-
 std::optional<InlineFramePlan> PlanInlineFrames(
     const Interpretation::ExecBytecodeInfo& caller, const std::vector<InlineCallSite>& sites
 )
@@ -104,16 +93,16 @@ std::optional<InlineFramePlan> PlanInlineFrames(
     const auto callerFMask     = caller.savedFRegs.Mask();
     auto mergedIMask           = callerIMask;
     auto mergedFMask           = callerFMask;
-    uint32_t sharedAreaSize    = 0;
-    uint32_t dedicatedAreaSize = 0;
+    uint32_t sharedAreaSize = 0;  // static frame size among callees that reuse the shared area.
+    uint32_t dedicatedAreaSize = 0;  // sum of static frame sizes, counted once per dedicated callee version.
     std::unordered_map<const Interpretation::ExecBytecodeInfo*, uint32_t> dedicatedFrameOffsets;
     for (const auto& site : sites) {
         const auto* callee = site.expectedCalleeBytecode;
-        if (callee == nullptr || !HasSupportedInlineFrame(*callee)) {
+        if (callee == nullptr) {
             return std::nullopt;
         }
         if (!callee->gcInfo.positionalInfo.Empty() && !callee->gcInfo.refOffsets.Empty()) {
-            // Frame-wide roots cannot share storage with a different layout.
+            // Frame-wide roots cannot overlap a different layout.
             if (dedicatedFrameOffsets.try_emplace(callee, dedicatedAreaSize).second) {
                 if (callee->staticFrameSize > std::numeric_limits<uint32_t>::max() - dedicatedAreaSize) {
                     return std::nullopt;
@@ -127,6 +116,7 @@ std::optional<InlineFramePlan> PlanInlineFrames(
         mergedFMask |= callee->savedFRegs.Mask();
     }
 
+    // Grow the caller frame for inline storage and newly saved registers.
     if (sharedAreaSize > std::numeric_limits<uint32_t>::max() - dedicatedAreaSize) {
         return std::nullopt;
     }
@@ -135,12 +125,14 @@ std::optional<InlineFramePlan> PlanInlineFrames(
         (RegMask(mergedIMask ^ callerIMask).count() + RegMask(mergedFMask ^ callerFMask).count()) * STACK_SLOT_SIZE;
     const auto requiredAreaSize = dedicatedAreaSize + sharedAreaSize;
     const auto layout           = ExpandFrame(caller, requiredAreaSize, addedSaveSize);
+    // The lowest used inline slot must fit in a signed frame-relative offset.
     if (!layout.has_value() ||
-        -static_cast<int64_t>(caller.staticFrameSize) - layout->callerSlotShift - requiredAreaSize <
+        -(static_cast<int64_t>(caller.staticFrameSize) + layout->callerSlotShift + requiredAreaSize) <
             std::numeric_limits<int32_t>::min()) {
         return std::nullopt;
     }
 
+    // Keep placements in call-site order. The shared area follows the dedicated areas.
     InlineFramePlan plan { .layout = *layout, .savedIMask = mergedIMask, .savedFMask = mergedFMask };
     plan.placements.reserve(sites.size());
     for (const auto& site : sites) {
@@ -151,13 +143,13 @@ std::optional<InlineFramePlan> PlanInlineFrames(
             *layout, *site.expectedCalleeBytecode, areaOffset, callerIMask, callerFMask, hasDedicatedFrame
         ));
     }
+    // Rebase frame-wide GC roots to the bottom of the expanded static frame.
     for (const auto& [callee, areaOffset] : dedicatedFrameOffsets) {
         const auto shift = layout->inlineAreaSize - areaOffset - callee->staticFrameSize;
         for (auto offset : callee->gcInfo.refOffsets) {
             plan.inlineRefOffsets.PushBack(shift + offset);
         }
     }
-    std::sort(plan.inlineRefOffsets.begin(), plan.inlineRefOffsets.end());
     return plan;
 }
 
