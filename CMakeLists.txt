@@ -254,11 +254,11 @@ include(CheckIPOSupported)
 check_ipo_supported(RESULT ipo_supported OUTPUT ipo_error)
 if(ipo_supported)
   set(CMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE ON)
-elseif(ANDROID AND CMAKE_BUILD_TYPE STREQUAL "Release")
-  message(FATAL_ERROR "Android Release requires IPO: ${ipo_error}")
+elseif(CMAKE_EXECUTABLE_FORMAT STREQUAL "ELF" AND CMAKE_BUILD_TYPE STREQUAL "Release")
+  message(FATAL_ERROR "ELF Release requires IPO: ${ipo_error}")
 endif()
 
-if(NOT APPLE)
+if(CMAKE_EXECUTABLE_FORMAT STREQUAL "ELF")
   add_compile_options("$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:CXX>>:-ffunction-sections;-fdata-sections>")
 endif()
 
@@ -315,7 +315,7 @@ target_link_libraries(cbcengine PRIVATE
   ${CMAKE_DL_LIBS}
 )
 
-if(ANDROID AND CMAKE_BUILD_TYPE STREQUAL "Release" AND NOT INT_SYMS)
+if(CMAKE_EXECUTABLE_FORMAT STREQUAL "ELF" AND CMAKE_BUILD_TYPE STREQUAL "Release" AND NOT INT_SYMS)
   set_target_properties(cbcengine PROPERTIES
     CXX_VISIBILITY_PRESET hidden
     VISIBILITY_INLINES_HIDDEN ON)
@@ -336,19 +336,28 @@ if(ANDROID AND CMAKE_BUILD_TYPE STREQUAL "Release" AND NOT INT_SYMS)
   target_link_options(cbcengine PRIVATE "LINKER:--version-script=${export_map_path}")
 endif()
 
+if(CMAKE_EXECUTABLE_FORMAT STREQUAL "ELF")
+  target_link_options(cbcengine PRIVATE
+    "$<$<CONFIG:Release>:-Wl,-Map,${CMAKE_CURRENT_BINARY_DIR}/libcbcengine.map>")
+  if(CMAKE_BUILD_TYPE STREQUAL "Release")
+    if(ANDROID)
+      set(elf_package_arch "${ANDROID_ABI}")
+    else()
+      set(elf_package_arch "${CMAKE_SYSTEM_PROCESSOR}")
+    endif()
+    set(elf_package_dir "${CMAKE_CURRENT_BINARY_DIR}/package/${elf_package_arch}")
+    add_custom_command(TARGET cbcengine POST_BUILD
+      COMMAND ${CMAKE_COMMAND} -E make_directory "${elf_package_dir}"
+      COMMAND "${CMAKE_STRIP}" --strip-unneeded -o "${elf_package_dir}/libcbcengine.so" "$<TARGET_FILE:cbcengine>"
+      BYPRODUCTS "${elf_package_dir}/libcbcengine.so"
+      VERBATIM)
+  endif()
+endif()
+
 if(ANDROID)
   target_link_options(cbcengine PRIVATE
     "LINKER:-z,max-page-size=16384"
-    "$<$<CONFIG:Release>:-Wl,--pack-dyn-relocs=android>"
-    "$<$<CONFIG:Release>:-Wl,-Map,${CMAKE_CURRENT_BINARY_DIR}/libcbcengine.map>")
-  if(CMAKE_BUILD_TYPE STREQUAL "Release")
-    set(android_package_dir "${CMAKE_CURRENT_BINARY_DIR}/package/${ANDROID_ABI}")
-    add_custom_command(TARGET cbcengine POST_BUILD
-      COMMAND ${CMAKE_COMMAND} -E make_directory "${android_package_dir}"
-      COMMAND "${CMAKE_STRIP}" --strip-unneeded -o "${android_package_dir}/libcbcengine.so" "$<TARGET_FILE:cbcengine>"
-      BYPRODUCTS "${android_package_dir}/libcbcengine.so"
-      VERBATIM)
-  endif()
+    "$<$<CONFIG:Release>:-Wl,--pack-dyn-relocs=android>")
 endif()
 
 option(STATIC_HELPER "Resolve cbcengine helper symbols from the application" OFF)
@@ -359,14 +368,14 @@ if(STATIC_HELPER)
   target_compile_definitions(cbcengine PRIVATE STATIC_HELPER)
 endif()
 
-if(NOT APPLE)
+if(CMAKE_EXECUTABLE_FORMAT STREQUAL "ELF")
   target_link_options(cbcengine PRIVATE
     "-Wl,-z,noexecstack"
     "-Wl,-z,relro"
     "-Wl,-z,now"
     "$<$<CONFIG:Release>:LINKER:--gc-sections>"
   )
-else()
+elseif(APPLE)
   target_link_options(cbcengine PRIVATE "$<$<CONFIG:Release>:LINKER:-dead_strip>")
   # rt_syms.cpp dlopens "@rpath/libcbcengine-helper.dylib"; libcbcengine.dylib
   # needs its own rpath or dyld fails with "no LC_RPATH's found"
