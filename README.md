@@ -65,6 +65,24 @@ Applications using a `cbcengine` built with `--static-helper` must link the
 matching static helper archive and retain and export its symbols from the
 executable.
 
+## Compiled logging
+
+`--log-level=OFF|FATAL|ERROR|WARN|INFO|DEBUG|TRACE` selects the maximum
+compiled level (CMake: `CBC_ENGINE_LOG_LEVEL`, default `TRACE`). Runtime
+`cbc.log.*` options can further restrict it but cannot restore removed calls.
+Disabled macros discard messages, callback captures and session expressions
+without evaluating them. `LOG_X` accepts either a format string and arguments
+or a synchronous callback taking `Stream::Output&`; `LOGS_X` supplies a
+`Stream::ResolvingOutput&`. Callback bodies control their own newlines.
+Fatal assertions and explicit bytecode LOG instructions remain independent.
+
+Add `--no-isa-formatting` (CMake: `CBC_ENGINE_ENABLE_ISA_FORMATTING=OFF`)
+to exclude `formater_rt.cpp`, `isa_disasm.cpp`, the disassembler executable,
+bytecode dumps and the `cbc.dasm` runtime option entirely. This option is
+independent of compiled logging levels. Execution tests remain enabled;
+disassembly-only checks require formatting. General type-name and assertion
+formatting remain available.
+
 ## How to run tests
 
 Build project for the native target with additional `--run-tests` option:

@@ -619,8 +619,10 @@ TEST(EmitTest, Bcc64_FarBranch)
     ASSERT_EQ(code.literals->size(), 1u);
     EXPECT_EQ(code.literals->at(0).i64, 2100);
 
+#if CBC_ENGINE_ENABLE_ISA_FORMATTING
     std::string prefix = "0x000: bcc.64 eq IR1 IR2 2100\n";
     EXPECT_EQ(LogCode(code).substr(0, prefix.size()), prefix);
+#endif
 }
 
 TEST(EmitTest, BccImm64_Variants)
@@ -661,8 +663,10 @@ TEST(EmitTest, BccImm64_Variants)
         ASSERT_EQ(code.literals->size(), 1u);
         EXPECT_EQ(code.literals->at(0).i64, 2100);
 
+#if CBC_ENGINE_ENABLE_ISA_FORMATTING
         std::string prefix = "0x000: bcc.64 lt IR1 5 2100\n";
         EXPECT_EQ(LogCode(code).substr(0, prefix.size()), prefix);
+#endif
     }
 }
 
@@ -682,8 +686,10 @@ TEST(EmitTest, BccImm_BothLiteral)
         ASSERT_EQ(code.literals->size(), 2u);
         // Value literal (131072) resolved first in the text, then the offset
         // literal (2100); the rest of the code is padding `ret`s.
+#if CBC_ENGINE_ENABLE_ISA_FORMATTING
         std::string prefix = "0x000: bcc.32 ne IR1 131072 2100\n";
         EXPECT_EQ(LogCode(code).substr(0, prefix.size()), prefix);
+#endif
     }
     {
         Emitter e; // literal offset + literal value -> BCCL64L
@@ -697,8 +703,10 @@ TEST(EmitTest, BccImm_BothLiteral)
         LimitedHeap<8192> h;
         auto code = e.Build(h);
         ASSERT_EQ(code.literals->size(), 2u);
+#if CBC_ENGINE_ENABLE_ISA_FORMATTING
         std::string prefix = "0x000: bcc.64 lt IR1 131072 2100\n";
         EXPECT_EQ(LogCode(code).substr(0, prefix.size()), prefix);
+#endif
     }
 }
 
@@ -727,7 +735,9 @@ TEST(EmitTest, SSC)
         e.Ret();
 
         auto code = e.Build(heap);
+#if CBC_ENGINE_ENABLE_ISA_FORMATTING
         Cbc::RT::Log(code, Stream::Disasm::rt);
+#endif
 
         auto res = Interpret(code, U64(4), U64(3));
         EXPECT_EQ(res.u32, test.expected);
@@ -762,7 +772,9 @@ TEST(EmitTest, FSSC32)
         e.Ret();
 
         auto code = e.Build(heap);
+#if CBC_ENGINE_ENABLE_ISA_FORMATTING
         Cbc::RT::Log(code, Stream::Disasm::rt);
+#endif
 
         auto res = InterpretFPRes(code, F32(test.l), F32(test.r));
         EXPECT_EQ(res.u32, test.expected);
@@ -797,7 +809,9 @@ TEST(EmitTest, FSSC64)
         e.Ret();
 
         auto code = e.Build(heap);
+#if CBC_ENGINE_ENABLE_ISA_FORMATTING
         Cbc::RT::Log(code, Stream::Disasm::rt);
+#endif
 
         auto res = InterpretFPRes(code, F64(test.l), F64(test.r));
         EXPECT_EQ(res.u32, test.expected);
@@ -835,7 +849,9 @@ TEST(EmitTest, SSCI32)
         e.Ret();
 
         auto code = e.Build(heap);
+#if CBC_ENGINE_ENABLE_ISA_FORMATTING
         Cbc::RT::Log(code, Stream::Disasm::rt);
+#endif
 
         auto res = Interpret(code, U64(0), U64(0xffff));
         EXPECT_EQ(res.u32, test.expected);
@@ -884,7 +900,9 @@ static void testBFX(bool signExtend)
         e.Ret();
 
         auto code = e.Build(heap);
+#if CBC_ENGINE_ENABLE_ISA_FORMATTING
         Cbc::RT::Log(code, Stream::Disasm::rt);
+#endif
 
         auto res = Interpret(code, U64(0xBAADF00DL), U64(test.value));
         EXPECT_EQ(res.u64, expected);
@@ -911,6 +929,7 @@ std::string CastPairName(CastType::Code from, CastType::Code to)
 TEST(EmitTest, Cast_IntToInt)
 {
     heap.Reset();
+
     struct Case {
         CastType::Code from;
         CastType::Code to;
@@ -944,6 +963,7 @@ TEST(EmitTest, Cast_IntToInt)
 TEST(EmitTest, Cast_IntToFloat)
 {
     heap.Reset();
+
     struct Case {
         CastType::Code from;
         CastType::Code to;
@@ -978,6 +998,7 @@ TEST(EmitTest, Cast_IntToFloat)
 TEST(EmitTest, Cast_FloatToInt)
 {
     heap.Reset();
+
     struct Case {
         CastType::Code from;
         CastType::Code to;
@@ -1018,6 +1039,7 @@ TEST(EmitTest, Cast_FloatToInt)
 TEST(EmitTest, Cast_FloatToFloat)
 {
     heap.Reset();
+
     struct Case {
         CastType::Code from;
         CastType::Code to;
@@ -1063,6 +1085,7 @@ TEST(EmitTest, Cast_FloatToFloat)
 TEST(EmitTest, CheckedCast_IntToInt)
 {
     heap.Reset();
+
     struct Case {
         CastType::Code from;
         CastType::Code to;
@@ -1141,6 +1164,7 @@ TEST(EmitTest, CheckedCast_IntToInt)
 TEST(EmitTest, CheckedCast_FloatToInt)
 {
     heap.Reset();
+
     struct Case {
         CastType::Code from;
         CastType::Code to;

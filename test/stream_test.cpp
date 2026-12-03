@@ -10,6 +10,21 @@
 
 #include "utils/ostream.h"
 
+TEST(Stream, PrintingStylesProduceEquivalentOutput)
+{
+    Stream::StringBuffer printfBuffer;
+    Stream::StringBuffer templateBuffer;
+    Stream::StringBuffer streamBuffer;
+    unsigned identifier = 7;
+    double value        = 1.25;
+    const char* name    = "sample";
+    printfBuffer.PrintFmtLn("id=%u value=%f name=%s", identifier, value, name);
+    templateBuffer.PrintLn("id={} value={} name={}", identifier, value, name);
+    streamBuffer << "id=" << identifier << " value=" << value << " name=" << name << Stream::endl;
+    EXPECT_EQ(printfBuffer.ToString(), templateBuffer.ToString());
+    EXPECT_EQ(printfBuffer.ToString(), streamBuffer.ToString());
+}
+
 TEST(Stream, string)
 {
     Stream::StringBuffer buf;
@@ -83,8 +98,10 @@ TEST(Stream, descripted_pipes)
     buf[n] = 0;
     close(in);
 
-    auto expected = std::string("[desc] abc 12\n"
-                                "[desc] cba 23\n");
+    auto expected = std::string(
+        "[desc] abc 12\n"
+        "[desc] cba 23\n"
+    );
 
     ASSERT_EQ(expected.size(), n);
     ASSERT_EQ(expected, buf);
@@ -218,7 +235,7 @@ TEST(Stream, ostream_floats)
 TEST(Stream, ostream_pointers)
 {
     Stream::StringBuffer buf;
-    int value = 0;
+    int value     = 0;
     const void* p = &value;
     buf << p;
     std::string viaVoid = buf.ToString();

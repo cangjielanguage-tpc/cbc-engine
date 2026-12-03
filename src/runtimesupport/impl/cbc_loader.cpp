@@ -25,7 +25,7 @@ struct DirectoryCloser {
 
 static void LogCbcDirectoryScan(std::string const& message)
 {
-    Log::rt.Log(Logging::Level::TRACE, [&message](Stream::Output& out) { out << message << Stream::endl; });
+    LOG_TRACE(Log::rt, [&message](Stream::Output& out) { out << message << Stream::endl; });
 }
 
 static bool IsSameFile(struct stat const& lhs, struct stat const& rhs)

@@ -139,7 +139,7 @@ Interpretation::Thunk engine_interpretation_loop(
 #define NEXT_COND(successful) goto* MAIN_TABLE[(successful) ? reader.PeekOpcode() : 0]
     Interpretation::Interpreter interpreter(ectype, frame, handle, literals);
     Decoder::ByteReader reader = reader0;
-#ifdef NDEBUG
+#if defined(NDEBUG) || !CBC_ENGINE_ENABLE_ISA_FORMATTING || CBC_ENGINE_LOG_LEVEL < 6
     #define JUMP                                                                                                       \
         reader.Advance(delta);                                                                                         \
         NEXT;
@@ -201,7 +201,7 @@ Interpretation::Thunk engine_interpretation_loop(
 #define CBC_RT_LABEL(opc, encoding, fmt) &&opc,
     static void* MAIN_TABLE[] = { CBC_RT_OPCODES(CBC_RT_LABEL) };
 
-#ifdef NDEBUG
+#if defined(NDEBUG) || !CBC_ENGINE_ENABLE_ISA_FORMATTING || CBC_ENGINE_LOG_LEVEL < 6
     // Fake use keeps decode-only locals (e.g. `args`) from tripping -Wunused-variable.
     #define LOG_INSTR (void)args;
     #define SET_LABEL(instr_name) (void)(instr_name)
@@ -211,16 +211,15 @@ Interpretation::Thunk engine_interpretation_loop(
     // [int] (stack depth) < (bc pos): instruction
     #define LOG_INSTR                                                                                                  \
         if (ectype->funcCtr > Log::skipThreshold) {                                                                    \
-            Log::interpretation.Log(Logging::TRACE, [&](Stream::Output& logger) {                                      \
+            LOG_TRACE(Log::interpretation, [&](Stream::Output& logger) {                                               \
                 logger.PrintFmt("#0x%lx < 0x%03lx: ", frame.start, pos - start);                                       \
                 pos = reader.Cursor();                                                                                 \
                 Cbc::RT::Log(literals, logger, args);                                                                  \
             });                                                                                                        \
         };
     // TODO: add ectype ptr as ID of thread.
-    auto start   = reader.Start();
-    auto pos     = reader.Cursor();
-    auto& logger = Log::interpretation.Stream(Logging::Level::TRACE);
+    auto start = reader.Start();
+    auto pos   = reader.Cursor();
     __attribute__((used)) static volatile const char* label;
 #endif
 
@@ -1779,21 +1778,23 @@ ATOMIC_STORE: {
 
 void engine_log_int_start(DynamicFunctionHandle* handle, Ectype* ectype)
 {
-    auto& logger = Log::interpretation.Stream(Logging::Level::DEBUG);
-    auto id      = handle->methodDef.GetFileId().id;
-    auto offs    = handle->methodDef.GetOffset().value;
-    logger.PrintFmt("Started interpretation of %p (%u,%u) %ld", handle, id, offs, ectype->funcCtr);
-    logger.NewLine();
+    LOG_DEBUG(Log::interpretation, [&](Stream::Output& logger) {
+        auto id   = handle->methodDef.GetFileId().id;
+        auto offs = handle->methodDef.GetOffset().value;
+        logger.PrintFmt("Started interpretation of %p (%u,%u) %ld", handle, id, offs, ectype->funcCtr);
+        logger.NewLine();
+    });
 }
 
 void engine_log_int_end(DynamicFunctionHandle* handle, Ectype* ectype)
 {
-    auto& logger = Log::interpretation.Stream(Logging::Level::DEBUG);
-    auto id      = handle->methodDef.GetFileId().id;
-    auto offs    = handle->methodDef.GetOffset().value;
-    logger.PrintFmt("Stopped interpretation of %p (%u,%u)", handle, id, offs);
-    logger.NewLine();
-    logger.Flush();
+    LOG_DEBUG(Log::interpretation, [&](Stream::Output& logger) {
+        auto id   = handle->methodDef.GetFileId().id;
+        auto offs = handle->methodDef.GetOffset().value;
+        logger.PrintFmt("Stopped interpretation of %p (%u,%u)", handle, id, offs);
+        logger.NewLine();
+        logger.Flush();
+    });
 }
 }
 

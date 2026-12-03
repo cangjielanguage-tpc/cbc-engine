@@ -74,8 +74,12 @@ TEST_F(Float16EmitTest, Float16ImmediateAndRounding)
     e.Ret();
     auto code = e.Build(heap);
     EXPECT_EQ(Value::F16Bits(InterpretFPRes(code, U64(0), U64(0))), 0);
+#if CBC_ENGINE_ENABLE_ISA_FORMATTING
     EXPECT_NE(Cbc::Emitter::LogCode(code).find("fadd.16 FR0 FR0 FR1"), std::string::npos);
+#endif
+#if CBC_ENGINE_ENABLE_ISA_FORMATTING
     EXPECT_NE(Cbc::Emitter::LogCode(code).find("fmovi.16 FR0 bits=0x6800"), std::string::npos);
+#endif
 }
 
 TEST_F(Float16EmitTest, UnaryMath)
@@ -258,10 +262,12 @@ TEST(Float16, SerializedEncodingAndDisassembly)
     static_assert(Opcode::Float16 == 174 && Opcode::FMov16 == 175 && Opcode::FMov16i == 176);
     static_assert(Opcode::Bcc16 == 177 && Opcode::Scc16 == 178 && Opcode::FMathUnary16 == 179);
     static_assert(LoadAccessKind::LD_F16 == 9 && StoreAccessKind::ST_F16 == 8);
+#if CBC_ENGINE_ENABLE_ISA_FORMATTING
     uint8_t bytes[] { 176, 2, 0x55, 0xfd, 71, 0x92 };
     Stream::StringBuffer stream;
     RawDisasm(stream, bytes, bytes + sizeof(bytes));
     EXPECT_EQ(stream.ToString(), "0: fmovi.16 FR2 bits=64853\n4: fret.W16 FR2\n");
+#endif
 }
 
 TEST_F(Float16EmitTest, CheckedHalfCastsThrow)

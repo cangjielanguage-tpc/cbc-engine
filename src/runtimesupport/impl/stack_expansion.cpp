@@ -43,9 +43,7 @@ static std::pair<const GCPositionalInfo*, const StackPtrsPositionalInfo*> FindPo
     // Stack pointer maps are sparse: no entry means that the state point has no
     // pointers into the stack. GC info, however, is required at every state point.
     if (!gcPosInfo) {
-        RTSupport::Log::gc.Log(Logging::Level::ERROR, [&](Stream::Output& out) {
-            out.PrintFmtLn("gc info not found (pos=%lu)", pos);
-        });
+        LOG_ERROR(RTSupport::Log::gc, [&](Stream::Output& out) { out.PrintFmtLn("gc info not found (pos=%lu)", pos); });
     }
 
     return std::pair(gcPosInfo, stackPtrsPosInfo);
@@ -66,15 +64,15 @@ void VisitFrameRootsForStackPtrs(
         return;
     }
 
-    auto regTable = reinterpret_cast<GCSupport::RegistersTable*>(state);
-    auto fuh      = *reinterpret_cast<DynamicFunctionHandle**>((uint8_t*)frameDesc.fp - FUH_SLOT_OFFSET);
-    auto bc       = NOTNULL(fuh->bytecode.load());
+    auto regTable       = reinterpret_cast<GCSupport::RegistersTable*>(state);
+    auto fuh            = *reinterpret_cast<DynamicFunctionHandle**>((uint8_t*)frameDesc.fp - FUH_SLOT_OFFSET);
+    auto bc             = NOTNULL(fuh->bytecode.load());
     auto slotsStartAddr = ((uint8_t*)frameDesc.fp) - LOCAL_SLOTS_OFFSET;
 
     auto stackBottom              = slotsStartAddr - bc->frameSize;
     auto stackBottomWithoutParams = slotsStartAddr - bc->staticFrameSize;
 
-    RTSupport::Log::gc.Log(Logging::Level::INFO, [&](Stream::Output& out) {
+    LOG_INFO(RTSupport::Log::gc, [&](Stream::Output& out) {
         out.PrintFmtLn(
             "start visiting frame for stack ptrs adjusting (fuh=%p, ip=%p, fp=%p)", fuh, frameDesc.ip, frameDesc.fp
         );
@@ -94,7 +92,7 @@ void VisitFrameRootsForStackPtrs(
         // Detected frame is in which prologue stack check happens.
         // There are no stack ptr maps for prologue, find roots by abi and signature info.
 
-        RTSupport::Log::gc.Log(Logging::Level::TRACE, [&](Stream::Output& out) {
+        LOG_TRACE(RTSupport::Log::gc, [&](Stream::Output& out) {
             out.PrintFmtLn("found top frame (ip=%p, fp=%p)", frameDesc.ip, frameDesc.fp);
         });
 
@@ -110,7 +108,7 @@ void VisitFrameRootsForStackPtrs(
         }
 
         auto abiInfo = bc->abiInfo;
-        RTSupport::Log::gc.Log(Logging::Level::WARN, [&](Stream::Output& out) {
+        LOG_WARN(RTSupport::Log::gc, [&](Stream::Output& out) {
             out.PrintFmtLn("rec args: %x, %p", abiInfo.stackPtrParams, fuh);
             out.PrintFmtLn("derived pairs: %x", abiInfo.derivedPairs);
         });

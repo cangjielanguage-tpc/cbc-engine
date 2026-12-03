@@ -72,7 +72,10 @@ public:
     inline void Put(IReg reg, Value::Primitive primitive)
     {
 #ifndef NDEBUG
-        Log::interpretation.Log(LogLevel(), [&](Stream::Output& out) {
+        LOG_TRACE(Log::interpretation, [&](Stream::Output& out) {
+            if (funcCtr <= Log::skipThreshold) {
+                return;
+            }
             out << reg.ToStr() << " <- " << primitive.u64 << Stream::endl;
         });
 #endif
@@ -83,7 +86,10 @@ public:
     inline void Put(IReg reg, Value::Reference reference)
     {
 #ifndef NDEBUG
-        Log::interpretation.Log(LogLevel(), [&](Stream::Output& out) {
+        LOG_TRACE(Log::interpretation, [&](Stream::Output& out) {
+            if (funcCtr <= Log::skipThreshold) {
+                return;
+            }
             out.PrintFmt("%s <- %p", reg.ToStr().data(), reference.value);
             out.NewLine();
         });
@@ -95,7 +101,10 @@ public:
     inline void Put(FReg reg, Value::Primitive primitive)
     {
 #ifndef NDEBUG
-        Log::interpretation.Log(LogLevel(), [&](Stream::Output& out) {
+        LOG_TRACE(Log::interpretation, [&](Stream::Output& out) {
+            if (funcCtr <= Log::skipThreshold) {
+                return;
+            }
             out << reg.ToStr() << " <- " << primitive.f64 << Stream::endl;
         });
 #endif
@@ -122,9 +131,6 @@ public:
 
     int64_t funcCtr { 0 };
     uint32_t magic = MAGIC_WORD;
-
-private:
-    Logging::Level LogLevel() { return funcCtr > Log::skipThreshold ? Logging::Level::TRACE : Logging::Level::BLOCK; }
 };
 
 class EctypeInvariants {

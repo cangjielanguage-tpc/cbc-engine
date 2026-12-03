@@ -204,9 +204,11 @@ Stream::Output& operator<<(Stream::Output& stream, Hex num);
 extern FileOutput cout;
 extern Output& cerr;
 
+#if CBC_ENGINE_ENABLE_ISA_FORMATTING
 namespace Disasm {
 extern Descripted isa;
 extern Descripted rt;
 } // namespace Disasm
+#endif
 
 }; // namespace Stream

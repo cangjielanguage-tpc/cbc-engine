@@ -699,8 +699,10 @@ TEST(EmitTest, AddressSymbolsAndStaticAccess)
     // LOAD_ADDR prints the load access kind correctly; the U16L operand prints
     // the literal-table address (STORE_ADDR is checked in
     // Disasm_StoreAddrPrintsStoreAccessKind).
+#if CBC_ENGINE_ENABLE_ISA_FORMATTING
     std::string prefix = "0x000: ld.addr.64 IR1 0x";
     EXPECT_EQ(LogCode(code).substr(0, prefix.size()), prefix);
+#endif
 }
 
 TEST(EmitTest, Disasm_StoreAddrPrintsStoreAccessKind)

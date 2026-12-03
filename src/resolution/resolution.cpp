@@ -180,7 +180,7 @@ struct ResolverProxy {
         auto linkageName = Decode::Read(resolver, data.linkangeName);
         auto location    = resolver.session.GetEngine().Dependencies().At(fileId).FindSymbol(linkageName);
         if (!location) {
-            log.Log(Logging::Level::FATAL, [linkageName](Stream::Output& stream) {
+            LOG_FATAL(log, [linkageName](Stream::Output& stream) {
                 stream << "not found location of static field: " << linkageName << Stream::endl;
             });
             return std::nullopt;
@@ -231,8 +231,9 @@ struct ResolverProxy {
         return UnpackFieldReference<Field>(
             resolver,
             ref,
-            [](Term refTypeTerm, ResolvedSimpleFieldRef ref, Resolver& resolver
-            ) -> std::optional<typename Field::Content> {
+            [](Term refTypeTerm,
+               ResolvedSimpleFieldRef ref,
+               Resolver& resolver) -> std::optional<typename Field::Content> {
                 auto refType   = resolver.Wrap(ref.refType);
                 auto fieldType = resolver.Wrap(ref.fieldType);
                 auto name      = std::get<std::string_view>(ref.nameOrIdx);
@@ -289,17 +290,19 @@ struct ResolverProxy {
 
                             auto fieldDefIdentOpt = Decode::Find(resolver, typeDef.GetFields(), name);
                             if (!fieldDefIdentOpt.has_value()) {
-                                log.Stream(Logging::Level::ERROR)
-                                    << "Field definition search failed " << ref.GetRawIndex() << Stream::endl;
+                                LOG_ERROR(log, [&](Stream::Output& out) {
+                                    out << "Field definition search failed " << ref.GetRawIndex() << Stream::endl;
+                                });
                                 return std::nullopt;
                             }
 
                             auto fieldDef        = Decode::Read(resolver, fieldDefIdentOpt.value());
                             auto actualFieldType = TermManager::Resolve(resolver, fieldDef.FieldType());
                             if (ref.fieldType != actualFieldType) {
-                                log.Stream(Logging::Level::ERROR)
-                                    << "Field type mismatch expected:  " << ref.fieldType.GetName(resolver.session)
-                                    << ", actual: " << actualFieldType.GetName(resolver.session) << Stream::endl;
+                                LOG_ERROR(log, [&](Stream::Output& out) {
+                                    out << "Field type mismatch expected:  " << ref.fieldType.GetName(resolver.session)
+                                        << ", actual: " << actualFieldType.GetName(resolver.session) << Stream::endl;
+                                });
                                 return std::nullopt;
                             }
 
@@ -331,8 +334,9 @@ struct ResolverProxy {
         return UnpackFieldReference<InstanceField>(
             resolver,
             ref,
-            [](Term refTypeTerm, ResolvedSimpleFieldRef ref, Resolver& resolver
-            ) -> std::optional<InstanceField::Content> {
+            [](Term refTypeTerm,
+               ResolvedSimpleFieldRef ref,
+               Resolver& resolver) -> std::optional<InstanceField::Content> {
                 auto fieldIdx = std::get<uint32_t>(ref.nameOrIdx);
                 TermKind kind = refTypeTerm.GetKind();
                 switch (kind) {
@@ -340,7 +344,9 @@ struct ResolverProxy {
                     case TermKind::VARRAY:
                     case TermKind::TUPLE:
                     case TermKind::PACKED_TUPLE_HACK: {
-                        return ResolveIndexedElement(resolver, resolver.Wrap(refTypeTerm), resolver.Wrap(ref.refType), fieldIdx);
+                        return ResolveIndexedElement(
+                            resolver, resolver.Wrap(refTypeTerm), resolver.Wrap(ref.refType), fieldIdx
+                        );
                     }
                     default: {
                         LOG_ERROR(log, "Invalid kind in const index reference: {}", (uint8_t)kind);
@@ -514,7 +520,7 @@ struct ResolverProxy {
         auto ident = RefIdentifier<Image::MethodReference>(index, resolver.method.GetFileId());
         auto ref   = ResolveReference(resolver, resolver.termManager, ident);
 
-        log.Log(Logging::Level::INFO, [&](Stream::Output& stream) {
+        LOG_INFO(log, [&](Stream::Output& stream) {
             Stream::ResolvingOutput out(resolver, stream);
             out << "Resolving method: " << ref.refType << "." << ref.name << ref.signature << Stream::endl;
         });
@@ -678,7 +684,7 @@ struct ResolverProxy {
         auto funcPtr     = resolver.session.GetEngine().Dependencies().At(fileId).FindSymbol(linkageName);
 
         if (!funcPtr) {
-            log.Log(Logging::Level::FATAL, [linkageName](Stream::Output& stream) {
+            LOG_FATAL(log, [linkageName](Stream::Output& stream) {
                 stream << "not found function: " << linkageName << Stream::endl;
             });
             return std::nullopt;
@@ -688,8 +694,8 @@ struct ResolverProxy {
 
         /// FIXME: choose proper adapter based on signature (abi)
         DirectCall::CallData callData = DirectCall::Compiled {
-            .funcPtr    = reinterpret_cast<uintptr_t>(funcPtr),
-            .isForeign  = false,
+            .funcPtr   = reinterpret_cast<uintptr_t>(funcPtr),
+            .isForeign = false,
         };
 
         auto refType = resolver.Wrap(ref.refType);
@@ -750,8 +756,8 @@ struct ResolverProxy {
         if (auto* staticFuh = std::get_if<Interpretation::StaticFunctionHandle*>(&fuh)) {
             auto fuh                  = *staticFuh;
             DirectCall::CallData data = DirectCall::Compiled {
-                .funcPtr    = reinterpret_cast<uintptr_t>(fuh->function),
-                .isForeign  = defFlags.Is(Image::MethodFlag::FOREIGN),
+                .funcPtr   = reinterpret_cast<uintptr_t>(fuh->function),
+                .isForeign = defFlags.Is(Image::MethodFlag::FOREIGN),
             };
             return DirectCall::Content { refType, ref.name, std::move(methodSig), data };
         } else {
@@ -761,7 +767,9 @@ struct ResolverProxy {
         }
     }
 
-    static std::optional<InstanceField::Content> ResolveIndexedElement(Resolver& resolver, Type refType, Type origRefType, uint32_t idx)
+    static std::optional<InstanceField::Content> ResolveIndexedElement(
+        Resolver& resolver, Type refType, Type origRefType, uint32_t idx
+    )
     {
         auto term = refType.term;
         switch (term.GetKind()) {
@@ -771,7 +779,7 @@ struct ResolverProxy {
                 if (!elemSize.has_value()) {
                     return std::nullopt;
                 }
-                auto offset = RTSupport::MetaInfo::ArrayBodyOffset() + (idx) * elemSize.value();
+                auto offset    = RTSupport::MetaInfo::ArrayBodyOffset() + (idx)*elemSize.value();
                 auto fieldType = Type(elemTerm, resolver);
                 return InstanceField::Content {
                     .refType   = refType,
@@ -889,14 +897,12 @@ std::optional<StaticField> Resolver::Query(Index<StaticField> id)
 std::optional<Type> Resolver::QueryElement(Type refType)
 {
     auto term = refType.term;
-    switch (term.GetKind())
-    {
-    case TermKind::VARRAY:
-    case TermKind::CANGJIE_ARRAY: {
-        return Type(term.Subterm(0), this);
-    }
-    default:
-        FATAL("Unexpected kind %d", term.GetKind());
+    switch (term.GetKind()) {
+        case TermKind::VARRAY:
+        case TermKind::CANGJIE_ARRAY: {
+            return Type(term.Subterm(0), this);
+        }
+        default: FATAL("Unexpected kind %d", term.GetKind());
     }
     return std::nullopt;
 }

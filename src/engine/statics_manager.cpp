@@ -54,8 +54,8 @@ uintptr_t StaticFieldsBundle::GetLocation(Session& session, TypeIdent typeIdent,
     auto typeDef  = Decode::Read(session, typeIdent);
     auto fieldDef = Decode::Read(session, fieldIdent);
 
-    auto flm                 = FieldLayoutManager::New(session);
-    auto targetKind          = ComputeSlotKind(session, *flm, fieldDef);
+    auto flm        = FieldLayoutManager::New(session);
+    auto targetKind = ComputeSlotKind(session, *flm, fieldDef);
 
     uint32_t fieldIdx = 0;
     for (auto fieldId : Decode::AllEntries(session, typeDef.GetFields())) {
@@ -106,10 +106,10 @@ void StaticFieldsBundle::VisitRefLocations(Utils::Function<void(RefLocation*)> a
 
 StaticFieldsBundle StaticsManager::CreateBundle(Session& session, TypeIdent typeIdent)
 {
-    uint32_t refFieldsNum    = 0;
-    uint32_t primFieldsNum   = 0;
+    uint32_t refFieldsNum  = 0;
+    uint32_t primFieldsNum = 0;
 
-    RTSupport::Log::gc.Log(Logging::Level::DEBUG, [&](Stream::Output& out0) {
+    LOG_DEBUG(RTSupport::Log::gc, [&](Stream::Output& out0) {
         Stream::ResolvingOutput out(session, out0);
         out << "Start building sfb for " << Stream::Detailed(typeIdent) << Stream::endl;
     });
@@ -135,15 +135,15 @@ StaticFieldsBundle StaticsManager::CreateBundle(Session& session, TypeIdent type
             case REFERENCE: refFieldsNum++; break;
             case PRIMITIVE: primFieldsNum++; break;
             case RECORD:    {
-                auto fterm    = TermManager::Resolve(session, field.FieldType());
-                auto size     = flm->GetFlatSize(fterm);
+                auto fterm       = TermManager::Resolve(session, field.FieldType());
+                auto size        = flm->GetFlatSize(fterm);
                 auto alignedSize = MathUtils::AlignUp(size.value(), RECORD_ALIGNMENT); // FIXME: size can be absent
                 auto offset      = recordsSize;
                 recordOffsets.PushBack(offset);
                 flm->FillRefOffsets(fterm, refOffsetInRecords, offset);
                 recordsSize += alignedSize;
 
-                RTSupport::Log::gc.Log(Logging::Level::DEBUG, [&](Stream::Output& out0) {
+                LOG_DEBUG(RTSupport::Log::gc, [&](Stream::Output& out0) {
                     Stream::ResolvingOutput out(session, out0);
                     out << "record field " << fterm << ". size: " << *size << ". offset: " << offset << Stream::endl;
                 });
@@ -154,7 +154,7 @@ StaticFieldsBundle StaticsManager::CreateBundle(Session& session, TypeIdent type
 
     size_t totalSize = primFieldsNum * 8 + refFieldsNum * 8 + recordsSize;
 
-    std::unique_ptr<char[]> memory = std::make_unique<char[]>(totalSize);
+    std::unique_ptr<char[]> memory         = std::make_unique<char[]>(totalSize);
     std::unique_ptr<uint32_t[]> recOffsets = std::make_unique<uint32_t[]>(recordOffsets.Size());
     std::unique_ptr<uint32_t[]> refOffsets = std::make_unique<uint32_t[]>(refOffsetInRecords.Size());
 
@@ -176,7 +176,7 @@ StaticFieldsBundle StaticsManager::CreateBundle(Session& session, TypeIdent type
         refOffsets[i] = refOffsetInRecords[i];
     }
 
-    RTSupport::Log::gc.Log(Logging::Level::DEBUG, [&](Stream::Output& out0) {
+    LOG_DEBUG(RTSupport::Log::gc, [&](Stream::Output& out0) {
         Stream::ResolvingOutput out(session, out0);
         out << "Built sfb for " << Stream::Detailed(typeIdent) << Stream::endl;
         out << "Primitives " << primitives << ". Count = " << primFieldsNum << Stream::endl;
@@ -185,7 +185,14 @@ StaticFieldsBundle StaticsManager::CreateBundle(Session& session, TypeIdent type
     });
 
     return StaticFieldsBundle(
-        refs, primitives, records, std::move(memory), std::move(recOffsets), std::move(refOffsets), refFieldsNum, refOffsetInRecords.Size()
+        refs,
+        primitives,
+        records,
+        std::move(memory),
+        std::move(recOffsets),
+        std::move(refOffsets),
+        refFieldsNum,
+        refOffsetInRecords.Size()
     );
 }
 
@@ -203,9 +210,7 @@ uintptr_t StaticsManager::GetLocation(Session& session, TypeIdent typeIdent, Fie
     return it->second.GetLocation(session, typeIdent, fieldIdent);
 }
 
-void StaticsManager::VisitRefLocations(
-    Utils::Function<void(RefLocation*)> untypedSlotsVisitor
-) const
+void StaticsManager::VisitRefLocations(Utils::Function<void(RefLocation*)> untypedSlotsVisitor) const
 {
     std::lock_guard guard(lock);
 

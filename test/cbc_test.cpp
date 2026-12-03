@@ -27,7 +27,9 @@ static LimitedHeap<16384> heap;
 
 static void DoSetUp()
 {
+#if CBC_ENGINE_ENABLE_ISA_FORMATTING
     Cbc::EnableRawDisasm();
+#endif
     InitializeMockInterpreter();
     heap.Reset();
 }
@@ -36,7 +38,9 @@ class CbcTest : public testing::Test {
     void SetUp() override
     {
         Interpretation::Log::preparation.SetLogLevel(Logging::Level::TRACE);
+#if CBC_ENGINE_ENABLE_ISA_FORMATTING
         Cbc::EnableRawDisasm();
+#endif
         InitializeMockInterpreter();
         heap.Reset();
     }

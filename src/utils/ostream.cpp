@@ -65,8 +65,10 @@ FileOutput cerrOutput(stderr);
 #endif
 
 Output& cerr = cerrOutput;
+#if CBC_ENGINE_ENABLE_ISA_FORMATTING
 Descripted Disasm::isa(cerr, "[dis-isa] ");
 Descripted Disasm::rt(cerr, "[dis-rt] ");
+#endif
 
 void Output::Flush() const {}
 

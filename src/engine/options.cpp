@@ -32,7 +32,9 @@ constexpr Option options[] = {
     { "cbc.log.init", &RTSupport::Log::init, &SetLogLevelValue },
     { "cbc.log.typeinfo", &RTSupport::Log::typeinfo, &SetLogLevelValue },
     { "cbc.log.all", nullptr, &SetAllLogLevels },
+#if CBC_ENGINE_ENABLE_ISA_FORMATTING
     { "cbc.dasm", &Cbc::g_IsRawDisasmEnabled, &SetBoolValue },
+#endif
     { "cbc.path", &g_cbcPath, &SetStringValue },
     { "cbc.main", &g_mainCbc, &SetStringValue },
     { "cbc.skip.n.int", &Interpretation::Log::skipThreshold, &SetIntValue },
@@ -46,7 +48,5 @@ namespace Engine {
 Options::Table* g_tables;
 
 OPTIONS_CONSTRUCTOR
-static void Init() {
-    Options::AddTable(&g_tables, &g_table);
-}
-}
+static void Init() { Options::AddTable(&g_tables, &g_table); }
+} // namespace Engine

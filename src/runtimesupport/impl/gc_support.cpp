@@ -1,8 +1,8 @@
 #include "gc_support.h"
 
 #include "asm_export.h"
-#include "cbc/frame.h"
 #include "asm_trampolines.h"
+#include "cbc/frame.h"
 #include "cjnative.h"
 #include "engine/statics_manager.h"
 #include "interpreter/ectype.h"
@@ -49,7 +49,7 @@ void IterateFramesWithState(
         return;
     }
 
-    RTSupport::Log::gc.Log(Logging::Level::INFO, [&](Output& out) {
+    LOG_INFO(RTSupport::Log::gc, [&](Output& out) {
         out.PrintFmtLn("start scanning frames, thread spec data = %p", threadSpecificData);
     });
 
@@ -60,7 +60,7 @@ void IterateFramesWithState(
 
     callback(state, ctx);
 
-    RTSupport::Log::gc.Log(Logging::Level::INFO, [&](Output& out) {
+    LOG_INFO(RTSupport::Log::gc, [&](Output& out) {
         out.PrintFmtLn("end scanning frames, thread spec data = %p", threadSpecificData);
     });
 }
@@ -94,7 +94,7 @@ void VisitGCFrameRoots(
     }
 
     if (!positionalInfo) {
-        RTSupport::Log::gc.Log(Logging::Level::ERROR, [&](Output& out) {
+        LOG_ERROR(RTSupport::Log::gc, [&](Output& out) {
             out.PrintFmtLn(
                 "cannot find info for position (fuh=%p, ip=%p, fp=%p, pos=%p)",
                 fuh,
@@ -112,7 +112,7 @@ void VisitGCFrameRoots(
     auto stackBottomWithoutParams = slotsStartAddr - bc->staticFrameSize;
     auto stackBottom              = slotsStartAddr - bc->frameSize;
 
-    RTSupport::Log::gc.Log(Logging::Level::INFO, [&](Output& out) {
+    LOG_INFO(RTSupport::Log::gc, [&](Output& out) {
         out.PrintFmtLn(
             "start visiting frame (fuh=%p, ip=%p, fp=%p, pos=%p, slots_addr=%p)",
             fuh,
@@ -140,13 +140,13 @@ void VisitGCFrameRoots(
 
     for (auto& refSlotNum : NOTNULL(positionalInfo)->untypedRefSlots) {
         auto refLocation = reinterpret_cast<Placeholder>(stackBottomWithoutParams + refSlotNum * STACK_SLOT_SIZE);
-        RTSupport::Log::gc.Log(Logging::Level::TRACE, [&](Output& out) { out << refSlotNum << ": "; });
+        LOG_TRACE(RTSupport::Log::gc, [&](Output& out) { out << refSlotNum << ": "; });
         VisitRoot(rootVisitor, refLocation);
     }
 
     for (auto& paramSlot : NOTNULL(positionalInfo)->paramRefSlots) {
         auto refLocation = reinterpret_cast<Placeholder>(stackBottom + STACK_SLOT_SIZE * paramSlot);
-        RTSupport::Log::gc.Log(Logging::Level::TRACE, [&](Output& out) { out << paramSlot << " (param ref): "; });
+        LOG_TRACE(RTSupport::Log::gc, [&](Output& out) { out << paramSlot << " (param ref): "; });
         VisitRoot(rootVisitor, refLocation);
     }
 
@@ -158,7 +158,7 @@ void VisitGCFrameRoots(
 
     auto aliveRegsMap = std::bitset<ECTYPE_IREGS_COUNT>(NOTNULL(positionalInfo)->regMask);
     {
-        RTSupport::Log::gc.Log(Logging::Level::TRACE, [&](Output& out) {
+        LOG_TRACE(RTSupport::Log::gc, [&](Output& out) {
             out << "visit alive regs, alive regs: " << aliveRegsMap.to_string().c_str() << endl;
         });
 
@@ -168,7 +168,7 @@ void VisitGCFrameRoots(
 
     auto savedRegsMap = bc->savedIRegs;
     {
-        RTSupport::Log::gc.Log(Logging::Level::TRACE, [&](Output& out) {
+        LOG_TRACE(RTSupport::Log::gc, [&](Output& out) {
             auto regs     = savedRegsMap;
             uint16_t mask = 0;
             while (!regs.IsEmpty()) {

@@ -60,7 +60,9 @@ TEST_F(MemoryAccess, TestAlloc2)
     e.Ret();
 
     auto code = e.Build(heap);
+#if CBC_ENGINE_ENABLE_ISA_FORMATTING
     Cbc::RT::Log(code, Stream::Disasm::rt);
+#endif
 
     auto res = Interpret(code, U64(77), U64(91));
     EXPECT_EQ(res.u64, 77 + 91);
@@ -247,7 +249,9 @@ TEST_F(MemoryAccess, LinkedStack)
     e.Ret();
 
     auto code = e.Build(heap);
+#if CBC_ENGINE_ENABLE_ISA_FORMATTING
     Cbc::RT::Log(code, Stream::Disasm::rt);
+#endif
 
     auto res = Interpret(code, U64(77), U64(91));
     EXPECT_EQ(res.u32, 1 + 2 + 3 + 4 + 5);

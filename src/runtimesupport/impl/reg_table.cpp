@@ -16,9 +16,7 @@ void RegistersTable::VisitAliveRegs(
 {
     for (uint32_t regN = 0; regN < IReg::COUNT; regN++) {
         if (aliveRegsMap.test(regN)) {
-            RTSupport::Log::gc.Log(Logging::Level::TRACE, [&](Stream::Output& out) {
-                out << IReg::From(regN).CStr() << ": ";
-            });
+            LOG_TRACE(RTSupport::Log::gc, [&](Stream::Output& out) { out << IReg::From(regN).CStr() << ": "; });
             visitor(regLocationMap[regN]);
         }
     }

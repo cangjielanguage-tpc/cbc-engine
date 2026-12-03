@@ -30,12 +30,15 @@ class EmitTest : public testing::Test {
 namespace Cbc {
 namespace Emitter {
 
+#if CBC_ENGINE_ENABLE_ISA_FORMATTING
 inline std::string LogCode(const Interpretation::Code& code)
 {
     Stream::StringBuffer stream;
     RT::Log(code, stream);
     return stream.ToString();
 }
+
+#endif
 
 inline std::string Hex(uint64_t v)
 {
@@ -72,6 +75,7 @@ inline Decoder::ByteReader MakeReader(const Interpretation::Code& code)
     return Decoder::ByteReader(code.bytecode, code.bytecode, code.bytecode + code.bytecodeSize);
 }
 
+#if CBC_ENGINE_ENABLE_ISA_FORMATTING
 // Asserts the disassembly of a code object line by line, e.g.:
 //   CHECK_DISASM(code,
 //       "0x000: add.32 IR1 IR1 IR2",
@@ -89,6 +93,9 @@ inline testing::AssertionResult CheckDisasm(const Interpretation::Code& code, Li
 }
 
 #define CHECK_DISASM(...) EXPECT_TRUE(CheckDisasm(__VA_ARGS__))
+#else
+#define CHECK_DISASM(code, ...) (void)(code)
+#endif
 
 inline void ExpectResult(const Interpretation::Value::Primitive& res, Format::Width width, int64_t expected)
 {

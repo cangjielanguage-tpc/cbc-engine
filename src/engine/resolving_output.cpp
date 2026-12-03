@@ -118,7 +118,9 @@ ResolvingOutput& ResolvingOutput::operator<<(Full<Image::MethodDefinition> full)
 {
     auto& md      = full.value;
     auto& out     = *this;
+#if CBC_ENGINE_ENABLE_ISA_FORMATTING
     auto resolver = Resolution::Resolver(session, md.GetIdentifier());
+#endif
     auto name     = Detailed(md.Name());
     out << name << Detailed(md.Signature()) << " ";
 
@@ -137,7 +139,9 @@ ResolvingOutput& ResolvingOutput::operator<<(Full<Image::MethodDefinition> full)
             auto printCode = [&]() {
                 auto code = Decode::Read(session, md.FileId(), codeOpt->GetOffset());
                 out << code;
+#if CBC_ENGINE_ENABLE_ISA_FORMATTING
                 Cbc::Disasm(ResolvingOutput::out, code, &resolver);
+#endif
             };
             Region("code", printCode);
         }

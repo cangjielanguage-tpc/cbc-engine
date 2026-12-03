@@ -55,13 +55,17 @@ static void MockNewObj(Ectype* ectype, ThreadHandle th, TypeInfo type)
 static Type g_lastImplicitThrow = Type::Successful;
 
 constexpr auto STACK_ARG_SLOT_COUNT = 100;
+
 static void DoInterpretationLoop(
-    Ectype* ectype, Frame frame, ThreadHandle th, LiteralTable* literals, Decoder::ByteReader& reader,
+    Ectype* ectype,
+    Frame frame,
+    ThreadHandle th,
+    LiteralTable* literals,
+    Decoder::ByteReader& reader,
     uintptr_t frameBot
 )
 {
-    Log::interpretation.Stream(Logging::Level::DEBUG).PrintFmt("Started interpration of mock method");
-    Log::interpretation.Stream(Logging::Level::DEBUG).NewLine();
+    LOG_DEBUG(Log::interpretation, "Started interpration of mock method");
     while (true) {
         auto thunk = InterpretationLoop(ectype, frame, th, literals, reader, frameBot);
         if (thunk.op == ThunkOp::None) {
@@ -79,8 +83,7 @@ static void DoInterpretationLoop(
             default: FATAL("Unhandled mock thunk op");
         }
     }
-    Log::interpretation.Stream(Logging::Level::DEBUG).PrintFmt("Stopped interpration of mock method");
-    Log::interpretation.Stream(Logging::Level::DEBUG).NewLine();
+    LOG_DEBUG(Log::interpretation, "Stopped interpration of mock method");
 }
 
 static void DoInterpretationLoop(
@@ -288,7 +291,7 @@ void InitializeMockInterpreter()
 {
     using namespace Interpretation;
     InterfaceDispatchMock() = {};
-    auto i2call = reinterpret_cast<Interpretation::I2Call>(&Interpretation::InterpreterI2CallTest);
+    auto i2call             = reinterpret_cast<Interpretation::I2Call>(&Interpretation::InterpreterI2CallTest);
 }
 
 namespace RTSupport {

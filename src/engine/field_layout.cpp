@@ -24,7 +24,8 @@ namespace Engine {
 
 static std::optional<uint32_t> AlignUp(std::optional<uint32_t> val, uint32_t alignment)
 {
-    if (!val) return val;
+    if (!val)
+        return val;
     return MathUtils::AlignUp(*val, alignment);
 }
 
@@ -45,7 +46,7 @@ struct FLManager : public FieldLayoutManager {
 
     std::optional<FieldLayout> GetLayout(Term term) override
     {
-        Log::fields.Log(Logging::Level::INFO, [&](Stream::Output& out_) {
+        LOG_INFO(Log::fields, [&](Stream::Output& out_) {
             Stream::ResolvingOutput out(session, out_);
             out << "requested field layout for " << term << Stream::endl;
         });
@@ -115,7 +116,7 @@ struct FLManager : public FieldLayoutManager {
             case TK::PACKED_TUPLE_HACK:
             case TK::TYPE:
             case TK::UNION_ENUM:
-            case TK::OPTION:     return GetCbcFlatSize(term);
+            case TK::OPTION:            return GetCbcFlatSize(term);
 
             case TK::AOT_TYPE: return GetAotFlatSize(term);
 
@@ -159,7 +160,7 @@ struct FLManager : public FieldLayoutManager {
             case TermKind::PACKED_TUPLE_HACK:
             case TermKind::OPTION:
             case TermKind::UNION_ENUM:
-            case TermKind::TYPE:       {
+            case TermKind::TYPE:              {
                 auto optlayout = GetLayout(term);
                 if (optlayout.has_value()) {
                     auto layout = *optlayout;
@@ -248,7 +249,7 @@ struct FLManager : public FieldLayoutManager {
             case TermKind::TUPLE:
             case TermKind::PACKED_TUPLE_HACK:
             case TermKind::OPTION:
-            case TermKind::TYPE:   {
+            case TermKind::TYPE:              {
                 ASSERT(!term.IsReference());
                 // Absent offsets must be handled separately.
                 // Here we will just ignore possible errors.
@@ -301,7 +302,9 @@ private:
         uint8_t alignment;
 
         void AddField(
-            Utils::Vector<FieldLayout::Entry>& entries, Term type, std::optional<Identifier<Image::FieldDefinition>> fdef
+            Utils::Vector<FieldLayout::Entry>& entries,
+            Term type,
+            std::optional<Identifier<Image::FieldDefinition>> fdef
         )
         {
             auto offset = AddField(manager->GetFlatSize(type), manager->GetFlatAlignment(type));
@@ -330,7 +333,7 @@ private:
 
     std::optional<FieldLayout> BuildLayout(Term term)
     {
-        Log::fields.Log(Logging::Level::INFO, [&](Stream::Output& out_) {
+        LOG_INFO(Log::fields, [&](Stream::Output& out_) {
             Stream::ResolvingOutput out(session, out_);
             out << "starting to build layout for " << term << Stream::endl;
         });
@@ -367,7 +370,9 @@ private:
                 auto fieldType = term.Subterm(i);
                 auto fieldSize = GetFlatSize(fieldType);
                 auto offset    = acc.AddField(fieldSize, 1);
-                content.fields.EmplaceBack(FieldLayout::Entry { .definition = std::nullopt, .fieldType = fieldType, .offset = offset });
+                content.fields.EmplaceBack(
+                    FieldLayout::Entry { .definition = std::nullopt, .fieldType = fieldType, .offset = offset }
+                );
             }
             ASSERT(acc.alignment == 1);
             content.desc.alignment = 1;
@@ -441,7 +446,7 @@ private:
             FATAL("Unreachable");
         }
 
-        Log::fields.Log(Logging::Level::DEBUG, [&](Stream::Output& out_) {
+        LOG_DEBUG(Log::fields, [&](Stream::Output& out_) {
             Stream::ResolvingOutput out(session, out_);
             if (layout.has_value()) {
                 out << term << " " << *layout << Stream::endl;
@@ -493,8 +498,9 @@ private:
             fieldType      = substitute(fieldType);
 
             auto offset = RTSupport::Execution::GetFieldOffset(*typeInfo, ordinal, false);
-            layout.fields.EmplaceBack(FieldLayout::Entry {
-                .definition = fieldId, .fieldType = fieldType, .offset = offset });
+            layout.fields.EmplaceBack(
+                FieldLayout::Entry { .definition = fieldId, .fieldType = fieldType, .offset = offset }
+            );
             ordinal++;
         }
 

@@ -42,10 +42,7 @@ constexpr Options::Option options[] = {
 
 Options::Table optTable(options);
 
-OPTIONS_CONSTRUCTOR void Init()
-{
-    Options::AddTable(&Engine::g_tables, &optTable);
-}
+OPTIONS_CONSTRUCTOR void Init() { Options::AddTable(&Engine::g_tables, &optTable); }
 
 } // namespace
 } // namespace Options
@@ -54,14 +51,14 @@ namespace RTSupport {
 
 namespace {
 enum {
-    ERR_OK = 0,
-    ERR_RESOLUTION = -1,
+    ERR_OK                   = 0,
+    ERR_RESOLUTION           = -1,
     ERR_METHOD_TABLE_FAILURE = -2,
-    ERR_OOM = -3,
-    ERR_FIELD_LAYOUT_BUILD = -4,
-    ERR_FIELD_GCTIB = -5,
-    ERR_FIELD_TYPE = -6,
-    ERR_VARRAY_TOO_BIG = -7,
+    ERR_OOM                  = -3,
+    ERR_FIELD_LAYOUT_BUILD   = -4,
+    ERR_FIELD_GCTIB          = -5,
+    ERR_FIELD_TYPE           = -6,
+    ERR_VARRAY_TOO_BIG       = -7,
 };
 
 // TypeInfo flags
@@ -101,7 +98,7 @@ struct TypeTemplate {
     uint16_t validInheritNum;
 };
 
-static constexpr void* closureFieldFns[] = { (void*) &closureField, (void*) &closureField };
+static constexpr void* closureFieldFns[] = { (void*)&closureField, (void*)&closureField };
 
 enum {
     TT_CPointer,
@@ -117,14 +114,16 @@ enum {
 // The memory must have RW flags (runtime assigns uuids to each instance), so this array is not `constexpr` or `const`.
 static TypeTemplate templates[TT_COUNT];
 
-__attribute__((constructor)) __attribute__((used))
-static void InitTemplates() {
+__attribute__((constructor)) __attribute__((used)) static void InitTemplates()
+{
     templates[TT_CPointer] = { .name = "CPointer", .type = TYPE_KIND_CPOINTER, .typeArgNum = 1 };
     templates[TT_RawArray] = { .name = "RawArray", .type = TYPE_KIND_RAWARRAY, .typeArgNum = 1 };
-    templates[TT_VArray] = { .name = "VArray", .type = TYPE_KIND_VARRAY };
-    templates[TT_Tuple] = { .name = "Tuple", .type = TYPE_KIND_TUPLE };
-    templates[TT_CFunc] = { .name = "CFunc", .type = TYPE_KIND_CFUNC, .typeArgNum = 1 };
-    templates[TT_Closure] = { .name = "Closure", .type = TYPE_KIND_FUNC, .fieldNum = 2, .typeArgNum = 1, .fieldFns = closureFieldFns };
+    templates[TT_VArray]   = { .name = "VArray", .type = TYPE_KIND_VARRAY };
+    templates[TT_Tuple]    = { .name = "Tuple", .type = TYPE_KIND_TUPLE };
+    templates[TT_CFunc]    = { .name = "CFunc", .type = TYPE_KIND_CFUNC, .typeArgNum = 1 };
+    templates[TT_Closure]  = {
+         .name = "Closure", .type = TYPE_KIND_FUNC, .fieldNum = 2, .typeArgNum = 1, .fieldFns = closureFieldFns
+    };
 }
 
 } // namespace
@@ -201,16 +200,17 @@ struct MethodTableMember {
 
 struct TypeInfoBuilder;
 
-
 static MethodTableMember GetTableMember(
     Engine::Session& session, Image::Identifier<Image::MethodDefinition> methodId, int entryIdx
 );
 
 static std::optional<DYN_GCTib> ConstructGCTib(TypeInfoBuilder& builder, Utils::Vector<uint32_t>& refFieldOffs);
 
-static void LogTypeInfo(Engine::Session& session, Engine::Term targetTerm, DYN_TypeInfo* result, char const* flavor = "(cbc)")
+static void LogTypeInfo(
+    Engine::Session& session, Engine::Term targetTerm, DYN_TypeInfo* result, char const* flavor = "(cbc)"
+)
 {
-    Log::typeinfo.Log(Logging::Level::INFO, [&](Stream::Output& out) {
+    LOG_INFO(Log::typeinfo, [&](Stream::Output& out) {
         Stream::ResolvingOutput stream(session, out);
         stream << "TypeInfo " << flavor << " for " << targetTerm << " @ " << Stream::Hex(result) << ":\n"
                << "\t typeInfoName: " << result->typeInfoName << "\n"
@@ -255,7 +255,7 @@ struct TypeInfoBuilder {
     uint16_t fieldNum = 0;
 
     // holds uint32_t
-    int64_t instanceSize  = -1;
+    int64_t instanceSize = -1;
 
     DYN_GCTib gctib { .raw = GCTIB_SIGN_BIT };
     StdGCTib* longgctib = nullptr;
@@ -317,7 +317,7 @@ struct TypeInfoBuilder {
         auto* mt = Engine::TypeEnvironment::Of(session).GetMethodTable(targetTerm);
 
         if (!mt) {
-            Log::typeinfo.Log(Logging::Level::ERROR, [&](Stream::Output& out) {
+            LOG_ERROR(Log::typeinfo, [&](Stream::Output& out) {
                 Stream::ResolvingOutput stream(session, out);
                 stream << "Failed to build method table for " << targetTerm << Stream::endl;
             });
@@ -430,7 +430,7 @@ struct TypeInfoBuilder {
         auto* mt = Engine::TypeEnvironment::Of(session).GetMethodTable(targetTerm);
 
         if (!mt) {
-            Log::typeinfo.Log(Logging::Level::ERROR, [&](Stream::Output& out) {
+            LOG_ERROR(Log::typeinfo, [&](Stream::Output& out) {
                 Stream::ResolvingOutput stream(session, out);
                 stream << "Failed to build method table for " << targetTerm << Stream::endl;
             });
@@ -443,7 +443,7 @@ struct TypeInfoBuilder {
         // Note, that order of methods is important (first is "generic", second is "instantiated").
         // FIXME: pure generic closure
         auto entryCount = mt->EntryCount();
-        dataMT  = Alloc<Interpretation::FunctionHandle*>(entryCount);
+        dataMT          = Alloc<Interpretation::FunctionHandle*>(entryCount);
         if (!dataMT) {
             errorCode = ERR_OOM;
             return;
@@ -479,14 +479,14 @@ struct TypeInfoBuilder {
         }
 
         if (!hasProperLayout) {
-            Log::typeinfo.Log(Logging::Level::ERROR, [&](Stream::Output& out) {
+            LOG_ERROR(Log::typeinfo, [&](Stream::Output& out) {
                 Stream::ResolvingOutput stream(session, out);
                 stream << "Failed to build field layout for " << targetTerm << Stream::endl;
             });
             errorCode = ERR_FIELD_LAYOUT_BUILD;
             return;
         }
-        auto layout          = *optlayout;
+        auto layout  = *optlayout;
         align        = layout->desc.alignment;
         instanceSize = layout->desc.size.value();
         fieldNum     = layout->fields.Size();
@@ -527,7 +527,7 @@ struct TypeInfoBuilder {
         for (auto& field : layout->fields) {
             auto fieldType = field.fieldType;
             auto optOffs   = *field.offset; // offset can't be invalid if field layout is proper.
-            auto fieldId = idx++;
+            auto fieldId   = idx++;
             if (auto ti = acquireFieldTi(fieldType); ti) {
                 fields[fieldId] = UnpackTypeInfo(*ti);
             } else {
@@ -548,7 +548,7 @@ struct TypeInfoBuilder {
             }
             this->gctib = *gctib;
 
-            Log::typeinfo.Log(Logging::Level::INFO, [&](Stream::Output& out) {
+            LOG_INFO(Log::typeinfo, [&](Stream::Output& out) {
                 Stream::ResolvingOutput stream(session, out);
                 stream << "Ref offsets for " << targetTerm << ":" << Stream::endl;
                 for (auto offset : refFieldOffs) {
@@ -562,20 +562,22 @@ struct TypeInfoBuilder {
 
     void InitSuperAsSubterm0()
     {
-        if (errorCode != ERR_OK) return;
+        if (errorCode != ERR_OK)
+            return;
         ASSERT(targetTerm.GetLength() == 1);
         auto elementType = targetTerm.Subterm(0);
-        auto ti = AcquireTypeInfo(elementType);
+        auto ti          = AcquireTypeInfo(elementType);
         if (!ti) {
             errorCode = ERR_RESOLUTION;
         } else {
-            superTypeInfo = (DYN_TypeInfo*) ti->Raw();
+            superTypeInfo = (DYN_TypeInfo*)ti->Raw();
         }
     }
 
     void InitVArrayFields()
     {
-        if (errorCode != ERR_OK) return;
+        if (errorCode != ERR_OK)
+            return;
         auto length = Engine::VArrayTermId(targetTerm).GetNum();
         if (length > UINT16_MAX) {
             errorCode = ERR_VARRAY_TOO_BIG;
@@ -593,8 +595,8 @@ struct TypeInfoBuilder {
         Utils::Vector<uint32_t> offsets;
         fields->FillRefOffsets(targetTerm, offsets, 0);
         if (!offsets.Empty()) {
-            flag |= HAS_REF_FIELD;
-            auto gctib    = ConstructGCTib(*this, offsets);
+            flag       |= HAS_REF_FIELD;
+            auto gctib  = ConstructGCTib(*this, offsets);
             if (!gctib) {
                 errorCode = ERR_FIELD_GCTIB;
                 return;
@@ -605,7 +607,8 @@ struct TypeInfoBuilder {
 
     void InitNoFields()
     {
-        if (errorCode != ERR_OK) return;
+        if (errorCode != ERR_OK)
+            return;
         fieldNum     = 0;
         fields       = nullptr;
         fieldOffsets = nullptr;
@@ -615,8 +618,10 @@ struct TypeInfoBuilder {
 
     void InitTypeArgs()
     {
-        if (errorCode != ERR_OK) return;
-        if (targetTerm.GetLength() == 0) return; // Only generic types are processed
+        if (errorCode != ERR_OK)
+            return;
+        if (targetTerm.GetLength() == 0)
+            return; // Only generic types are processed
         auto typeArgsNum = targetTerm.GetLength();
 
         // Set type arg num to zero (so cjnative runtime won't query type templates).
@@ -633,19 +638,21 @@ struct TypeInfoBuilder {
                 errorCode = ERR_RESOLUTION;
                 return;
             }
-            this->typeArgs[i] = (DYN_TypeInfo*) ti->Raw();
+            this->typeArgs[i] = (DYN_TypeInfo*)ti->Raw();
         }
     }
 
     void FixupAotGenericType(char const* typeDefName, int typeArgsNum, TypeTemplate* tt)
     {
-        if (errorCode != ERR_OK) return;
-        if (targetTerm.GetLength() == 0) return; // Only generic types are processed
+        if (errorCode != ERR_OK)
+            return;
+        if (targetTerm.GetLength() == 0)
+            return; // Only generic types are processed
 
         this->typeArgsNum = typeArgsNum;
         if (!tt) {
             auto typeTemplate = QueryTypeTemplate(session, typeDefName);
-            tt = (TypeTemplate*)typeTemplate;
+            tt                = (TypeTemplate*)typeTemplate;
         }
 
         if (tt->type == TYPE_KIND_TEMP_ENUM) {
@@ -862,7 +869,7 @@ static bool QuerySubterms(
     for (auto i = 0; i < term.GetLength(); i++) {
         auto subterm = term.Subterm(i);
 
-        Log::typeinfo.Log(Logging::Level::TRACE, [&session, &subterm](Stream::Output& out) {
+        LOG_TRACE(Log::typeinfo, [&session, &subterm](Stream::Output& out) {
             Stream::ResolvingOutput stream(session, out);
             stream << "querying param " << subterm << Stream::endl;
         });
@@ -890,7 +897,7 @@ static void* QueryTypeTemplate(Engine::Session& session, char const* typeName)
 
         typeTemplate = (DYN_TypeInfo*)FindTypeSymbol(session, typeName, ".tt");
         if (typeTemplate == nullptr) {
-            Log::typeinfo.Log(Logging::Level::ERROR, [&session, &typeName](Stream::Output& out) {
+            LOG_ERROR(Log::typeinfo, [&session, &typeName](Stream::Output& out) {
                 Stream::ResolvingOutput stream(session, out);
                 stream << "failed to query template " << typeName << Stream::endl;
             });
@@ -907,7 +914,7 @@ static std::optional<TypeInfo> QueryTypeInfoAOT(
     if (term.GetLength() > 0) {
         Utils::Vector<DYN_TypeInfo*> infos;
 
-        Log::typeinfo.Log(Logging::Level::TRACE, [&session, &term](Stream::Output& out) {
+        LOG_TRACE(Log::typeinfo, [&session, &term](Stream::Output& out) {
             Stream::ResolvingOutput stream(session, out);
             stream << "querying aot generic " << term << Stream::endl;
         });
@@ -924,7 +931,7 @@ static std::optional<TypeInfo> QueryTypeInfoAOT(
         auto typeInfoG = g_CJNativeInterfaceInstance.getOrCreateTypeInfo(typeTemplate, infos.Size(), infos.Data());
         return TypeInfo(typeInfoG);
     } else {
-        Log::typeinfo.Log(Logging::Level::TRACE, [&session, &term](Stream::Output& out) {
+        LOG_TRACE(Log::typeinfo, [&session, &term](Stream::Output& out) {
             Stream::ResolvingOutput stream(session, out);
             stream << "querying " << term << Stream::endl;
         });
@@ -936,7 +943,7 @@ static std::optional<TypeInfo> QueryTypeInfoAOT(
 
             typeInfo = (DYN_TypeInfo*)FindTypeSymbol(session, typeName, ".ti");
             if (typeInfo == nullptr) {
-                Log::typeinfo.Log(Logging::Level::ERROR, [&session, &term](Stream::Output& out) {
+                LOG_ERROR(Log::typeinfo, [&session, &term](Stream::Output& out) {
                     Stream::ResolvingOutput stream(session, out);
                     stream << "failed to query " << term << Stream::endl;
                 });
@@ -968,10 +975,10 @@ static std::optional<TypeInfo> QueryFunctional(
     }
     infos[0] = retType;
 
-    void* cfunc   = (void*) &templates[TT_CFunc];
-    void* closure = (void*) &templates[TT_Closure];
+    void* cfunc   = (void*)&templates[TT_CFunc];
+    void* closure = (void*)&templates[TT_Closure];
 
-    auto cfuncTypeInfo = g_CJNativeInterfaceInstance.getOrCreateTypeInfo(cfunc, infos.Size(), infos.Data());
+    auto cfuncTypeInfo          = g_CJNativeInterfaceInstance.getOrCreateTypeInfo(cfunc, infos.Size(), infos.Data());
     DYN_TypeInfo* cfuncTIBox[1] = { cfuncTypeInfo };
 
     auto closureTypeInfo = g_CJNativeInterfaceInstance.getOrCreateTypeInfo(closure, 1, cfuncTIBox);
@@ -1046,7 +1053,7 @@ void InitBuiltinTypeInfos(Engine::Session& session)
 
 std::optional<TypeInfo> CreateTypeInfo(Engine::Session& session, TypeInfoManager& manager, Engine::GlobalTerm term)
 {
-    Log::typeinfo.Log(Logging::Level::TRACE, [&](Stream::Output& out) {
+    LOG_TRACE(Log::typeinfo, [&](Stream::Output& out) {
         Stream::ResolvingOutput stream(session, out);
         stream << "start building " << term << Stream::endl;
     });
@@ -1103,7 +1110,7 @@ std::optional<TypeInfo> CreateTypeInfo(Engine::Session& session, TypeInfoManager
         }
     };
     auto ti = createTypeInfo();
-    Log::typeinfo.Log(Logging::Level::TRACE, [&](Stream::Output& out) {
+    LOG_TRACE(Log::typeinfo, [&](Stream::Output& out) {
         Stream::ResolvingOutput stream(session, out);
         if (ti.has_value()) {
             stream << "successfuly built " << term << " with " << ti->Raw() << Stream::endl;
@@ -1288,15 +1295,18 @@ static std::optional<TypeInfo> BuildTypeDef(TypeInfoBuilder& builder, bool needG
     bool isAot = def.GetFlags().Is(Image::TypeFlag::AOT);
     auto name  = Decode::Read(builder.session, def.GetName());
 
-    bool mustBeCJNativeComputed = false
-        || (isAot && builder.targetTerm.GetLength() == 0) // some require special handling in runtime, conservatively treat any non-generic type as such.
-        || (name.compare(CORE_FUTURE_TYPE_NAME) == 0);    // std.core:Future<T> are generic type that have a special treatment from runtime/compiler.
+    bool mustBeCJNativeComputed =
+        false ||
+        (isAot && builder.targetTerm.GetLength() ==
+                      0) // some require special handling in runtime, conservatively treat any non-generic type as such.
+        || (name.compare(CORE_FUTURE_TYPE_NAME) ==
+            0); // std.core:Future<T> are generic type that have a special treatment from runtime/compiler.
     if (mustBeCJNativeComputed) {
         // FIXME: Pure cbc mode of execution must skip this path.
         std::string n(name);
         auto res = QueryTypeInfoAOT(builder.session, *builder.manager, n.c_str(), builder.targetTerm);
         if (res) {
-            LogTypeInfo(builder.session, builder.targetTerm, (DYN_TypeInfo*) res->Raw(), "(aot)");
+            LogTypeInfo(builder.session, builder.targetTerm, (DYN_TypeInfo*)res->Raw(), "(aot)");
         }
         return res;
     }
@@ -1305,9 +1315,9 @@ static std::optional<TypeInfo> BuildTypeDef(TypeInfoBuilder& builder, bool needG
     TypeKind type;
     switch (tkind) {
         case Image::TypeKind::INTERFACE: type = TYPE_KIND_INTERFACE; break;
-        case Image::TypeKind::RECORD:    type = TYPE_KIND_STRUCT;    break;
-        case Image::TypeKind::LAMBDA:    type = TYPE_KIND_CLASS;     break;
-        case Image::TypeKind::ENUM:      type = TYPE_KIND_ENUM;      break;
+        case Image::TypeKind::RECORD:    type = TYPE_KIND_STRUCT; break;
+        case Image::TypeKind::LAMBDA:    type = TYPE_KIND_CLASS; break;
+        case Image::TypeKind::ENUM:      type = TYPE_KIND_ENUM; break;
 
         case Image::TypeKind::CLASS: {
             if (name.compare(STD_REF_WEAK_REF_TYPE_NAME) == 0) {
@@ -1330,7 +1340,7 @@ static std::optional<TypeInfo> BuildTypeDef(TypeInfoBuilder& builder, bool needG
                 builder.errorCode = ERR_RESOLUTION;
                 return std::nullopt;
             }
-            builder.superTypeInfo = (DYN_TypeInfo*) superTi->Raw();
+            builder.superTypeInfo = (DYN_TypeInfo*)superTi->Raw();
         }
     }
 
@@ -1353,15 +1363,16 @@ static std::optional<TypeInfo> BuildTypeDef(TypeInfoBuilder& builder, bool needG
 
 static std::optional<TypeInfo> BuildOption(TypeInfoBuilder& builder)
 {
-    auto term = builder.targetTerm;
+    auto term        = builder.targetTerm;
     bool isRefOption = term.GetKind() == Engine::TermKind::OPTION && term.IsReference();
-    auto res = BuildTypeDef(builder, !isRefOption);
-    if (res) return res;
+    auto res         = BuildTypeDef(builder, !isRefOption);
+    if (res)
+        return res;
     if (isRefOption) {
         // options has insconsistent .offsets property and gctib in cjnative
         // why??
-        builder.flag |= HAS_REF_FIELD;
-        builder.gctib = {.raw = (1ull << 63) | 1 };
+        builder.flag  |= HAS_REF_FIELD;
+        builder.gctib  = { .raw = (1ull << 63) | 1 };
     }
     return std::nullopt;
 }
@@ -1388,9 +1399,9 @@ static void BuildRawArray(TypeInfoBuilder& builder)
     builder.InitSuperAsSubterm0();
 
     builder.InitNoFields();
-    builder.flag = HAS_REF_FIELD; // FIXME: depends on subtype
-    builder.gctib = { .ptr = nullptr };
-    builder.align = 8;
+    builder.flag         = HAS_REF_FIELD; // FIXME: depends on subtype
+    builder.gctib        = { .ptr = nullptr };
+    builder.align        = 8;
     builder.instanceSize = 8;
 
     builder.InitTypeArgs();
@@ -1407,7 +1418,7 @@ static void BuildTuple(TypeInfoBuilder& builder)
 
 static void BuildVArray(TypeInfoBuilder& builder)
 {
-    builder.type          = TYPE_KIND_VARRAY;
+    builder.type = TYPE_KIND_VARRAY;
     builder.InitSuperAsSubterm0();
     builder.InitVArrayFields();
     builder.FixupAotGenericType("VArray", 0, &templates[TT_VArray]);
@@ -1428,7 +1439,8 @@ static void BuildCPointer(TypeInfoBuilder& builder)
 
 static std::optional<TypeInfo> CreateTypeInfoDyn(
     Engine::Session& session, TypeInfoManager& manager, Engine::GlobalTerm term
-) {
+)
+{
     auto wrapper = AllocTiWrapper();
     if (!wrapper) {
         return std::nullopt;
@@ -1441,25 +1453,15 @@ static std::optional<TypeInfo> CreateTypeInfoDyn(
     manager.RegisterPartial(term, TypeInfo(currentTypeInfo));
 
     switch (term.GetKind()) {
-        case Engine::TermKind::CANGJIE_ARRAY:
-            BuildRawArray(builder);
-            break;
-        case Engine::TermKind::VARRAY:
-            BuildVArray(builder);
-            break;
-        case Engine::TermKind::TUPLE:
-            BuildTuple(builder);
-            break;
-        case Engine::TermKind::C_POINTER:
-            BuildCPointer(builder);
-            break;
-        case Engine::TermKind::GENERIC_CONTEXT:
-            BuildGenericContext(builder);
-            break;
+        case Engine::TermKind::CANGJIE_ARRAY:   BuildRawArray(builder); break;
+        case Engine::TermKind::VARRAY:          BuildVArray(builder); break;
+        case Engine::TermKind::TUPLE:           BuildTuple(builder); break;
+        case Engine::TermKind::C_POINTER:       BuildCPointer(builder); break;
+        case Engine::TermKind::GENERIC_CONTEXT: BuildGenericContext(builder); break;
         case Engine::TermKind::TYPE:
         case Engine::TermKind::AOT_TYPE:
         case Engine::TermKind::UNION_ENUM:
-        case Engine::TermKind::PRIMITIVE_ENUM: {
+        case Engine::TermKind::PRIMITIVE_ENUM:  {
             auto res = BuildTypeDef(builder, true);
             if (res) {
                 return res;
@@ -1473,8 +1475,7 @@ static std::optional<TypeInfo> CreateTypeInfoDyn(
             }
             break;
         }
-        default:
-            return std::nullopt;
+        default: return std::nullopt;
     }
 
     if (builder.errorCode == ERR_OK) {
@@ -1483,7 +1484,7 @@ static std::optional<TypeInfo> CreateTypeInfoDyn(
             // All `TypeInfo` instances created in cbc_only mode are unique.
             // To prevent potential clashes with uuids, we are counting backwards.
             static std::atomic_uint32_t uuidCounter;
-            auto ti = (DYN_TypeInfo*) result.Raw();
+            auto ti = (DYN_TypeInfo*)result.Raw();
 
             ti->uuid = UINT32_MAX - uuidCounter++;
             manager.RegisterUUID(term, ti->uuid);

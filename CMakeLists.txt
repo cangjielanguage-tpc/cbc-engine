@@ -258,7 +258,11 @@ endif()
 
 # cbc_lib is core part that is shared between unit tests and resulting cbcengine shared lib
 # runtime specific sources are needed only for cbcengine
+option(CBC_ENGINE_ENABLE_ISA_FORMATTING "Build ISA disassembly and runtime instruction formatting" ON)
 file(GLOB_RECURSE COMMON_LIB_SOURCES CONFIGURE_DEPENDS "src/*.cpp")
+if(NOT CBC_ENGINE_ENABLE_ISA_FORMATTING)
+  list(FILTER COMMON_LIB_SOURCES EXCLUDE REGEX "/cbc/(formater_rt|isa_disasm)\\.cpp$")
+endif()
 list(FILTER COMMON_LIB_SOURCES EXCLUDE REGEX "src/runtimesupport/.*")
 list(FILTER COMMON_LIB_SOURCES EXCLUDE REGEX "src/arch_os/.*")
 
@@ -291,6 +295,17 @@ if(NOT APPLE)
 endif()
 
 target_include_directories(cbc_lib PUBLIC "src")
+
+set(CBC_ENGINE_LOG_LEVEL TRACE CACHE STRING "Maximum compiled engine log level")
+set(cbc_log_levels OFF FATAL ERROR WARN INFO DEBUG TRACE)
+set_property(CACHE CBC_ENGINE_LOG_LEVEL PROPERTY STRINGS ${cbc_log_levels})
+list(FIND cbc_log_levels "${CBC_ENGINE_LOG_LEVEL}" cbc_log_level_number)
+if(cbc_log_level_number EQUAL -1)
+  message(FATAL_ERROR "CBC_ENGINE_LOG_LEVEL must be one of: ${cbc_log_levels}")
+endif()
+target_compile_definitions(cbc_lib PUBLIC
+  CBC_ENGINE_LOG_LEVEL=${cbc_log_level_number}
+  CBC_ENGINE_ENABLE_ISA_FORMATTING=$<BOOL:${CBC_ENGINE_ENABLE_ISA_FORMATTING}>)
 
 if(UNIT_TEST_MODE)
   target_compile_definitions(cbc_lib PRIVATE UNIT_TEST_MODE)
@@ -357,7 +372,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
 endif()
 
 string(TOLOWER "${CMAKE_OSX_SYSROOT}" CBC_OSX_SYSROOT_LOWER)
-if(NOT (CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND CBC_OSX_SYSROOT_LOWER MATCHES "iphone"))
+if(CBC_ENGINE_ENABLE_ISA_FORMATTING AND NOT (CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND CBC_OSX_SYSROOT_LOWER MATCHES "iphone"))
   add_subdirectory(tools/dis)
 endif()
 

@@ -16,7 +16,7 @@ static std::optional<std::unique_ptr<RandomAccessFile>> OpenFileImpl(std::string
     int fd = open(path.c_str(), O_RDONLY);
     if (fd == -1) {
         if (log_failure) {
-            RTSupport::Log::gc.Log(Logging::Level::ERROR, [&path](Stream::Output& out) {
+            LOG_ERROR(RTSupport::Log::gc, [&path](Stream::Output& out) {
                 out.PrintFmtLn("cannot open file %s", path.c_str());
             });
         }
@@ -30,7 +30,7 @@ static std::optional<std::unique_ptr<RandomAccessFile>> OpenFileImpl(std::string
     if (rawLength <= 0) {
         close(fd);
         if (log_failure) {
-            RTSupport::Log::gc.Log(Logging::Level::ERROR, [&path](Stream::Output& out) {
+            LOG_ERROR(RTSupport::Log::gc, [&path](Stream::Output& out) {
                 out.PrintFmtLn("empty file %s", path.c_str());
             });
         }
@@ -46,7 +46,7 @@ static std::optional<std::unique_ptr<RandomAccessFile>> OpenFileImpl(std::string
 
     if (n != static_cast<ssize_t>(fileLength)) {
         if (log_failure) {
-            RTSupport::Log::gc.Log(Logging::Level::ERROR, [&path](Stream::Output& out) {
+            LOG_ERROR(RTSupport::Log::gc, [&path](Stream::Output& out) {
                 out.PrintFmtLn("read error %s", path.c_str());
             });
         }
