@@ -253,7 +253,7 @@ struct MethodTableBuilder {
         return true;
     }
 
-    bool AddExtensions(Session& session)
+    bool AddExtensions(Session& session, bool interfaceSlotsOnly = false)
     {
         Utils::Vector<Term> storage;
         TermMatcher matcher;
@@ -287,7 +287,7 @@ struct MethodTableBuilder {
 
                     auto gctx = AcquireGenericContext(session, matcher.vars);
                     for (auto methodId : Reader::Resolve(session, ext.GetVirtualMethods())) {
-                        AddMethod(session, methodId, gctx);
+                        AddMethod(session, methodId, gctx, interfaceSlotsOnly);
                     }
                 }
                 matcher.Clear();
@@ -296,7 +296,9 @@ struct MethodTableBuilder {
         return true;
     }
 
-    void AddMethod(Session& session, Identifier<MethodDefinition> methodId, Term genericContext)
+    void AddMethod(
+        Session& session, Identifier<MethodDefinition> methodId, Term genericContext, bool interfaceSlotsOnly = false
+    )
     {
         auto newEntry = MethodTable::Entry {
             .method         = methodId,
@@ -316,7 +318,9 @@ struct MethodTableBuilder {
 
         if (entryBuffer.Empty()) {
             // 3.2 add newly declared methods
-            table.allEntries.EmplaceBack(newEntry);
+            if (!interfaceSlotsOnly) {
+                table.allEntries.EmplaceBack(newEntry);
+            }
         } else {
             // 3.1 patch overriden methods
             for (auto& entry : entryBuffer) {
@@ -429,6 +433,15 @@ struct MethodTableBuilder {
 
 std::optional<MethodTable> MethodTableManager::BuildTable(Session& session, GlobalTerm type)
 {
+    if (static_cast<uint16_t>(type.GetKind()) < FIRST_NON_PRIMITIVE) {
+        MethodTableBuilder builder { *this, type };
+        if (!builder.AddExtensions(session, true) ||
+            builder.VerifyAndResolveConflicts(session, 0, builder.table.EntryCount())) {
+            return std::nullopt;
+        }
+        return builder.table;
+    }
+
     auto def   = Reader::Read(session, ExtractTypeDefIdentifier(type));
     auto flags = def.GetFlags();
 
