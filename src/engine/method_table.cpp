@@ -168,24 +168,25 @@ void TypeEnvironment::Discover(Node* node)
             }
             // The constraint sequence is either empty or has one slot per type parameter.
             auto constraints = extension.GetGenericConstraints();
-            Utils::Span<Bound const> bounds;
+            Utils::Vector<Bound> bounds;
             if (constraints.startPos != constraints.endPos && extension->arity != 0) {
-                auto* storage = static_cast<Bound*>(arena.Allocate(extension->arity * sizeof(Bound), alignof(Bound)));
-                size_t count = 0;
                 size_t index = 0;
                 for (auto reference : Decode::Resolve(session, constraints)) {
                     // A valid sequence cannot exceed arity; guard against malformed input.
                     if (index >= extension->arity) {
                         break;
                     }
-                    auto supertype = TermManager::Resolve(session, reference);
-                    if (supertype.GetKind() != TermKind::NIL) {
-                        storage[count++] = Bound { matcher.vars[index], substitution(supertype) };
+                    auto bound = TermManager::Resolve(session, reference);
+                    if (bound.GetKind() == TermKind::TUPLE) {
+                        // A tuple in a constraint slot groups all bounds for that parameter.
+                        for (auto supertype : bound.SubTerms()) {
+                            bounds.PushBack(Bound { matcher.vars[index], substitution(supertype) });
+                        }
+                    } else if (bound.GetKind() != TermKind::NIL) {
+                        bounds.PushBack(Bound { matcher.vars[index], substitution(bound) });
                     }
                     ++index;
                 }
-
-                bounds = Utils::Span<Bound const>(storage, count);
             }
             hasBounds = hasBounds || !bounds.Empty();
             auto context =
@@ -194,7 +195,7 @@ void TypeEnvironment::Discover(Node* node)
                 Extension { .definition = identifier,
                             .context    = context,
                             .interfaces = arena.Copy(Utils::Span<Term>(interfaces.Data(), interfaces.Size())),
-                            .bounds     = bounds,
+                            .bounds     = arena.Copy(Utils::Span<Bound const>(bounds)),
                             .active     = false }
             );
         }
