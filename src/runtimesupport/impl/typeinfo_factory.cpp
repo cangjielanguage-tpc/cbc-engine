@@ -922,6 +922,9 @@ static std::optional<TypeInfo> QueryTypeInfoAOT(
             return std::nullopt;
         }
         auto typeInfoG = g_CJNativeInterfaceInstance.getOrCreateTypeInfo(typeTemplate, infos.Size(), infos.Data());
+        if (typeInfoG == nullptr) {
+            return std::nullopt;
+        }
         return TypeInfo(typeInfoG);
     } else {
         Log::typeinfo.Log(Logging::Level::TRACE, [&session, &term](Stream::Output& out) {
@@ -1295,9 +1298,10 @@ static std::optional<TypeInfo> BuildTypeDef(TypeInfoBuilder& builder, bool needG
         // FIXME: Pure cbc mode of execution must skip this path.
         std::string n(name);
         auto res = QueryTypeInfoAOT(builder.session, *builder.manager, n.c_str(), builder.targetTerm);
-        if (res) {
-            LogTypeInfo(builder.session, builder.targetTerm, (DYN_TypeInfo*) res->Raw(), "(aot)");
+        if (!res) {
+            FATAL("Failed to resolve required AOT TypeInfo for %s", builder.name != nullptr ? builder.name : n.c_str());
         }
+        LogTypeInfo(builder.session, builder.targetTerm, (DYN_TypeInfo*) res->Raw(), "(aot)");
         return res;
     }
 
