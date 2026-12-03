@@ -407,26 +407,27 @@ struct MethodTableBuilder {
 
     MethodTable const* Finish(Term type)
     {
-        auto definition = Decode::Read(session, ExtractTypeDefIdentifier(type));
-        bool nominal = !definition.GetFlags().Is(TypeKind::INTERFACE);
-        Utils::Vector<Entry> ownMethods;
-        for (auto identifier : Decode::Resolve(session, definition.GetVirtualMethods())) {
-            auto provider   = MakeEntry(identifier, type);
-            bool overridden = false;
-            for (auto& section : sections) {
-                for (auto& target : section.methods) {
-                    if (Match(target, provider)) {
-                        Bind(target, provider);
-                        overridden |= (section.isNominal == nominal);
+        if (HasTypeDefinition(type)) {
+            auto definition = Decode::Read(session, ExtractTypeDefIdentifier(type));
+            bool nominal = !definition.GetFlags().Is(TypeKind::INTERFACE);
+            Utils::Vector<Entry> ownMethods;
+            for (auto identifier : Decode::Resolve(session, definition.GetVirtualMethods())) {
+                auto provider   = MakeEntry(identifier, type);
+                bool overridden = false;
+                for (auto& section : sections) {
+                    for (auto& target : section.methods) {
+                        if (Match(target, provider)) {
+                            Bind(target, provider);
+                            overridden |= (section.isNominal == nominal);
+                        }
                     }
                 }
+                if (!overridden) {
+                    ownMethods.PushBack(provider);
+                }
             }
-            if (!overridden) {
-                ownMethods.PushBack(provider);
-            }
+            sections.PushBack({ type, nominal, arena.Copy(Utils::Span<Entry const>(ownMethods)) });
         }
-        Section own { type, nominal, arena.Copy(Utils::Span<Entry const>(ownMethods)) };
-        sections.PushBack(std::move(own));
         for (auto const& section : sections) {
             for (auto const& entry : section.methods) {
                 if (entry.state == State::COLLISION) {
@@ -560,7 +561,7 @@ MethodTable const* TypeEnvironment::Build(Node* node)
     }
     if (node->type.GetKind() == TermKind::NIL) {
         node->table = arena.New<MethodTable>();
-    } else if (HasTypeDefinition(node->type)) {
+    } else if (HasTypeDefinition(node->type) || static_cast<uint16_t>(node->type.GetKind()) < FIRST_NON_PRIMITIVE) {
         node->table = builder.Finish(node->type);
     }
     node->buildState = BuildState::FINISHED;

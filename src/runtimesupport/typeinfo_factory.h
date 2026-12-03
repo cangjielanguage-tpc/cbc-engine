@@ -43,6 +43,7 @@ std::optional<TypeInfo> CreateTypeInfo(Engine::Session& session, TypeInfoManager
 /// the emitter reads the array at emit time to bake type info pointers into bytecode.
 void InitBuiltinTypeInfos(Engine::Session& session);
 bool UsesCbcOnlyTypeInfo();
+bool InitCbcPrimitiveMethodTables(Engine::Session& session);
 
 /// Reconstruct term based on TypeInfo being provided.
 /// Expects that `ti` is not CBC provided!

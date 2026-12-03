@@ -286,9 +286,11 @@ struct TypeInfoBuilder {
     Engine::Session& session;
     Engine::Term superType = Engine::Term::Predefined(Engine::TermKind::NIL);
 
-    TypeInfoManager* manager;
+    Engine::TypeInfoManager* manager;
 
-    TypeInfoBuilder(CbcTypeInfo* typeInfo, Engine::Session& session, Engine::GlobalTerm term, TypeInfoManager* manager)
+    TypeInfoBuilder(
+        CbcTypeInfo* typeInfo, Engine::Session& session, Engine::GlobalTerm term, Engine::TypeInfoManager* manager
+    )
         : typeInfo(typeInfo),
           targetTerm(term),
           session(session),
@@ -1038,22 +1040,43 @@ static TypeInfo CreateBuiltinTypeInfo(Engine::Session& session, BuiltinTypeInfoS
     builder.InitNoFields();
     builder.instanceSize = spec.instanceSize;
     builder.align        = spec.align;
-    if (Options::cbc_only) {
-        builder.InitMethodTable();
-    }
-
     return TypeInfo(builder.Build());
 }
 
 void InitBuiltinTypeInfos(Engine::Session& session)
 {
-    auto& manager = TypeInfoManager::Of(session);
     for (auto const& spec : builtinTypeInfoSpecs) {
         Interpretation::builtinTypeInfos[spec.typeKind] = CreateBuiltinTypeInfo(session, spec);
     }
 }
 
 bool UsesCbcOnlyTypeInfo() { return Options::cbc_only; }
+
+bool InitCbcPrimitiveMethodTables(Engine::Session& session)
+{
+    static bool initialized = false;
+    if (!Options::cbc_only || initialized) {
+        return true;
+    }
+
+    auto& manager = Engine::TypeInfoManager::Of(session);
+    for (auto const& spec : builtinTypeInfoSpecs) {
+        auto ti   = Interpretation::builtinTypeInfos[spec.typeKind];
+        auto term = manager.AcquireTerm(session, ti);
+        auto info = static_cast<CbcTypeInfo*>(ti.Raw());
+        TypeInfoBuilder builder(info, session, term, &manager);
+        builder.InitMethodTable();
+        if (builder.errorCode != ERR_OK) {
+            return false;
+        }
+        info->base.validInheritNum     = builder.validInheritNum;
+        info->base.vExtensionDataStart = builder.extDefs;
+        info->dataMT                   = builder.dataMT;
+        builder.built                  = true;
+    }
+    initialized = true;
+    return true;
+}
 
 std::optional<TypeInfo> CreateTypeInfo(Engine::Session& session, TypeInfoManager& manager, Engine::GlobalTerm term)
 {
