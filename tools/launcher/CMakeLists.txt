@@ -57,9 +57,9 @@ target_link_libraries(launcher PRIVATE
 
 # Final-layout rpaths baked at link time (BUILD_WITH_INSTALL_RPATH). The
 # packed toolchain places the launcher in runtime/lib/<arch>/bin with the
-# engine and cangjie runtime libs one level up, and the stdx extension dylibs
-# four levels up (<toolchain-root>/stdx/dynamic/stdx). The same relative
-# layout holds in the build tree for the engine lib (output/<arch>/launcher).
+# engine and cangjie runtime libs one level up. The SDK root is four levels
+# up, with stdFFI in lib and extension dylibs in stdx/dynamic/stdx. The one
+# level up path also finds the engine in the build tree (output/<arch>/launcher).
 
 if(NOT APPLE)
   target_link_options(launcher PRIVATE
@@ -70,6 +70,7 @@ endif()
 
 set(LAUNCHER_RPATH
   "@loader_path/.."
+  "@loader_path/../../../../lib"
   "@loader_path/../../../../stdx/dynamic/stdx"
 )
 if(NOT APPLE)
