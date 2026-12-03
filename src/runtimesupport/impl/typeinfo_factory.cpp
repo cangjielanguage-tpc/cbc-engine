@@ -1246,9 +1246,9 @@ static std::optional<TypeInfo> BuildTypeDef(TypeInfoBuilder& builder, bool needG
     bool isAot = def.GetFlags().Is(Image::TypeFlag::CJN_AOT);
     auto name  = Decode::Read(builder.session, def.GetName());
 
-    bool mustBeCJNativeComputed = false
-        || (isAot && builder.targetTerm.GetLength() == 0) // some require special handling in runtime, conservatively treat any non-generic type as such.
-        || (name.compare(CORE_FUTURE_TYPE_NAME) == 0);    // std.core:Future<T> are generic type that have a special treatment from runtime/compiler.
+    bool isFuture = name == CORE_FUTURE_TYPE_NAME;
+    bool mustBeCJNativeComputed =
+        (isAot && builder.targetTerm.GetLength() == 0) || (isFuture && !Options::cbc_only);
     if (mustBeCJNativeComputed) {
         // FIXME: Pure cbc mode of execution must skip this path.
         std::string n(name);
@@ -1298,6 +1298,23 @@ static std::optional<TypeInfo> BuildTypeDef(TypeInfoBuilder& builder, bool needG
         builder.InitFields(needGcTib);
     } else {
         builder.InitNoFields();
+    }
+    if (!isAot) {
+        uint8_t syncFlag = 0;
+        if (name == "std.sync:Mutex") {
+            syncFlag = MUTEX_CLASS;
+        } else if (name == "std.sync:Monitor") {
+            syncFlag = MONITOR_CLASS;
+        } else if (name == "std.sync:WaitQueue") {
+            syncFlag = WAIT_QUEUE_CLASS;
+        } else if (isFuture) {
+            syncFlag = FUTURE_CLASS;
+        }
+        if (syncFlag) {
+            constexpr uint32_t syncObjectSlotSize = 168;
+            builder.instanceSize = syncObjectSlotSize - MetaInfo::ObjectHeaderSize();
+            builder.flag |= syncFlag;
+        }
     }
     builder.InitTypeArgs();
     if (!isAot) {
