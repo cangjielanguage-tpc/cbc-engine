@@ -305,7 +305,11 @@ endif()
 
 file(GLOB_RECURSE ENGINE_SOURCES CONFIGURE_DEPENDS "src/runtimesupport/*.cpp")
 
-# NOTE: platform-specific sources are supported only for cbcengine shared lib
+option(CBC_ENGINE_STRIP "Build stripped ELF shared and static engine libraries" OFF)
+if(CBC_ENGINE_STRIP AND (NOT CMAKE_EXECUTABLE_FORMAT STREQUAL "ELF" OR INT_SYMS))
+  message(FATAL_ERROR "CBC_ENGINE_STRIP requires ELF and INT_SYMS=OFF")
+endif()
+
 add_library(cbcengine SHARED ${PLATFORM_SOURCES} ${ENGINE_SOURCES})
 target_include_directories(cbcengine PUBLIC "include")
 target_include_directories(cbcengine PUBLIC "third_party/mrt/include")
@@ -315,43 +319,35 @@ target_link_libraries(cbcengine PRIVATE
   ${CMAKE_DL_LIBS}
 )
 
-if(CMAKE_EXECUTABLE_FORMAT STREQUAL "ELF" AND CMAKE_BUILD_TYPE STREQUAL "Release" AND NOT INT_SYMS)
+if(CMAKE_EXECUTABLE_FORMAT STREQUAL "ELF" AND NOT INT_SYMS
+    AND (CBC_ENGINE_STRIP OR CMAKE_BUILD_TYPE STREQUAL "Release"))
   set_target_properties(cbcengine PROPERTIES
     CXX_VISIBILITY_PRESET hidden
     VISIBILITY_INLINES_HIDDEN ON)
-  set(api_header "${CMAKE_CURRENT_SOURCE_DIR}/include/cbc_engine.h")
-  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${api_header}")
-  file(STRINGS "${api_header}" api_declarations REGEX "^CBC_EXPORT ")
-  set(export_map "{\n  global:\n")
-  foreach(declaration IN LISTS api_declarations)
-    if(NOT declaration MATCHES "^CBC_EXPORT [A-Za-z0-9_ ]+ ([A-Za-z0-9_]+)\\(")
-      message(FATAL_ERROR "Cannot extract public symbol from ${declaration}")
-    endif()
-    string(APPEND export_map "    ${CMAKE_MATCH_1};\n")
-  endforeach()
-  string(APPEND export_map "  local: *;\n};\n")
-  set(export_map_path "${CMAKE_CURRENT_BINARY_DIR}/cbcengine.exports")
-  file(GENERATE OUTPUT "${export_map_path}" CONTENT "${export_map}")
+  set(export_map_path "${CMAKE_CURRENT_SOURCE_DIR}/cmake/cbcengine.exports")
   set_property(TARGET cbcengine APPEND PROPERTY LINK_DEPENDS "${export_map_path}")
   target_link_options(cbcengine PRIVATE "LINKER:--version-script=${export_map_path}")
+endif()
+
+if(CBC_ENGINE_STRIP)
+  target_compile_options(cbc_lib PRIVATE -g0)
+  target_compile_options(cbcengine PRIVATE -g0)
+  target_link_options(cbcengine PRIVATE "LINKER:--strip-all")
+
+  add_library(cbcengine_static STATIC ${PLATFORM_SOURCES} ${ENGINE_SOURCES})
+  set_target_properties(cbcengine_static PROPERTIES
+    OUTPUT_NAME cbcengine
+    POSITION_INDEPENDENT_CODE ON
+    CXX_VISIBILITY_PRESET hidden
+    VISIBILITY_INLINES_HIDDEN ON)
+  target_compile_options(cbcengine_static PRIVATE -g0)
+  target_include_directories(cbcengine_static PUBLIC include third_party/mrt/include)
+  target_link_libraries(cbcengine_static PRIVATE cbc_lib ${CMAKE_DL_LIBS})
 endif()
 
 if(CMAKE_EXECUTABLE_FORMAT STREQUAL "ELF")
   target_link_options(cbcengine PRIVATE
     "$<$<CONFIG:Release>:-Wl,-Map,${CMAKE_CURRENT_BINARY_DIR}/libcbcengine.map>")
-  if(CMAKE_BUILD_TYPE STREQUAL "Release")
-    if(ANDROID)
-      set(elf_package_arch "${ANDROID_ABI}")
-    else()
-      set(elf_package_arch "${CMAKE_SYSTEM_PROCESSOR}")
-    endif()
-    set(elf_package_dir "${CMAKE_CURRENT_BINARY_DIR}/package/${elf_package_arch}")
-    add_custom_command(TARGET cbcengine POST_BUILD
-      COMMAND ${CMAKE_COMMAND} -E make_directory "${elf_package_dir}"
-      COMMAND "${CMAKE_STRIP}" --strip-unneeded -o "${elf_package_dir}/libcbcengine.so" "$<TARGET_FILE:cbcengine>"
-      BYPRODUCTS "${elf_package_dir}/libcbcengine.so"
-      VERBATIM)
-  endif()
 endif()
 
 if(ANDROID)

@@ -155,6 +155,7 @@ class CmakeOptions:
         return [
             f"-DBUILD_TESTING={build_testing}",
             f"-DINT_SYMS={build_int_syms}",
+            f"-DCBC_ENGINE_STRIP={'ON' if getattr(self.args, 'strip', False) else 'OFF'}",
             f"-DSTATIC_HELPER={build_static_helper}",
             f"-DENABLE_SANITIZERS={build_sanitizers}",
             f"-DENABLE_COVERAGE={build_coverage}",
@@ -243,9 +244,10 @@ def build(args, project_dir: Path, build_dir: Path, generate_coverage_report=Tru
     print(f"--- Building with {args.jobs} jobs ---")
     run_command(make_cmd, cwd=build_dir)
 
-    if args.target_os == "android" and args.build_type == "release":
-        artifact = build_dir / "package" / ANDROID_ABI / cbcengine_lib_name(args.target_os)
-        print(f"Package library: {artifact} ({artifact.stat().st_size:,} bytes)")
+    if getattr(args, "strip", False):
+        for name in (cbcengine_lib_name(args.target_os), "libcbcengine.a"):
+            artifact = build_dir / name
+            print(f"Package library: {artifact} ({artifact.stat().st_size:,} bytes)")
 
     if args.run_tests:
         print("------------------------------------------------")
@@ -484,6 +486,8 @@ def main():
                               choices=["debug", "release"],
                               default="debug",
                               help="Build configuration (default: debug)")
+    build_parser.add_argument("--strip", action="store_true",
+                              help="Build stripped ELF shared and static engine libraries")
     build_parser.add_argument("--run-tests",
                               action="store_true",
                               help="Run CTest after successful build")

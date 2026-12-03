@@ -1,0 +1,23 @@
+{
+  global:
+    engine_apply_hotfix_patches;
+    engine_initialize_rt_staging;
+    engine_lib_initialize_builtins;
+    engine_load;
+    engine_parse_options;
+    engine_preset_cbc_builtins;
+    engine_preset_cjnative_builtins;
+    engine_preset_in_executable_resolver;
+    engine_preset_in_host_library_resolver;
+    engine_preset_in_library_resolver;
+    engine_preset_init_staging;
+    engine_query_function;
+    engine_query_main_function;
+    engine_set_cbcpath;
+    engine_set_kv_option;
+    engine_set_main_cbc;
+    engine_set_symbol_resolver;
+    interpreter_bridge_init;
+  local:
+    *;
+};

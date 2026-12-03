@@ -22,17 +22,21 @@ For Android release builds, select the NDK explicitly:
 
 ```bash
 python3 build.py build --target-os=android --target-arch=aarch64 \
-    --android-ndk=/opt/android-ndk-r26d --build-type=release
+    --android-ndk=/opt/android-ndk-r26d --build-type=release --strip
 ```
 
-ELF Release builds require IPO, enable section garbage collection, write
-`libcbcengine.map`, and hide private exports unless `INT_SYMS` is enabled.
-The unstripped library stays in the build directory; stripped packages are
-written to `package/<processor>/libcbcengine.so` (Android uses its ABI name).
-Android additionally targets API 26 with 16 KiB load-segment alignment and
-Android packed relocations. `ANDROID_NDK_HOME` is also supported; ship
-`output/android_aarch64/package/arm64-v8a/libcbcengine.so` for Android.
-The wrapper reports its byte size. Static libc++ is the Android default; use
+On ELF, `--strip` (`CBC_ENGINE_STRIP=ON`) builds `libcbcengine.so` and
+`libcbcengine.a` directly in the build directory. Both are compiled without
+debug info and with hidden C++ visibility by default. The shared library is
+stripped at link time. The archive retains symbols needed for linking and
+requires a compatible LTO linker in Release builds. The application supplies
+its C++ runtime when linking the archive. `--strip` requires `INT_SYMS=OFF`.
+
+ELF Release builds require IPO, enable section garbage collection, and write
+`libcbcengine.map`. Maintain the shared-library export list in
+[`cmake/cbcengine.exports`](cmake/cbcengine.exports) when changing the public C API.
+Android targets API 26 with 16 KiB load-segment alignment and packed release
+relocations. `ANDROID_NDK_HOME` is also supported. Static libc++ is the Android default. Use
 `--android-stl=c++_shared` only when the application also packages a matching
 `libc++_shared.so`. Do not compare the smaller engine alone in that mode.
 
