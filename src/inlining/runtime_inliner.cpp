@@ -3,7 +3,6 @@
 #include "cbc/emitter/emitter.h"
 #include "cbc/frame.h"
 #include "cbc/offsets_index.h"
-#include "inlining/inline_eligibility.h"
 #include "inlining/inline_plan.h"
 #include "inlining/runtime_bytecode.h"
 #include "inlining/runtime_frame.h"
@@ -146,7 +145,7 @@ std::optional<PreparedInlineSite> PrepareSite(
     auto* callee        = site.expectedCalleeBytecode;
     auto* currentCallee = site.calleeFuh->bytecode.load();
     if (currentCallee != callee || callee->version != site.expectedCalleeVersion ||
-        callee->ownerFuh != site.calleeFuh || !HasSupportedInlineAbi(*callee) ||
+        callee->ownerFuh != site.calleeFuh ||
         (callee->abiInfo.hasTailReg && caller.frameSize == caller.staticFrameSize)) {
         return std::nullopt;
     }

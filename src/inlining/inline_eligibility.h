@@ -25,11 +25,8 @@ enum class InlineRejectionReason {
     MISSING_BYTECODE,
     TOO_LARGE,
     LIVENESS_INFO,
-    UNSUPPORTED_ABI,
     UNSUPPORTED_INSTRUCTION,
 };
-
-bool HasSupportedInlineAbi(const Interpretation::ExecBytecodeInfo& callee);
 
 // Filter out callees that this inliner cannot handle before building the plan.
 InlineRejectionReason CheckInlineEligibility(

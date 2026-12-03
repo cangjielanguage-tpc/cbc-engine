@@ -7,11 +7,6 @@
 
 namespace Cbc {
 
-bool HasSupportedInlineAbi(const Interpretation::ExecBytecodeInfo& callee)
-{
-    return callee.abiInfo.derivedPairs == 0;
-}
-
 InlineRejectionReason CheckInlineEligibility(
     Engine::Session& session,
     Interpretation::DynamicFunctionHandle* callerFuh,
@@ -38,9 +33,6 @@ InlineRejectionReason CheckInlineEligibility(
     if (calleeCode.bytecodeSize > MAX_CODE_SIZE) {
         return InlineRejectionReason::TOO_LARGE;
     }
-    if (!HasSupportedInlineAbi(*expectedCalleeBytecode)) {
-        return InlineRejectionReason::UNSUPPORTED_ABI;
-    }
     const auto instructions = DecodeRuntimeBytecode(calleeCode);
     if (!IsSupportedBody(calleeCode, instructions)) {
         return InlineRejectionReason::UNSUPPORTED_INSTRUCTION;
@@ -59,7 +51,6 @@ Stream::Output& operator<<(Stream::Output& out, InlineRejectionReason reason)
         case InlineRejectionReason::MISSING_BYTECODE:        return out << "missing bytecode";
         case InlineRejectionReason::TOO_LARGE:               return out << "callee is too large";
         case InlineRejectionReason::LIVENESS_INFO:           return out << "callee GC maps use outgoing parameter slots";
-        case InlineRejectionReason::UNSUPPORTED_ABI:         return out << "callee has unsupported ABI";
         case InlineRejectionReason::UNSUPPORTED_INSTRUCTION: return out << "callee contains an unsupported instruction";
     }
     return out << "unknown";

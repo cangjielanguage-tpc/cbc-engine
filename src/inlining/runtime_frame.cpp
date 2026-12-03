@@ -44,7 +44,7 @@ InlineFramePlacement PlaceInlineFrame(
     }
     const auto localsOffset = static_cast<int32_t>(-static_cast<int64_t>(frameShift) - callee.staticFrameSize);
     return InlineFramePlacement {
-        .frameShift      = frameShift,
+        .frameShift      = frameShift, // shift for slots
         .gcSlotByteShift = layout.inlineAreaSize - areaOffset - callee.staticFrameSize,
         .iRegSaveOffsets = iRegSaveOffsets,
         .fRegSaveOffsets = fRegSaveOffsets,
