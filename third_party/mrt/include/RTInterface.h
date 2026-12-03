@@ -259,10 +259,15 @@ typedef void (*INT_FrameDescProviderFn)(
 typedef void (*INT_FrameInfoProviderFn)(
     DYN_InstructionPointer ip, DYN_FramePointer fp, INT_InterpretedFrameInfo* frameInfo);
 
-// Landing pad which handles pending exception.
-// If there is suitable catch block in current last interpreted frame, interprets catch block.
-// Otherwise, drops current frame and rethrows exception.
-typedef void (*INT_LandingPadFn)();
+// Retrieves the exception landing pad for an interpreted frame.
+// params:
+// - fa - address of the interpreted frame.
+// - pc - instruction pointer in the frame.
+// return: landing pad address, or NULL on error.
+// Notes:
+// The landing pad handles the pending exception in this frame or drops the frame
+// and rethrows it. The runtime handles a NULL result.
+typedef void* (*INT_GetLandingPadFn)(void* fa, void* pc);
 
 // Classifies a frame during stack walking.
 // params:
@@ -777,7 +782,7 @@ struct INT_InterpreterInterface {
     INT_GetFrameSize getFrameSize;
     INT_FrameDescProviderFn frameDescProvider;
     INT_FrameInfoProviderFn frameInfoProvider;
-    INT_LandingPadFn landingPad;
+    INT_GetLandingPadFn getLandingPad;
 };
 
 struct DYN_CJNativeInterface {

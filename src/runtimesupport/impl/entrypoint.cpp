@@ -354,6 +354,14 @@ static INT_FrameKind ClassifyFrame(void* fa, void* pc)
     return kind;
 }
 
+static void* GetLandingPad(void* fa, void* pc)
+{
+    if (fa == nullptr || ClassifyFrame(fa, pc) != INT_INTERPRETED) {
+        return nullptr;
+    }
+    return reinterpret_cast<void*>(&Asm::common_landing_pad);
+}
+
 extern "C" {
 /// This symbol is exported to the runtime, which would initialize engine.
 CBC_EXPORT int interpreter_bridge_init(
@@ -603,7 +611,7 @@ CBC_EXPORT int interpreter_bridge_init(
     interpInterf->frameInfoProvider = &FrameInfoProvider;
     interpInterf->frameDescProvider = &FrameDescProvider;
 
-    interpInterf->landingPad = Asm::common_landing_pad;
+    interpInterf->getLandingPad = &GetLandingPad;
 
     Asm::engine_carrier_specific_offset  = g_CJNativeInterfaceInstance.carrierSpecificOffset;
     Asm::engine_cjthread_specific_offset = g_CJNativeInterfaceInstance.cjThreadSpecificOffset;
