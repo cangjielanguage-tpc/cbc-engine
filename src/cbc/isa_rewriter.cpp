@@ -1646,7 +1646,7 @@ public:
         emit.AtomicOp(opc, dst, obj, src, field->offset.value());
     }
 
-    bool IsFuture(const Type& type)
+    bool NeedsPinnedAllocation(const Type& type)
     {
         if (type.term.GetKind() != Engine::TermKind::TYPE) {
             return false;
@@ -1654,7 +1654,9 @@ public:
 
         auto identifier = Engine::ExtractTypeDefIdentifier(type.term);
         auto def        = Decode::Read(session, identifier);
-        return Decode::Read(session, def.GetName()).compare("std.core:Future") == 0;
+        auto name       = Decode::Read(session, def.GetName());
+        return name == "std.core:Future" || name == "std.sync:Mutex" || name == "std.sync:Monitor" ||
+               name == "std.sync:WaitQueue";
     }
 
     std::optional<Type> NewObject(IReg dst, uint32_t typeId, New kind)
@@ -1671,7 +1673,7 @@ public:
             return std::nullopt;
         }
 
-        if (kind == New::Obj && IsFuture(*t)) {
+        if (kind == New::Obj && NeedsPinnedAllocation(*t)) {
             kind = New::ObjPinned;
         }
 
@@ -2019,7 +2021,7 @@ public:
             return;
         }
 
-        emit.NewObjGeneric(ti, IsFuture(*type));
+        emit.NewObjGeneric(ti, NeedsPinnedAllocation(*type));
         BindStatePoint();
     }
 

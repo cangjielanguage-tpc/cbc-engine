@@ -1352,6 +1352,24 @@ static std::optional<TypeInfo> BuildTypeDef(TypeInfoBuilder& builder, bool needG
     } else {
         builder.InitNoFields();
     }
+    if (!isAot) {
+        uint8_t syncFlag = 0;
+        if (name == "std.sync:Mutex") {
+            syncFlag = MUTEX_CLASS;
+        } else if (name == "std.sync:Monitor") {
+            syncFlag = MONITOR_CLASS;
+        } else if (name == "std.sync:WaitQueue") {
+            syncFlag = WAIT_QUEUE_CLASS;
+        } else if (isFuture) {
+            syncFlag = FUTURE_CLASS;
+        }
+        if (syncFlag) {
+            // The runtime stores synchronization state beyond the CBC fields.
+            constexpr uint32_t syncObjectSlotSize = 168;
+            builder.instanceSize = syncObjectSlotSize - MetaInfo::ObjectHeaderSize();
+            builder.flag |= syncFlag;
+        }
+    }
     builder.InitTypeArgs();
     if (!isAot) {
         builder.InitMethodTable();
