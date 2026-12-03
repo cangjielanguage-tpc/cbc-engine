@@ -284,9 +284,11 @@ struct TypeInfoBuilder {
     Engine::Session& session;
     Engine::Term superType = Engine::Term::Predefined(Engine::TermKind::NIL);
 
-    TypeInfoManager& manager;
+    Engine::TypeInfoManager& manager;
 
-    TypeInfoBuilder(CbcTypeInfo* typeInfo, Engine::Session& session, Engine::GlobalTerm term, TypeInfoManager& manager)
+    TypeInfoBuilder(
+        CbcTypeInfo* typeInfo, Engine::Session& session, Engine::GlobalTerm term, Engine::TypeInfoManager& manager
+    )
         : typeInfo(typeInfo),
           targetTerm(term),
           session(session),
@@ -525,7 +527,16 @@ struct TypeInfoBuilder {
                 // So we will use Object to represent such fields,
                 // since we do not (and will not) support reflection using
                 // TypeInfo/TypeTemplate machinery.
-                return QueryTypeInfoAOTByName("std.core:Object");
+                if (!Options::cbc_only) {
+                    return QueryTypeInfoAOTByName("std.core:Object");
+                }
+                auto object = session.GetEngine().FindType(session, "std.core:Object");
+                if (!object) {
+                    return std::optional<TypeInfo> {};
+                }
+                return AcquireTypeInfo(
+                    Engine::TermManager::NewTermWithId(session, Engine::TypeTermId(*object), true, {})
+                );
             }
             return AcquireTypeInfo(term);
         };
@@ -1052,6 +1063,34 @@ void InitBuiltinTypeInfos()
     }
 }
 
+bool UsesCbcOnlyTypeInfo() { return Options::cbc_only; }
+
+bool InitCbcPrimitiveMethodTables(Engine::Session& session)
+{
+    static bool initialized = false;
+    if (!Options::cbc_only || initialized) {
+        return true;
+    }
+
+    auto& manager = Engine::TypeInfoManager::Of(session);
+    for (auto const& spec : builtinTypeInfoSpecs) {
+        auto ti   = Interpretation::builtinTypeInfos[spec.typeKind];
+        auto term = manager.AcquireTerm(session, ti);
+        auto info = static_cast<CbcTypeInfo*>(ti.Raw());
+        TypeInfoBuilder builder(info, session, term, manager);
+        builder.InitMethodTable();
+        if (builder.errorCode != ERR_OK) {
+            return false;
+        }
+        info->base.validInheritNum     = builder.validInheritNum;
+        info->base.vExtensionDataStart = builder.extDefs;
+        info->dataMT                   = builder.dataMT;
+        builder.built                  = true;
+    }
+    initialized = true;
+    return true;
+}
+
 std::optional<TypeInfo> CreateTypeInfo(Engine::Session& session, TypeInfoManager& manager, Engine::GlobalTerm term)
 {
     Log::typeinfo.Log(Logging::Level::TRACE, [&](Stream::Output& out) {
@@ -1295,10 +1334,13 @@ static std::optional<TypeInfo> BuildTypeDef(TypeInfoBuilder& builder, bool needG
     auto def   = Decode::Read(builder.session, ident);
     bool isAot = def.GetFlags().Is(Image::TypeFlag::AOT);
     auto name  = Decode::Read(builder.session, def.GetName());
+    bool isFuture = name == CORE_FUTURE_TYPE_NAME;
 
-    bool mustBeCJNativeComputed = false
-        || (isAot && builder.targetTerm.GetLength() == 0) // some require special handling in runtime, conservatively treat any non-generic type as such.
-        || (name.compare(CORE_FUTURE_TYPE_NAME) == 0);    // std.core:Future<T> are generic type that have a special treatment from runtime/compiler.
+    bool mustBeCJNativeComputed =
+        false ||
+        (isAot && builder.targetTerm.GetLength() == 0
+        ) // some require special handling in runtime, conservatively treat any non-generic type as such.
+        || (isFuture && !Options::cbc_only); // Use the runtime's template when std.core is native.
     if (mustBeCJNativeComputed) {
         // FIXME: Pure cbc mode of execution must skip this path.
         std::string n(name);
@@ -1357,6 +1399,8 @@ static std::optional<TypeInfo> BuildTypeDef(TypeInfoBuilder& builder, bool needG
             syncFlag = MONITOR_CLASS;
         } else if (name == "std.sync:WaitQueue") {
             syncFlag = WAIT_QUEUE_CLASS;
+        } else if (isFuture) {
+            syncFlag = FUTURE_CLASS;
         }
         if (syncFlag) {
             // The runtime stores synchronization state beyond the CBC fields.
