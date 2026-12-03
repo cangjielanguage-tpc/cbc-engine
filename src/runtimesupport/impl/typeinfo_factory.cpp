@@ -77,6 +77,12 @@ constexpr uint8_t HAS_EXT_PART     = 0b10000000; // 128
 constexpr std::string_view CORE_FUTURE_TYPE_NAME      = "std.core:Future";
 constexpr std::string_view STD_REF_WEAK_REF_TYPE_NAME = "std.ref:WeakRef";
 
+// The runtime's CJFuture reserves four 8-byte slots after the header for
+// managed fields. Native synchronization state starts immediately after them.
+constexpr uint32_t FUTURE_MANAGED_FIELDS_SIZE = 4 * 8;
+// CJFuture::SYNC_OBJECT_SIZE includes the 8-byte object header.
+constexpr uint32_t FUTURE_INSTANCE_SIZE = 168 - 8;
+
 int64_t FakeWhereCond() { return -1; }
 
 static void* closureField() {
@@ -1291,11 +1297,11 @@ static std::optional<TypeInfo> BuildTypeDef(TypeInfoBuilder& builder, bool needG
     bool isAot = def.GetFlags().Is(Image::TypeFlag::AOT);
     auto name  = Decode::Read(builder.session, def.GetName());
 
-    bool mustBeCJNativeComputed = false
-        || (isAot && builder.targetTerm.GetLength() == 0) // some require special handling in runtime, conservatively treat any non-generic type as such.
-        || (name.compare(CORE_FUTURE_TYPE_NAME) == 0);    // std.core:Future<T> are generic type that have a special treatment from runtime/compiler.
+    bool isFuture = name.compare(CORE_FUTURE_TYPE_NAME) == 0;
+    // Retain runtime handling for non-generic AOT types and hybrid-mode Futures.
+    bool mustBeCJNativeComputed = (isAot && builder.targetTerm.GetLength() == 0)
+        || (isFuture && !Options::cbc_only);
     if (mustBeCJNativeComputed) {
-        // FIXME: Pure cbc mode of execution must skip this path.
         std::string n(name);
         auto res = QueryTypeInfoAOT(builder.session, *builder.manager, n.c_str(), builder.targetTerm);
         if (!res) {
@@ -1346,6 +1352,13 @@ static std::optional<TypeInfo> BuildTypeDef(TypeInfoBuilder& builder, bool needG
         builder.InitNoFields();
     }
     builder.InitTypeArgs();
+    if (isFuture && builder.errorCode == ERR_OK) {
+        if (builder.instanceSize > FUTURE_MANAGED_FIELDS_SIZE) {
+            FATAL("CBC Future fields overlap native synchronization storage: %s", builder.name);
+        }
+        builder.flag |= FUTURE_CLASS;
+        builder.instanceSize = FUTURE_INSTANCE_SIZE;
+    }
     if (!isAot) {
         builder.InitMethodTable();
     } else if (!Options::cbc_only) {
