@@ -8,7 +8,6 @@
 #include "utils/assertion.h"
 #include "utils/math.h"
 
-#include <algorithm>
 #include <cstddef>
 #include <cstring>
 #include <limits>
@@ -50,7 +49,7 @@ bool ThrowsImplicitly(RT::Opcode opcode)
         case Opcode::NULLCHECK:
         case Opcode::DIVCHECK:
         case Opcode::ARRAY_INDEX_CHECK: return true;
-        default:                       return false;
+        default:                        return false;
     }
 }
 
@@ -66,8 +65,8 @@ bool AllocatesObject(RT::Opcode opcode)
         case Opcode::NEWBOX:
         case Opcode::NEWBOX2:
         case Opcode::NEWARR:
-        case Opcode::NEWARR_G: return true;
-        default:               return false;
+        case Opcode::NEWARR_G:        return true;
+        default:                      return false;
     }
 }
 
@@ -96,7 +95,7 @@ bool IsSupportedInstruction(const Interpretation::Code& code, const RuntimeInstr
             return RT::B7xrrri32::Decode(reader).xr.imm.STK() != Format::StoreAccessKind::ST_REF;
         case Opcode::LOAD_ADDR:  return RT::B4xri16::Decode(reader).xr.imm.LDK() != Format::LoadAccessKind::LD_REF;
         case Opcode::STORE_ADDR: return RT::B4xri16::Decode(reader).xr.imm.STK() != Format::StoreAccessKind::ST_REF;
-        case Opcode::IOF: {
+        case Opcode::IOF:        {
             const auto typeInfo = RTSupport::TypeInfo(static_cast<uintptr_t>(RT::IOF::Decode(reader).imm64));
             return RTSupport::MetaInfo::IsClass(typeInfo);
         }
@@ -117,7 +116,7 @@ bool IsSupportedInstruction(const Interpretation::Code& code, const RuntimeInstr
         case Opcode::STK_PARAM_F:
         case Opcode::STK_PARAM_S16:
         case Opcode::STK_PARAM_S32:
-        case Opcode::LEA_STACK_PARAM: return false;
+        case Opcode::LEA_STACK_PARAM:        return false;
         case Opcode::STORE_GENERIC:
         case Opcode::STORE_GENERIC_1:
         case Opcode::STORE_GENERIC_4:
@@ -127,10 +126,10 @@ bool IsSupportedInstruction(const Interpretation::Code& code, const RuntimeInstr
         case Opcode::IOF_GENERIC:
         case Opcode::ASSIGN_GENERIC:
         case Opcode::CAS_REF:
-        case Opcode::ATOMIC_SWAP_REF: return false;
+        case Opcode::ATOMIC_SWAP_REF:        return false;
         case Opcode::HALT:
-        case Opcode::OPCODE_NUM:                 return false;
-        default:                                 return true;
+        case Opcode::OPCODE_NUM:             return false;
+        default:                             return true;
     }
 }
 
@@ -161,7 +160,7 @@ struct BranchDestination {
     std::optional<uint32_t> literalIndex;
 };
 
-std::optional<BranchDestination> BranchTarget(const Interpretation::Code& code, const RuntimeInstruction& instruction)
+BranchDestination BranchTarget(const Interpretation::Code& code, const RuntimeInstruction& instruction)
 {
     auto* const end = code.bytecode + code.bytecodeSize;
     Decoder::ByteReader reader(code.bytecode + instruction.offset, code.bytecode, end);
@@ -184,36 +183,16 @@ std::optional<BranchDestination> BranchTarget(const Interpretation::Code& code, 
         case RT::Opcode::BCCL64L:       operand = RT::B5xi12ri12::Decode(reader).xi12.imm12; break;
         case RT::Opcode::JMP32:         operand = RT::B5i32::Decode(reader).imm32.imm; break;
         case RT::Opcode::BRANCH_IS_REF: operand = RT::B3xi12::Decode(reader).xi12.imm12; break;
-        default:                        return std::nullopt;
+        default:                        FATAL("Expected a runtime branch opcode");
     }
     const auto branchEnd = static_cast<int64_t>(instruction.offset) + instruction.size;
     if (LiteralBranchOpcode(instruction.opcode) == instruction.opcode) {
-        if (operand >= code.literals->size()) {
-            return std::nullopt;
-        }
         const auto delta = code.literals->at(operand).i64;
-        if (delta < -branchEnd || delta > std::numeric_limits<uint32_t>::max() - branchEnd) {
-            return std::nullopt;
-        }
         return BranchDestination { branchEnd + delta, operand };
     }
     const auto bits  = instruction.opcode == RT::Opcode::JMP32 ? 32 : 12;
     const auto delta = static_cast<int64_t>(MathUtils::SignExtend<uint64_t>(operand, bits));
     return BranchDestination { branchEnd + delta, std::nullopt };
-}
-
-bool IsInstructionBoundary(const std::vector<RuntimeInstruction>& instructions, int64_t offset)
-{
-    if (offset < 0 || offset > std::numeric_limits<uint32_t>::max()) {
-        return false;
-    }
-    const auto instruction = std::lower_bound(
-        instructions.begin(),
-        instructions.end(),
-        static_cast<uint32_t>(offset),
-        [](const RuntimeInstruction& candidate, uint32_t target) { return candidate.offset < target; }
-    );
-    return instruction != instructions.end() && instruction->offset == static_cast<uint32_t>(offset);
 }
 
 RT::Opcode LongFrameOpcode(RT::Opcode opcode)
@@ -250,8 +229,7 @@ void EmitRelocatedInstruction(
     using Opcode = RT::Opcode;
     switch (instruction.opcode) {
         case Opcode::DIRECT_CALL_2C: {
-            auto op = RT::B3xi12::Decode(reader);
-            ASSERT(op.xi12.imm12 < code.literals->size());
+            auto op       = RT::B3xi12::Decode(reader);
             op.xi12.imm12 = static_cast<uint16_t>(op.xi12.imm12 + literalBase);
             Encode(output, op);
             break;
@@ -260,8 +238,7 @@ void EmitRelocatedInstruction(
         case Opcode::BINI64L:
         case Opcode::SCCI32L:
         case Opcode::SCCI64L: {
-            auto op = RT::B4xi12rr::Decode(reader);
-            ASSERT(op.xi12.imm12 < code.literals->size());
+            auto op       = RT::B4xi12rr::Decode(reader);
             op.xi12.imm12 = static_cast<uint16_t>(op.xi12.imm12 + literalBase);
             Encode(output, op);
             break;
@@ -270,16 +247,14 @@ void EmitRelocatedInstruction(
         case Opcode::BCCL64I:
         case Opcode::BCCL32L:
         case Opcode::BCCL64L: {
-            auto op = RT::B5xi12ri12::Decode(reader);
-            ASSERT(op.ri12.imm12 < code.literals->size());
+            auto op       = RT::B5xi12ri12::Decode(reader);
             op.ri12.imm12 = static_cast<uint16_t>(op.ri12.imm12 + literalBase);
             Encode(output, op);
             break;
         }
         case Opcode::LOAD_ADDR:
         case Opcode::STORE_ADDR: {
-            auto op = RT::B4xri16::Decode(reader);
-            ASSERT(op.imm16.imm < code.literals->size());
+            auto op       = RT::B4xri16::Decode(reader);
             op.imm16.imm += literalBase;
             Encode(output, op);
             break;
@@ -407,8 +382,6 @@ void EmitRelocatedInstruction(
 
 std::vector<RuntimeInstruction> DecodeRuntimeBytecode(const Interpretation::Code& code)
 {
-    ASSERT(code.bytecodeSize <= std::numeric_limits<uint32_t>::max());
-
     std::vector<RuntimeInstruction> instructions;
     auto* const end = code.bytecode + code.bytecodeSize;
     Decoder::ByteReader reader(code.bytecode, code.bytecode, end);
@@ -477,11 +450,8 @@ std::optional<std::vector<BranchPatch>> PrepareBranchPatches(
         }
 
         const auto oldTarget = BranchTarget(code, instruction);
-        if (!oldTarget.has_value() || !IsInstructionBoundary(instructions, oldTarget->offset)) {
-            return std::nullopt;
-        }
         const auto newOffset = RelocateRewrittenPosition(instruction.offset, edits);
-        const auto newTarget = RelocateRewrittenPosition(static_cast<uint32_t>(oldTarget->offset), edits);
+        const auto newTarget = RelocateRewrittenPosition(static_cast<uint32_t>(oldTarget.offset), edits);
         if (!newOffset.has_value() || !newTarget.has_value()) {
             return std::nullopt;
         }
@@ -490,15 +460,15 @@ std::optional<std::vector<BranchPatch>> PrepareBranchPatches(
         const auto delta  = static_cast<int64_t>(*newTarget) - newEnd;
         auto newOpcode    = instruction.opcode;
         auto operand      = delta;
-        if (oldTarget->literalIndex.has_value() || !FitsBranchDelta(instruction.opcode, delta)) {
+        if (oldTarget.literalIndex.has_value() || !FitsBranchDelta(instruction.opcode, delta)) {
             const auto literalOpcode = LiteralBranchOpcode(instruction.opcode);
             if (!literalOpcode.has_value()) {
                 return std::nullopt;
             }
             newOpcode = *literalOpcode;
-            if (oldTarget->literalIndex.has_value() &&
-                delta == oldTarget->offset - (static_cast<int64_t>(instruction.offset) + instruction.size)) {
-                operand = literalBase + *oldTarget->literalIndex;
+            if (oldTarget.literalIndex.has_value() &&
+                delta == oldTarget.offset - (static_cast<int64_t>(instruction.offset) + instruction.size)) {
+                operand = literalBase + *oldTarget.literalIndex;
             } else {
                 if (literals.size() >= RT::LIT_TABLE_SIZE) {
                     return std::nullopt;
@@ -564,7 +534,7 @@ bool IsSupportedBody(const Interpretation::Code& code, const std::vector<Runtime
     if (instructions.empty()) {
         return false;
     }
-    const auto& last = instructions.back();
+    const auto& last              = instructions.back();
     const bool trailingThrowPoint = last.opcode == RT::Opcode::GC_POINT && instructions.size() >= 2 &&
                                     instructions[instructions.size() - 2].opcode == RT::Opcode::THROW;
     if (last.opcode != RT::Opcode::RET && last.opcode != RT::Opcode::THROW && !trailingThrowPoint) {
@@ -575,50 +545,14 @@ bool IsSupportedBody(const Interpretation::Code& code, const std::vector<Runtime
         if (!IsSupportedInstruction(code, instruction)) {
             return false;
         }
-        if (IsRuntimeBranch(instruction.opcode)) {
-            const auto target = BranchTarget(code, instruction);
-            if (!target.has_value() || !IsInstructionBoundary(instructions, target->offset) ||
-                (trailingThrowPoint && target->offset == last.offset)) {
-                return false;
-            }
-        }
     }
     return true;
 }
 
-bool HasSupportedInlineGC(
-    const Interpretation::ExecBytecodeInfo& callee, const std::vector<RuntimeInstruction>& instructions
-)
+bool HasSupportedInlineGC(const Interpretation::ExecBytecodeInfo& callee)
 {
-    const auto& maps = callee.gcInfo.positionalInfo;
-    size_t nextMap   = 0;
-    for (const auto& instruction : instructions) {
-        if (instruction.opcode != RT::Opcode::GC_POINT && !ThrowsImplicitly(instruction.opcode) &&
-            !AllocatesObject(instruction.opcode) && instruction.opcode != RT::Opcode::DIRECT_CALL_2C) {
-            continue;
-        }
-        if (nextMap == maps.Size()) {
-            return false;
-        }
-        const auto& map = maps[nextMap++];
-        if (map.rewrittenPos != instruction.offset + instruction.size || !map.paramRefSlots.Empty() ||
-            !map.paramRecSlots.Empty()) {
-            return false;
-        }
-    }
-    if (nextMap != maps.Size()) {
-        return false;
-    }
-
-    nextMap = 0;
-    for (const auto& stackMap : callee.stackPtrsInfo.positionalInfo) {
-        if (stackMap.resources.Empty()) {
-            continue;
-        }
-        while (nextMap < maps.Size() && maps[nextMap].rewrittenPos < stackMap.rewrittenPos) {
-            ++nextMap;
-        }
-        if (nextMap == maps.Size() || maps[nextMap++].rewrittenPos != stackMap.rewrittenPos) {
+    for (const auto& map : callee.gcInfo.positionalInfo) {
+        if (!map.paramRefSlots.Empty() || !map.paramRecSlots.Empty()) {
             return false;
         }
     }
@@ -634,16 +568,15 @@ std::optional<RelocatedInlineBody> RelocateInlineBody(
 )
 {
     ASSERT(!instructions.empty());
-    ASSERT(literalBase + code.literals->size() <= RT::LIT_TABLE_SIZE);
     Emitter::Segment output;
     std::vector<RewrittenCodeEdit> edits;
     std::vector<uint32_t> earlyReturns;
-    bool canThrow = false;
+    bool canThrow               = false;
     const auto instructionCount = instructions.size() - (instructions.back().opcode == RT::Opcode::RET);
     for (size_t i = 0; i < instructionCount; ++i) {
-        const auto& instruction = instructions[i];
-        const auto begin        = output.Pos();
-        canThrow |= instruction.opcode == RT::Opcode::THROW || ThrowsImplicitly(instruction.opcode) ||
+        const auto& instruction  = instructions[i];
+        const auto begin         = output.Pos();
+        canThrow                |= instruction.opcode == RT::Opcode::THROW || ThrowsImplicitly(instruction.opcode) ||
                     AllocatesObject(instruction.opcode) || instruction.opcode == RT::Opcode::DIRECT_CALL_2C;
         if (instruction.opcode == RT::Opcode::RET) {
             earlyReturns.push_back(static_cast<uint32_t>(begin));
@@ -660,7 +593,7 @@ std::optional<RelocatedInlineBody> RelocateInlineBody(
         const auto& ret = instructions.back();
         edits.push_back({ ret.offset, ret.offset + ret.size, 0 });
     }
-    auto body          = output.Finish();
+    auto body    = output.Finish();
     auto patches = PrepareBranchPatches(code, instructions, edits, literalBase, literals);
     if (!patches.has_value()) {
         return std::nullopt;

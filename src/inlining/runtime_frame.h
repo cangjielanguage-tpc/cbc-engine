@@ -47,8 +47,8 @@ std::optional<ExpandedFrameLayout> ExpandFrame(
     const Interpretation::ExecBytecodeInfo& caller, uint32_t requiredInlineAreaSize, uint32_t addedSaveSize = 0
 );
 
-bool HasSupportedInlineFrame(const Interpretation::ExecBytecodeInfo& callee);
-
+// Size the shared and dedicated inline areas and compute each site's placement
+// and frame-wide GC reference offsets in the expanded caller frame.
 std::optional<InlineFramePlan> PlanInlineFrames(
     const Interpretation::ExecBytecodeInfo& caller, const std::vector<InlineCallSite>& sites
 );

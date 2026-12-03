@@ -24,7 +24,6 @@ enum class InlineRejectionReason {
     RECURSION,
     MISSING_BYTECODE,
     TOO_LARGE,
-    STACK_SLOTS,
     LIVENESS_INFO,
     EXCEPTION_REGIONS,
     UNSUPPORTED_ABI,
@@ -33,6 +32,7 @@ enum class InlineRejectionReason {
 
 bool HasSupportedInlineAbi(const Interpretation::ExecBytecodeInfo& callee);
 
+// Filter out callees that this inliner cannot handle before building the plan.
 InlineRejectionReason CheckInlineEligibility(
     Engine::Session& session,
     Interpretation::DynamicFunctionHandle* callerFuh,

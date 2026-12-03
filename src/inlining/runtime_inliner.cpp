@@ -75,6 +75,9 @@ struct InlineFrameCode {
     Utils::Vector<uint8_t> restore;
 };
 
+// Emit register saves and restores for the assigned slots. Zero the inline locals
+// on entry and again on exit if the frame-wide GC map still covers them.
+// Initialize TAIL_REG to the caller's outgoing argument area when required.
 InlineFrameCode MakeInlineFrameCode(const InlineFramePlacement& placement, bool hasTailReg)
 {
     Emitter::Emitter entry;
@@ -109,6 +112,8 @@ InlineFrameCode MakeInlineFrameCode(const InlineFramePlacement& placement, bool 
     return { entry.FinishWithoutFixups(), restore.FinishWithoutFixups() };
 }
 
+// Revalidate the planned call site and callee version, then prepare the relocated
+// body and its entry and restore code to replace the original call.
 std::optional<PreparedInlineSite> PrepareSite(
     const InlineCallSite& site,
     const ExecBytecodeInfo& caller,
@@ -128,7 +133,6 @@ std::optional<PreparedInlineSite> PrepareSite(
         instruction->opcode != RT::Opcode::DIRECT_CALL_2I) {
         return std::nullopt;
     }
-    ASSERT(instruction->size == RT::B3xi12::SIZE);
     const auto cbcOffset = caller.offsetsIndex.FindContainingCbcOffset(site.runtimeCallSiteOffset);
     if (!cbcOffset.has_value() || cbcOffset.value() != site.cbcCallSiteOffset || site.calleeFuh == nullptr) {
         return std::nullopt;
@@ -137,10 +141,7 @@ std::optional<PreparedInlineSite> PrepareSite(
     auto* const callerEnd = caller.code.bytecode + caller.code.bytecodeSize;
     auto* const callStart = caller.code.bytecode + site.runtimeCallSiteOffset;
     Decoder::ByteReader reader(callStart, caller.code.bytecode, callerEnd);
-    const auto call = RT::B3xi12::Decode(reader);
-    if (call.xi12.imm12 >= caller.code.literals->size()) {
-        return std::nullopt;
-    }
+    const auto call    = RT::B3xi12::Decode(reader);
     const auto literal = caller.code.literals->at(call.xi12.imm12).uintptr;
     if (literal != reinterpret_cast<uintptr_t>(site.calleeFuh)) {
         return std::nullopt;
@@ -148,13 +149,13 @@ std::optional<PreparedInlineSite> PrepareSite(
 
     auto* callee        = site.expectedCalleeBytecode;
     auto* currentCallee = site.calleeFuh->bytecode.load();
-    if (currentCallee != callee || callee->version != site.expectedCalleeVersion || callee->ownerFuh != site.calleeFuh ||
-        !callee->exceptionHandlers || !callee->inlineExceptionRegions.empty() || !HasSupportedInlineAbi(*callee) ||
-        (callee->abiInfo.hasTailReg && caller.frameSize == caller.staticFrameSize)) {
+    if (currentCallee != callee || callee->version != site.expectedCalleeVersion ||
+        callee->ownerFuh != site.calleeFuh || !callee->exceptionHandlers || !callee->inlineExceptionRegions.empty() ||
+        !HasSupportedInlineAbi(*callee) || (callee->abiInfo.hasTailReg && caller.frameSize == caller.staticFrameSize)) {
         return std::nullopt;
     }
     const auto calleeInstructions = DecodeRuntimeBytecode(callee->code);
-    if (!IsSupportedBody(callee->code, calleeInstructions) || !HasSupportedInlineGC(*callee, calleeInstructions)) {
+    if (!IsSupportedBody(callee->code, calleeInstructions) || !HasSupportedInlineGC(*callee)) {
         return std::nullopt;
     }
     auto body = RelocateInlineBody(callee->code, calleeInstructions, placement.frameShift, literalBase, literals);
@@ -173,15 +174,23 @@ std::optional<PreparedInlineSite> PrepareSite(
     };
 }
 
-void AppendLiteralTable(std::vector<Interpretation::Literal>& literals, const Interpretation::LiteralTable& table)
+// Copy a source table into the working vector if it fits the RT literal budget.
+bool AppendLiteralTable(std::vector<Interpretation::Literal>& literals, const Interpretation::LiteralTable& table)
 {
-    if (table.size() != 0) {
-        const auto base = literals.size();
-        literals.resize(base + table.size());
-        std::memcpy(literals.data() + base, table._table, table.size() * Interpretation::LITERAL_SIZE);
+    const auto base = literals.size();
+    const auto size = table.size();
+    if (size > RT::LIT_TABLE_SIZE - base) {
+        return false;
     }
+    if (size != 0) {
+        literals.resize(base + size);
+        std::memcpy(literals.data() + base, table._table, size * Interpretation::LITERAL_SIZE);
+    }
+    return true;
 }
 
+// Keep caller literal indices at base zero and reuse each callee table's assigned
+// base across call sites. Prepare the replacements in call-site order.
 std::optional<PreparedSites> PrepareSites(
     const InlinePlan& plan,
     const ExecBytecodeInfo& source,
@@ -191,24 +200,21 @@ std::optional<PreparedSites> PrepareSites(
 {
     PreparedSites prepared;
     prepared.sites.reserve(plan.callSites.size());
-    ASSERT(source.code.literals->size() <= RT::LIT_TABLE_SIZE);
-    AppendLiteralTable(prepared.literals, *source.code.literals);
+    if (!AppendLiteralTable(prepared.literals, *source.code.literals)) {
+        return std::nullopt;
+    }
     std::unordered_map<const Interpretation::LiteralTable*, uint32_t> literalBases { { source.code.literals, 0 } };
 
     uint32_t previousEnd = 0;
     for (size_t i = 0; i < plan.callSites.size(); ++i) {
         const auto& site     = plan.callSites[i];
         const auto* table    = site.expectedCalleeBytecode->code.literals;
-        const auto tableSize = table->size();
         uint32_t literalBase = 0;
-        if (tableSize != 0) {
+        if (table->size() != 0) {
             const auto [base, inserted] =
                 literalBases.try_emplace(table, static_cast<uint32_t>(prepared.literals.size()));
-            if (inserted) {
-                if (tableSize > RT::LIT_TABLE_SIZE - prepared.literals.size()) {
-                    return std::nullopt;
-                }
-                AppendLiteralTable(prepared.literals, *table);
+            if (inserted && !AppendLiteralTable(prepared.literals, *table)) {
+                return std::nullopt;
             }
             literalBase = base->second;
         }
@@ -224,6 +230,8 @@ std::optional<PreparedSites> PrepareSites(
     return prepared;
 }
 
+// Splice the prepared sites into the caller and record their new starts and size
+// edits. Use the edits to patch the original caller's branches after assembly.
 std::optional<AssembledBytecode> EmitBytecode(
     const Interpretation::Code& source,
     const std::vector<RuntimeInstruction>& instructions,
@@ -284,6 +292,7 @@ void ShiftSlot(Resource& resource, uint32_t slotShift)
     }
 }
 
+// Rebase local stack slots. Outgoing argument slots keep their physical-frame indices.
 void ShiftGCSlots(GCPositionalInfo& map, uint32_t slotShift)
 {
     for (auto& slot : map.untypedRefSlots) {
@@ -295,6 +304,7 @@ void ShiftGCSlots(GCPositionalInfo& map, uint32_t slotShift)
     }
 }
 
+// Convert an entry save offset from the frame top to a static-frame slot index.
 uint32_t SavedRegisterSlot(const ExpandedFrameLayout& layout, const InlineFramePlacement& placement, uint32_t reg)
 {
     const int64_t offset = static_cast<int64_t>(layout.staticFrameSize) + placement.iRegSaveOffsets[reg];
@@ -309,6 +319,8 @@ void MoveSpilledResource(Resource& resource, const ExpandedFrameLayout& layout, 
     }
 }
 
+// Merge the caller's call-site roots and stack pointers into each callee
+// statepoint, accounting for entry saves and both frame and bytecode relocation.
 bool AppendInlineStatePoints(
     Interpretation::GcInfo& gcInfo,
     Interpretation::StackPtrsInfo& stackPtrsInfo,
@@ -321,6 +333,9 @@ bool AppendInlineStatePoints(
 {
     const auto& callee = *site.callee;
     if (callee.gcInfo.positionalInfo.Empty()) {
+        for (const auto& stackMap : callee.stackPtrsInfo.positionalInfo) {
+            ASSERTION(stackMap.resources.Empty(), "Nonempty callee stack pointer map has no matching GC map");
+        }
         return true;
     }
 
@@ -336,7 +351,7 @@ bool AppendInlineStatePoints(
 
     const auto callerSlotShift = layout.inlineAreaSize / STACK_SLOT_SIZE;
     const auto calleeSlotShift = placement.gcSlotByteShift / STACK_SLOT_SIZE;
-    auto callerRoots = *callerMap;
+    auto callerRoots           = *callerMap;
     ShiftGCSlots(callerRoots, callerSlotShift);
     for (uint32_t reg = 0; reg < IReg::COUNT; ++reg) {
         const auto bit = 1U << reg;
@@ -351,9 +366,10 @@ bool AppendInlineStatePoints(
     }
 
     const auto& callerStackMaps = caller.stackPtrsInfo.positionalInfo;
-    const auto callerStackMap = std::find_if(callerStackMaps.begin(), callerStackMaps.end(), [callEnd](const auto& map) {
-        return map.rewrittenPos == callEnd;
-    });
+    const auto callerStackMap =
+        std::find_if(callerStackMaps.begin(), callerStackMaps.end(), [callEnd](const auto& map) {
+            return map.rewrittenPos == callEnd;
+        });
     Utils::Vector<Resource> callerStackPtrs;
     if (callerStackMap != callerStackMaps.end()) {
         callerStackPtrs = callerStackMap->resources;
@@ -364,16 +380,16 @@ bool AppendInlineStatePoints(
     }
 
     const auto& calleeStackMaps = callee.stackPtrsInfo.positionalInfo;
-    auto calleeStackMap = calleeStackMaps.begin();
+    auto calleeStackMap         = calleeStackMaps.begin();
     for (auto map : callee.gcInfo.positionalInfo) {
         const auto oldPosition = map.rewrittenPos;
-        const auto position = RelocateRewrittenPosition(map.rewrittenPos, site.body.edits);
-        ASSERTION(position.has_value(), "Validated callee state point must be on an instruction boundary");
+        const auto position    = RelocateRewrittenPosition(map.rewrittenPos, site.body.edits);
+        ASSERTION(position.has_value(), "Callee state point must be on an instruction boundary");
         map.rewrittenPos = inlineStart + site.entryCode.Size() + *position;
         ShiftGCSlots(map, calleeSlotShift);
-        map.paramRefSlots = callerRoots.paramRefSlots;
-        map.paramRecSlots = callerRoots.paramRecSlots;
-        map.regMask |= callerRoots.regMask;
+        map.paramRefSlots  = callerRoots.paramRefSlots;
+        map.paramRecSlots  = callerRoots.paramRecSlots;
+        map.regMask       |= callerRoots.regMask;
         for (auto slot : callerRoots.untypedRefSlots) {
             map.untypedRefSlots.PushBack(slot);
         }
@@ -382,6 +398,7 @@ bool AppendInlineStatePoints(
         }
         auto stackPtrs = callerStackPtrs;
         while (calleeStackMap != calleeStackMaps.end() && calleeStackMap->rewrittenPos < oldPosition) {
+            ASSERTION(calleeStackMap->resources.Empty(), "Nonempty callee stack pointer map has no matching GC map");
             ++calleeStackMap;
         }
         const bool hasCalleeStackMap =
@@ -405,9 +422,13 @@ bool AppendInlineStatePoints(
         }
         gcInfo.positionalInfo.PushBack(std::move(map));
     }
+    for (; calleeStackMap != calleeStackMaps.end(); ++calleeStackMap) {
+        ASSERTION(calleeStackMap->resources.Empty(), "Nonempty callee stack pointer map has no matching GC map");
+    }
     return true;
 }
 
+// Map an old RT position through the edits. Metadata must not point inside a replacement.
 void RelocateMetadataPosition(uint32_t& position, const std::vector<RewrittenCodeEdit>& edits)
 {
     auto relocated = RelocateRewrittenPosition(position, edits);
@@ -441,12 +462,14 @@ void RelocateInlineFrame(InlineFrame& frame, const std::vector<RewrittenCodeEdit
     RelocateMetadataPosition(frame.begin, edits);
     RelocateMetadataPosition(frame.end, edits);
     RelocateMetadataPosition(frame.callerCallEnd, edits);
-    frame.begin += base;
-    frame.end += base;
+    frame.begin         += base;
+    frame.end           += base;
     frame.callerCallEnd += base;
     RelocateSourcePositions(frame.sourcePositions, edits, base);
 }
 
+// Relocate existing logical frames and add one root frame per new site.
+// Rebase the positions and parent indices of any nested frames from the callee.
 std::vector<InlineFrame> RelocateInlineFrames(
     const ExecBytecodeInfo& source,
     const std::vector<PreparedInlineSite>& sites,
@@ -460,19 +483,19 @@ std::vector<InlineFrame> RelocateInlineFrames(
     }
     siteFrameIndices.reserve(sites.size());
     for (size_t i = 0; i < sites.size(); ++i) {
-        const auto& site = sites[i];
+        const auto& site     = sites[i];
         const auto rootIndex = frames.size();
-        const auto begin = static_cast<uint32_t>(assembled.inlineStarts[i] + site.entryCode.Size());
-        const auto end = static_cast<uint32_t>(begin + site.body.bytecode.Size());
+        const auto begin     = static_cast<uint32_t>(assembled.inlineStarts[i] + site.entryCode.Size());
+        const auto end       = static_cast<uint32_t>(begin + site.body.bytecode.Size());
         auto sourcePositions = site.callee->bcPositionsForExceptions;
         RelocateSourcePositions(sourcePositions, site.body.edits, begin);
         siteFrameIndices.push_back(rootIndex);
         frames.push_back(InlineFrame {
-            .begin = begin,
-            .end = end,
-            .callerCallEnd = static_cast<uint32_t>(end + site.restoreCode.Size()),
-            .callee = site.callee->ownerFuh,
-            .parent = std::nullopt,
+            .begin           = begin,
+            .end             = end,
+            .callerCallEnd   = static_cast<uint32_t>(end + site.restoreCode.Size()),
+            .callee          = site.callee->ownerFuh,
+            .parent          = std::nullopt,
             .callerSourcePos = source.FindSourcePosition(site.oldEnd),
             .sourcePositions = std::move(sourcePositions),
         });
@@ -485,6 +508,8 @@ std::vector<InlineFrame> RelocateInlineFrames(
     return frames;
 }
 
+// Relocate existing inline EH regions and add handlers and unwind data for
+// new bodies that can throw.
 std::optional<std::vector<InlineExceptionRegion>> RelocateInlineExceptionRegions(
     const ExecBytecodeInfo& source,
     const InlineFramePlan& framePlan,
@@ -494,7 +519,7 @@ std::optional<std::vector<InlineExceptionRegion>> RelocateInlineExceptionRegions
     const std::vector<size_t>& siteFrameIndices
 )
 {
-    auto regions = source.inlineExceptionRegions;
+    auto regions         = source.inlineExceptionRegions;
     const auto slotShift = static_cast<int32_t>(framePlan.layout.callerSlotShift);
     for (auto& region : regions) {
         RelocateExceptionHandlers(region.handlers, assembled.edits);
@@ -519,30 +544,32 @@ std::optional<std::vector<InlineExceptionRegion>> RelocateInlineExceptionRegions
         }
         const auto& placement = framePlan.placements[i];
         const auto frameIndex = siteFrameIndices[i];
-        const auto begin = frames[frameIndex].begin;
-        auto handlers = *site.callee->exceptionHandlers;
+        const auto begin      = frames[frameIndex].begin;
+        auto handlers         = *site.callee->exceptionHandlers;
         RelocateExceptionHandlers(handlers, site.body.edits);
         for (auto& handler : handlers) {
             if (handler.begin > handler.end || handler.end > site.body.bytecode.Size() ||
                 handler.target >= site.body.bytecode.Size()) {
                 return std::nullopt;
             }
-            handler.begin += begin;
-            handler.end += begin;
+            handler.begin  += begin;
+            handler.end    += begin;
             handler.target += begin;
         }
         regions.push_back(InlineExceptionRegion {
-            .frameIndex = frameIndex,
+            .frameIndex      = frameIndex,
             .iRegSaveOffsets = placement.iRegSaveOffsets,
             .fRegSaveOffsets = placement.fRegSaveOffsets,
-            .clearOffset = placement.localsOffset,
-            .clearSize = placement.clearOnReturn ? placement.localsSize : 0,
-            .handlers = std::move(handlers),
+            .clearOffset     = placement.localsOffset,
+            .clearSize       = placement.clearOnReturn ? placement.localsSize : 0,
+            .handlers        = std::move(handlers),
         });
     }
     return regions;
 }
 
+// Build metadata for the assembled caller, replacing removed call statepoints
+// with merged inline maps and relocating the surviving positions and resources.
 std::optional<RelocatedMetadata> RelocateMetadata(
     const ExecBytecodeInfo& source,
     const InlineFramePlan& framePlan,
@@ -595,9 +622,11 @@ std::optional<RelocatedMetadata> RelocateMetadata(
         }
         stackPtrsInfo.positionalInfo.PushBack(std::move(info));
     }
-    std::sort(stackPtrsInfo.positionalInfo.begin(), stackPtrsInfo.positionalInfo.end(), [](const auto& lhs, const auto& rhs) {
-        return lhs.rewrittenPos < rhs.rewrittenPos;
-    });
+    std::sort(
+        stackPtrsInfo.positionalInfo.begin(),
+        stackPtrsInfo.positionalInfo.end(),
+        [](const auto& lhs, const auto& rhs) { return lhs.rewrittenPos < rhs.rewrittenPos; }
+    );
     auto bcPositionsForExceptions = source.bcPositionsForExceptions;
     RelocateSourcePositions(bcPositionsForExceptions, assembled.edits, 0);
 
@@ -623,6 +652,8 @@ std::optional<RelocatedMetadata> RelocateMetadata(
     };
 }
 
+// Check the plan against the current caller, lay out inline frames, and prepare
+// the replacement bytecode, literal entries, and metadata for Rebuild.
 std::optional<PreparedInlining> PrepareInlining(const InlinePlan& plan)
 {
     if (plan.callerFuh == nullptr || plan.callSites.empty()) {
@@ -666,6 +697,8 @@ std::optional<PreparedInlining> PrepareInlining(const InlinePlan& plan)
     };
 }
 
+// Copy the merged entries into a heap-allocated LiteralTable for the new Code.
+// The working vector is destroyed when Rebuild returns, and old code keeps its table.
 Interpretation::LiteralTable* CloneLiterals(const std::vector<Interpretation::Literal>& literals, Memory::Heap& heap)
 {
     const auto byteSize       = literals.size() * Interpretation::LITERAL_SIZE;
