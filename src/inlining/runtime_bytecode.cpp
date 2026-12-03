@@ -8,6 +8,7 @@
 #include "utils/assertion.h"
 #include "utils/math.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstring>
 #include <limits>
@@ -70,6 +71,12 @@ bool AllocatesObject(RT::Opcode opcode)
     }
 }
 
+bool CanThrow(RT::Opcode opcode)
+{
+    return opcode == RT::Opcode::THROW || ThrowsImplicitly(opcode) || AllocatesObject(opcode) ||
+           opcode == RT::Opcode::DIRECT_CALL_2C;
+}
+
 bool IsSupportedInstruction(const Interpretation::Code& code, const RuntimeInstruction& instruction)
 {
     using Opcode = RT::Opcode;
@@ -110,7 +117,8 @@ bool IsSupportedInstruction(const Interpretation::Code& code, const RuntimeInstr
         case Opcode::CALL_CFUNC:
         case Opcode::VIRTUAL_CALL:
         case Opcode::INTERFACE_CALL:
-        case Opcode::INTERFACE_CALL_GENERIC: return false;
+        case Opcode::INTERFACE_CALL_GENERIC:
+        case Opcode::CATCH:                  return false;
         // Frame operands whose relocation or ABI semantics still need support.
         case Opcode::STK_PARAM:
         case Opcode::STK_PARAM_F:
@@ -228,12 +236,6 @@ void EmitRelocatedInstruction(
     };
     using Opcode = RT::Opcode;
     switch (instruction.opcode) {
-        case Opcode::DIRECT_CALL_2C: {
-            auto op       = RT::B3xi12::Decode(reader);
-            op.xi12.imm12 = static_cast<uint16_t>(op.xi12.imm12 + literalBase);
-            Encode(output, op);
-            break;
-        }
         case Opcode::BINI32L:
         case Opcode::BINI64L:
         case Opcode::SCCI32L:
@@ -531,22 +533,10 @@ void ApplyBranchPatches(uint8_t* bytecode, uint32_t bytecodeSize, const std::vec
 
 bool IsSupportedBody(const Interpretation::Code& code, const std::vector<RuntimeInstruction>& instructions)
 {
-    if (instructions.empty()) {
-        return false;
-    }
-    const auto& last              = instructions.back();
-    const bool trailingThrowPoint = last.opcode == RT::Opcode::GC_POINT && instructions.size() >= 2 &&
-                                    instructions[instructions.size() - 2].opcode == RT::Opcode::THROW;
-    if (last.opcode != RT::Opcode::RET && last.opcode != RT::Opcode::THROW && !trailingThrowPoint) {
-        return false;
-    }
-
-    for (const auto& instruction : instructions) {
-        if (!IsSupportedInstruction(code, instruction)) {
-            return false;
-        }
-    }
-    return true;
+    return !instructions.empty() && instructions.back().opcode == RT::Opcode::RET &&
+           std::all_of(instructions.begin(), instructions.end(), [&](const auto& instruction) {
+               return !CanThrow(instruction.opcode) && IsSupportedInstruction(code, instruction);
+           });
 }
 
 bool HasSupportedInlineGC(const Interpretation::ExecBytecodeInfo& callee)
@@ -567,17 +557,16 @@ std::optional<RelocatedInlineBody> RelocateInlineBody(
     std::vector<Interpretation::Literal>& literals
 )
 {
-    ASSERT(!instructions.empty());
+    ASSERT(!instructions.empty() && instructions.back().opcode == RT::Opcode::RET);
     Emitter::Segment output;
     std::vector<RewrittenCodeEdit> edits;
     std::vector<uint32_t> earlyReturns;
-    bool canThrow               = false;
-    const auto instructionCount = instructions.size() - (instructions.back().opcode == RT::Opcode::RET);
+    bool canThrow = false;
+    const auto instructionCount = instructions.size() - 1;
     for (size_t i = 0; i < instructionCount; ++i) {
-        const auto& instruction  = instructions[i];
-        const auto begin         = output.Pos();
-        canThrow                |= instruction.opcode == RT::Opcode::THROW || ThrowsImplicitly(instruction.opcode) ||
-                    AllocatesObject(instruction.opcode) || instruction.opcode == RT::Opcode::DIRECT_CALL_2C;
+        const auto& instruction = instructions[i];
+        const auto begin        = output.Pos();
+        canThrow |= CanThrow(instruction.opcode);
         if (instruction.opcode == RT::Opcode::RET) {
             earlyReturns.push_back(static_cast<uint32_t>(begin));
             Encode(output, RT::B5i32 { .opc = RT::Opcode::JMP32, .imm32 = { .imm = 0 } });
@@ -589,10 +578,8 @@ std::optional<RelocatedInlineBody> RelocateInlineBody(
             edits.push_back({ instruction.offset, instruction.offset + instruction.size, size });
         }
     }
-    if (instructionCount != instructions.size()) {
-        const auto& ret = instructions.back();
-        edits.push_back({ ret.offset, ret.offset + ret.size, 0 });
-    }
+    const auto& ret = instructions.back();
+    edits.push_back({ ret.offset, ret.offset + ret.size, 0 });
     auto body    = output.Finish();
     auto patches = PrepareBranchPatches(code, instructions, edits, literalBase, literals);
     if (!patches.has_value()) {

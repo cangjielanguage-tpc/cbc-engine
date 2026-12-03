@@ -5,37 +5,15 @@
 
 #include "engine/image/reader.h"
 #include "engine/terms.h"
-#include "interpreter/ectype.h"
 #include "interpreter/frame.h"
 #include "interpreter/function_handle.h"
 
 namespace EHSupport {
 
-static void RestoreInlineCaller(
-    const Interpretation::InlineExceptionRegion& region, Interpretation::Ectype& ectype, uint8_t* frameStart
-)
-{
-    for (size_t i = 0; i < region.iRegSaveOffsets.size(); ++i) {
-        if (const auto offset = region.iRegSaveOffsets[i]; offset != 0) {
-            std::memcpy(&ectype.iregs[i], frameStart + offset, sizeof(ectype.iregs[i]));
-        }
-    }
-    for (size_t i = 0; i < region.fRegSaveOffsets.size(); ++i) {
-        if (const auto offset = region.fRegSaveOffsets[i]; offset != 0) {
-            std::memcpy(&ectype.fregs[i], frameStart + offset, sizeof(ectype.fregs[i]));
-        }
-    }
-    if (region.clearSize != 0) {
-        std::memset(frameStart + region.clearOffset, 0, region.clearSize);
-    }
-}
-
 uint64_t engine_get_exception_handler(
     Interpretation::DynamicFunctionHandle* handle,
     Decoder::ByteReader& reader,
-    Interpretation::ExecBytecodeInfo* bytecode,
-    Interpretation::Ectype& ectype,
-    uint8_t* frameStart
+    Interpretation::ExecBytecodeInfo* bytecode
 )
 {
     Engine::Session session(Engine::GetEngineInstance());
@@ -57,19 +35,6 @@ uint64_t engine_get_exception_handler(
     }
 
     const auto throwPos = bcPos - 1;
-    const auto& inlineRegions = bytecode->inlineExceptionRegions;
-    const auto inlineRegion = std::find_if(inlineRegions.begin(), inlineRegions.end(), [&](const auto& region) {
-        const auto& frame = bytecode->inlineFrames[region.frameIndex];
-        return frame.begin <= throwPos && throwPos < frame.end;
-    });
-    if (inlineRegion != inlineRegions.end()) {
-        if (const auto target = inlineRegion->FindHandler(throwPos)) {
-            reader.Advance(static_cast<int64_t>(*target) - bcPos);
-            return EXC_HANDLER_FOUND;
-        }
-    }
-    const auto exPos =
-        inlineRegion == inlineRegions.end() ? throwPos : bytecode->inlineFrames[inlineRegion->frameIndex].callerCallEnd - 1;
     auto methodCode = Decode::Read(session, methodDef.MethodCode().value());
     auto regions    = Decode::GetExceptionRegions(session, methodCode);
     auto it         = std::find_if(regions.begin(), regions.end(), [&](const Image::ExceptionRegion& region) {
@@ -81,7 +46,7 @@ uint64_t engine_get_exception_handler(
             return false;
         }
 
-        return regStart.value() <= exPos && exPos <= regEnd.value();
+        return regStart.value() <= throwPos && throwPos <= regEnd.value();
     });
 
     if (it == regions.end()) {
@@ -95,9 +60,6 @@ uint64_t engine_get_exception_handler(
     }
 
     auto delta = static_cast<int64_t>(target.value()) - static_cast<int64_t>(bcPos);
-    if (inlineRegion != inlineRegions.end()) {
-        RestoreInlineCaller(*inlineRegion, ectype, frameStart);
-    }
     reader.Advance(delta);
     return EXC_HANDLER_FOUND;
 }

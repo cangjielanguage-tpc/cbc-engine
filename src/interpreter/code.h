@@ -3,7 +3,6 @@
 
 #include "engine/image/flags.h"
 #include "utils/vector.h"
-#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <utility>
@@ -144,16 +143,9 @@ struct AbiInfo {
     bool hasTailReg;
 };
 
-struct RuntimeExceptionHandler {
-    uint32_t begin;
-    uint32_t end;
-    uint32_t target;
-};
-
 struct InlineFrame {
     uint32_t begin;
     uint32_t end;
-    uint32_t callerCallEnd;
     const DynamicFunctionHandle* callee;
     std::optional<size_t> parent;
     std::optional<uint32_t> callerSourcePos;
@@ -163,17 +155,6 @@ struct InlineFrame {
 struct StackTraceFrame {
     const DynamicFunctionHandle* function;
     std::optional<uint32_t> sourcePos;
-};
-
-struct InlineExceptionRegion {
-    size_t frameIndex;
-    std::array<int32_t, IReg::COUNT> iRegSaveOffsets;
-    std::array<int32_t, FReg::COUNT> fRegSaveOffsets;
-    int32_t clearOffset;
-    uint32_t clearSize;
-    std::vector<RuntimeExceptionHandler> handlers;
-
-    std::optional<uint32_t> FindHandler(uint32_t throwPos) const;
 };
 
 struct ExecBytecodeInfo {
@@ -188,9 +169,7 @@ struct ExecBytecodeInfo {
     StackPtrsInfo stackPtrsInfo;
     InstructionOffsetsIndex offsetsIndex; // TODO: remove, use bcPositionsForExceptions
     std::vector<std::pair<uint32_t, uint32_t>> bcPositionsForExceptions;
-    std::optional<std::vector<RuntimeExceptionHandler>> exceptionHandlers { std::in_place };
     std::vector<InlineFrame> inlineFrames;
-    std::vector<InlineExceptionRegion> inlineExceptionRegions;
 
     // for profiling
     uint64_t version = 0;

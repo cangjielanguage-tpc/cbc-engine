@@ -53,14 +53,6 @@ std::vector<StackTraceFrame> ExecBytecodeInfo::GetStackTraceFrames(uint32_t rtPo
     return { { ownerFuh, FindSourcePosition(rtPos) } };
 }
 
-std::optional<uint32_t> InlineExceptionRegion::FindHandler(uint32_t throwPos) const
-{
-    const auto handler = std::find_if(handlers.begin(), handlers.end(), [throwPos](const auto& candidate) {
-        return candidate.begin <= throwPos && throwPos < candidate.end;
-    });
-    return handler == handlers.end() ? std::nullopt : std::optional { handler->target };
-}
-
 Stream::Output& operator<<(Stream::Output& out, const ExecBytecodeInfo& bc)
 {
     using namespace Stream;
@@ -123,13 +115,6 @@ Stream::Output& operator<<(Stream::Output& out, const ExecBytecodeInfo& bc)
         separator = ", ";
     }
     out2 << "]" << endl;
-    for (const auto& region : bc.inlineExceptionRegions) {
-        const auto& frame = bc.inlineFrames[region.frameIndex];
-        out2.PrintLn("InlineExceptionRegion [{}, {}) -> caller call end {}", frame.begin, frame.end, frame.callerCallEnd);
-        for (const auto& handler : region.handlers) {
-            out2.PrintLn("  handler [{}, {}) -> {}", handler.begin, handler.end, handler.target);
-        }
-    }
 
     return out << "}" << endl;
 }
