@@ -359,6 +359,14 @@ static void* GetLandingPad(void* fa, void* pc)
     if (fa == nullptr || ClassifyFrame(fa, pc) != INT_INTERPRETED) {
         return nullptr;
     }
+    auto* reader = reinterpret_cast<Decoder::ByteReader*>(static_cast<uint8_t*>(fa) - READER_SLOT_OFFSET);
+    auto* fuh = *reinterpret_cast<Interpretation::DynamicFunctionHandle**>(static_cast<uint8_t*>(fa) - FUH_SLOT_OFFSET);
+    if (reader->Cursor() == fuh->bytecode.load()->code.bytecode) {
+        if (pc != reinterpret_cast<void*>(&Asm::engine_after_stack_grow)) {
+            return nullptr;
+        }
+        return reinterpret_cast<void*>(&Asm::engine_soe_landing_pad);
+    }
     return reinterpret_cast<void*>(&Asm::common_landing_pad);
 }
 
