@@ -25,7 +25,6 @@ enum class InlineRejectionReason {
     MISSING_BYTECODE,
     TOO_LARGE,
     LIVENESS_INFO,
-    EXCEPTION_REGIONS,
     UNSUPPORTED_ABI,
     UNSUPPORTED_INSTRUCTION,
 };

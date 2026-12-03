@@ -51,8 +51,7 @@ std::optional<std::vector<BranchPatch>> PrepareBranchPatches(
 // preserving the other encoded fields.
 void ApplyBranchPatches(uint8_t* bytecode, uint32_t bytecodeSize, const std::vector<BranchPatch>& patches);
 
-// Inline candidates must have a nonempty body of supported RT instructions.
-// Allowed endings are RET, THROW, and THROW followed by GC_POINT.
+// Check for a nonempty body ending in RET with supported, non-throwing instructions.
 bool IsSupportedBody(const Interpretation::Code& code, const std::vector<RuntimeInstruction>& instructions);
 
 // The bytecode producer supplies the statepoint maps. Inlining only supports

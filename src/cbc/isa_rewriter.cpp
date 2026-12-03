@@ -2222,26 +2222,6 @@ static std::vector<std::pair<uint32_t, uint32_t>> CalculateBcPositionsForExcepti
     return bcPositions;
 }
 
-static std::optional<std::vector<Interpretation::RuntimeExceptionHandler>> CalculateExceptionHandlers(
-    Engine::Session& session, const MethodCode& code, const InstructionOffsetsIndex& offsetsIndex
-)
-{
-    std::vector<Interpretation::RuntimeExceptionHandler> handlers;
-    if (code.rawExTable.start == code.rawExTable.end) {
-        return handlers;
-    }
-    for (const auto& region : Decode::GetExceptionRegions(session, code)) {
-        const auto begin = offsetsIndex.FindMappedOffset(InstructionType::CBC, region.start);
-        const auto end = offsetsIndex.FindMappedOffset(InstructionType::CBC, region.end);
-        const auto target = offsetsIndex.FindMappedOffset(InstructionType::CBC, region.target);
-        if (!begin || !end || !target) {
-            return std::nullopt;
-        }
-        handlers.push_back({ *begin, *end, *target });
-    }
-    return handlers;
-}
-
 #if CBC_ENGINE_ENABLE_ISA_FORMATTING
 static std::string Descriptor(Engine::Session& session, Image::Identifier<Image::MethodDefinition> method)
 {
@@ -2332,7 +2312,6 @@ std::optional<Interpretation::ExecBytecodeInfo> Rewrite(
 
     auto rewrittenCode = emitter.Build(heap);
     auto offsetsIndex = rewriter.BuildOffsetsIndex();
-    auto exceptionHandlers = CalculateExceptionHandlers(session, code, offsetsIndex);
 
     return Interpretation::ExecBytecodeInfo {
         .code             = rewrittenCode,
@@ -2354,7 +2333,6 @@ std::optional<Interpretation::ExecBytecodeInfo> Rewrite(
             },
         .offsetsIndex             = std::move(offsetsIndex),
         .bcPositionsForExceptions = CalculateBcPositionsForExceptions(session, code, emitter, rewriter.statePoints),
-        .exceptionHandlers        = std::move(exceptionHandlers),
     };
 }
 
