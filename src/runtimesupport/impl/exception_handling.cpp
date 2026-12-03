@@ -26,9 +26,7 @@ uint64_t engine_get_exception_handler(Interpretation::DynamicFunctionHandle* han
 
     auto bcPos      = reader.Cursor() - bcStart;
 
-    if (bcPos == 0) {
-        return EXC_SOE_THROWN;
-    }
+    ASSERT(bcPos > 0);
 
     auto exPos      = bcPos - 1;
     auto methodCode = Decode::Read(session, methodDef.MethodCode().value());

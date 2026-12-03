@@ -41,6 +41,7 @@
     #define engine_throw_out_of_interpreter _engine_throw_out_of_interpreter
     #define engine_implicit_exception_thrower _engine_implicit_exception_thrower
     #define common_landing_pad _common_landing_pad
+    #define engine_soe_landing_pad _engine_soe_landing_pad
     #define engine_stack_grow_stub _engine_stack_grow_stub
     #define engine_i2n_stub _engine_i2n_stub
     #define engine_after_stack_grow _engine_after_stack_grow
@@ -104,6 +105,7 @@ declare_hidden engine_newobject_pinned_function
 declare_hidden engine_newarray_function
 declare_hidden engine_newthread_nret_function
 declare_hidden common_landing_pad
+declare_hidden engine_soe_landing_pad
 declare_hidden engine_carrier_specific_offset
 declare_hidden engine_cjthread_specific_offset
 declare_hidden engine_stack_grow_stub
@@ -866,6 +868,14 @@ common_landing_pad:
   mov rdi, rax
   jmp .Lengine_handle_exception
 
+engine_soe_landing_pad:
+  call engine_get_and_clear_pending_exception
+  mov EXTRA_REG, rax
+  restore_all_iregs rdi
+
+  add   rsp, STACK_OVERFLOW_REGDUMP_SIZE
+  jmp   .Lhandle_c2i_or_rethrow
+
 // expects: (ECTYPE_REG: ectype, rdi: exception reference)
 // Returns to interpretation loop with exception reference on ACC_REG
 // or throws exception reference using CJNative runtime interface if there is no any exception handler in consecutive interpreter frames.
@@ -887,13 +897,6 @@ common_landing_pad:
 .Lexception_handlers:
   .long .Lunwind_top_frame - .Lexception_handlers // EXC_HANDLER_NOT_FOUND
   .long .Lcatch_exception  - .Lexception_handlers // EXC_HANDLER_FOUND
-  .long .Lhandle_soe       - .Lexception_handlers // EXC_SOE_THROWN
-
-.Lhandle_soe:
-  restore_all_iregs rdi
-
-  add   rsp, STACK_OVERFLOW_REGDUMP_SIZE
-  jmp   .Lhandle_c2i_or_rethrow
 
 .Lcatch_exception:
   // Handler is found, set exception object to ACC_REG and continue interpretation

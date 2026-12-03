@@ -24,6 +24,7 @@ extern void engine_trampolines_dyn_static_end();
 extern void engine_iregs_only_c2i_call();
 extern void engine_all_regs_c2i_call();
 extern void common_landing_pad();
+extern void engine_soe_landing_pad();
 extern void engine_after_stack_grow();
 extern void engine_interpreted_start();
 extern void engine_interpreted_end();
