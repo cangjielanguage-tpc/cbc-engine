@@ -5,7 +5,8 @@
 namespace Image {
 
 struct VersionMetadata {
-    static constexpr InclusiveRange SUPPORTED_FILE_VESRION { 1, 1 };
+    static constexpr uint8_t SYNCHRONIZATION_LAYOUT_FILE_VERSION = 2;
+    static constexpr InclusiveRange SUPPORTED_FILE_VERSION { 1, SYNCHRONIZATION_LAYOUT_FILE_VERSION };
     static constexpr InclusiveRange SUPPORTED_BYTECODE_VERSION { 1, 1 };
 
     const uint8_t fileVersion;
@@ -16,8 +17,8 @@ struct VersionMetadata {
           bytecodeVersion(bytecodeVersion)
     {
         // TODO: throw proper exception
-        ASSERTION(SUPPORTED_FILE_VESRION.Covers(fileVersion), "unsupported file version");
-        ASSERTION(SUPPORTED_FILE_VESRION.Covers(bytecodeVersion), "unsupported bytecode version");
+        ASSERTION(SUPPORTED_FILE_VERSION.Covers(fileVersion), "unsupported file version");
+        ASSERTION(SUPPORTED_BYTECODE_VERSION.Covers(bytecodeVersion), "unsupported bytecode version");
     }
 };
 

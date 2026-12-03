@@ -74,8 +74,18 @@ constexpr uint8_t WAIT_QUEUE_CLASS = 0b00100000; // 32
 constexpr uint8_t HAS_REFLECTION   = 0b01000000; // 64
 constexpr uint8_t HAS_EXT_PART     = 0b10000000; // 128
 
-constexpr std::string_view CORE_FUTURE_TYPE_NAME      = "std.core:Future";
 constexpr std::string_view STD_REF_WEAK_REF_TYPE_NAME = "std.ref:WeakRef";
+
+uint8_t SynchronizationTypeFlag(Image::SynchronizationKind kind)
+{
+    switch (kind) {
+        case Image::SynchronizationKind::FUTURE:     return FUTURE_CLASS;
+        case Image::SynchronizationKind::MUTEX:      return MUTEX_CLASS;
+        case Image::SynchronizationKind::MONITOR:    return MONITOR_CLASS;
+        case Image::SynchronizationKind::WAIT_QUEUE: return WAIT_QUEUE_CLASS;
+    }
+    FATAL("invalid synchronization type");
+}
 
 int64_t FakeWhereCond() { return -1; }
 
@@ -1334,13 +1344,11 @@ static std::optional<TypeInfo> BuildTypeDef(TypeInfoBuilder& builder, bool needG
     auto def   = Decode::Read(builder.session, ident);
     bool isAot = def.GetFlags().Is(Image::TypeFlag::AOT);
     auto name  = Decode::Read(builder.session, def.GetName());
-    bool isFuture = name == CORE_FUTURE_TYPE_NAME;
+    auto synchronization = def->synchronizationLayout;
+    bool isFuture        = synchronization && synchronization->kind == Image::SynchronizationKind::FUTURE;
 
-    bool mustBeCJNativeComputed =
-        false ||
-        (isAot && builder.targetTerm.GetLength() == 0
-        ) // some require special handling in runtime, conservatively treat any non-generic type as such.
-        || (isFuture && !Options::cbc_only); // Use the runtime's template when std.core is native.
+    // Native Future<T> metadata is available in hybrid builds.
+    bool mustBeCJNativeComputed = (isAot && builder.targetTerm.GetLength() == 0) || (isFuture && !Options::cbc_only);
     if (mustBeCJNativeComputed) {
         // FIXME: Pure cbc mode of execution must skip this path.
         std::string n(name);
@@ -1391,23 +1399,16 @@ static std::optional<TypeInfo> BuildTypeDef(TypeInfoBuilder& builder, bool needG
     } else {
         builder.InitNoFields();
     }
-    if (!isAot) {
-        uint8_t syncFlag = 0;
-        if (name == "std.sync:Mutex") {
-            syncFlag = MUTEX_CLASS;
-        } else if (name == "std.sync:Monitor") {
-            syncFlag = MONITOR_CLASS;
-        } else if (name == "std.sync:WaitQueue") {
-            syncFlag = WAIT_QUEUE_CLASS;
-        } else if (isFuture) {
-            syncFlag = FUTURE_CLASS;
+    if (!isAot && synchronization && builder.errorCode == ERR_OK) {
+        auto headerSize = MetaInfo::ObjectHeaderSize();
+        if (synchronization->slotSize < headerSize ||
+            synchronization->slotSize - headerSize < static_cast<uint64_t>(builder.instanceSize)) {
+            LOGS_ERROR(Log::typeinfo, builder.session, "Synchronization slot is too small for {}", builder.targetTerm);
+            builder.errorCode = ERR_FIELD_LAYOUT_BUILD;
+            return std::nullopt;
         }
-        if (syncFlag) {
-            // The runtime stores synchronization state beyond the CBC fields.
-            constexpr uint32_t syncObjectSlotSize = 168;
-            builder.instanceSize = syncObjectSlotSize - MetaInfo::ObjectHeaderSize();
-            builder.flag |= syncFlag;
-        }
+        builder.instanceSize  = synchronization->slotSize - headerSize;
+        builder.flag         |= SynchronizationTypeFlag(synchronization->kind);
     }
     builder.InitTypeArgs();
     if (!isAot) {

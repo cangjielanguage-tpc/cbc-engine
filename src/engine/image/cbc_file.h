@@ -524,6 +524,18 @@ enum class EnumKind : uint8_t {
 ///
 /// Note: The interpretation of `superOrEnumType` depends on `enumKind` (i.e., whether
 /// the type represents a standard class hierarchy or a tagged enum/union variant).
+enum class SynchronizationKind : uint8_t {
+    FUTURE     = 1,
+    MUTEX      = 2,
+    MONITOR    = 3,
+    WAIT_QUEUE = 4
+};
+
+struct SynchronizationLayout {
+    SynchronizationKind kind;
+    uint32_t slotSize; // Includes the object header.
+};
+
 class TypeDefinition {
 public:
     struct Content {
@@ -539,6 +551,7 @@ public:
         EnumKind enumKind;
         RefSequence<Term> interfaces {};
         RefSequence<Term> unionFields {};
+        std::optional<SynchronizationLayout> synchronizationLayout {};
     };
 
     Identifier<TypeDefinition> const GetIdentifier() { return content.identifier; }
@@ -914,6 +927,7 @@ public:
     std::optional<Identifier<String>> mainTypeName;
 
     uint32_t poolOffset;
+    uint8_t fileVersion;
     Image::FileId id;
     std::string name; // TODO: remove `name` and `GetPath`, use `isMain` flag or somehow mark in Engine which file
                       // contains main.

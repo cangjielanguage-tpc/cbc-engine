@@ -113,9 +113,6 @@ std::optional<CbcFile> TryReadCbcFile(Image::FileId fileId, IO::RandomAccessFile
 {
     // TODO: file verification is required.
     IO::StreamFileReader reader(file, 0);
-    static const uint32_t FILE_VERSION_SHIFT = 24;
-    static constexpr auto MAGIC              = "CBC\x01";
-
     char magic[4];
     auto fileLength = file->FileLength();
     if (fileLength < sizeof(magic)) {
@@ -123,9 +120,10 @@ std::optional<CbcFile> TryReadCbcFile(Image::FileId fileId, IO::RandomAccessFile
     }
     reader.Read(magic, sizeof(magic));
 
-    if (memcmp(magic, MAGIC, sizeof(magic)) != 0)
+    auto fileVersion = static_cast<uint8_t>(magic[3]);
+    if (memcmp(magic, "CBC", 3) != 0 || !VersionMetadata::SUPPORTED_FILE_VERSION.Covers(fileVersion)) {
         return std::nullopt;
-    // TODO: file version checks
+    }
 
     // Do not bother with verification further.
 
@@ -178,6 +176,7 @@ std::optional<CbcFile> TryReadCbcFile(Image::FileId fileId, IO::RandomAccessFile
         .foreignLibs           = foreignLibs,
         .mainTypeName          = mainTypeName,
         .poolOffset            = poolOffset,
+        .fileVersion           = fileVersion,
         .id                    = fileId,
         .name                  = std::string(name),
     };

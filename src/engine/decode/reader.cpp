@@ -5,10 +5,30 @@
 #include "utils/misc.h"
 
 #include <cstdint>
+#include <string_view>
 
 namespace Decode {
 
 using namespace Image;
+
+static std::optional<SynchronizationLayout> LegacySynchronizationLayout(std::string_view name)
+{
+    // Version 1 images do not carry the runtime slot ABI.
+    constexpr uint32_t slotSize = 168;
+    if (name == "std.core:Future") {
+        return SynchronizationLayout { SynchronizationKind::FUTURE, slotSize };
+    }
+    if (name == "std.sync:Mutex") {
+        return SynchronizationLayout { SynchronizationKind::MUTEX, slotSize };
+    }
+    if (name == "std.sync:Monitor") {
+        return SynchronizationLayout { SynchronizationKind::MONITOR, slotSize };
+    }
+    if (name == "std.sync:WaitQueue") {
+        return SynchronizationLayout { SynchronizationKind::WAIT_QUEUE, slotSize };
+    }
+    return std::nullopt;
+}
 
 SourceCodeInfo Reader::GetSourceCodeInfo(Engine::Session& session, Code const& code)
 {
@@ -298,7 +318,8 @@ template <> Code Reader::Read(Engine::Session& session, Image::FileId fileId, Of
 
 template <> TypeDefinition Reader::Read(Engine::Session& session, Image::FileId fileId, Offset<TypeDefinition> offset)
 {
-    IO::StreamFileReader reader(*session.FileOf(fileId), session.CbcFileOf(fileId).GetTypeDefSectionOffs() + offset);
+    auto& file = session.CbcFileOf(fileId);
+    IO::StreamFileReader reader(*session.FileOf(fileId), file.GetTypeDefSectionOffs() + offset);
 
     auto name        = Image::Identifier(Offset<String>(reader.ReadU32()), fileId);
     auto regionId    = reader.ReadU8();
@@ -361,8 +382,24 @@ template <> TypeDefinition Reader::Read(Engine::Session& session, Image::FileId 
             case 0x7: def.enumKind = EnumKind::OPTION0; break;
             case 0x8: def.enumKind = EnumKind::OPTION1; break;
             case 0x9: def.enumKind = EnumKind::PRIMITIVE; break;
+            case 0xA: {
+                auto kind     = static_cast<SynchronizationKind>(reader.ReadU8());
+                auto slotSize = reader.ReadULEB();
+                ASSERTION(
+                    file.fileVersion >= VersionMetadata::SYNCHRONIZATION_LAYOUT_FILE_VERSION &&
+                        flags.Is(TypeKind::CLASS) && kind >= SynchronizationKind::FUTURE &&
+                        kind <= SynchronizationKind::WAIT_QUEUE && slotSize > 0 && slotSize <= UINT32_MAX &&
+                        !def.synchronizationLayout,
+                    "invalid synchronization layout"
+                );
+                def.synchronizationLayout = SynchronizationLayout { kind, static_cast<uint32_t>(slotSize) };
+                break;
+            }
             default:  FATAL("unexpected tag: %d", tag);
         }
+    }
+    if (file.fileVersion < VersionMetadata::SYNCHRONIZATION_LAYOUT_FILE_VERSION && flags.Is(TypeKind::CLASS)) {
+        def.synchronizationLayout = LegacySynchronizationLayout(Reader::Read(session, name));
     }
     return TypeDefinition(std::move(def));
 }

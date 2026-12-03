@@ -1654,9 +1654,7 @@ public:
 
         auto identifier = Engine::ExtractTypeDefIdentifier(type.term);
         auto def        = Decode::Read(session, identifier);
-        auto name       = Decode::Read(session, def.GetName());
-        return name == "std.core:Future" || name == "std.sync:Mutex" || name == "std.sync:Monitor" ||
-               name == "std.sync:WaitQueue";
+        return def->synchronizationLayout.has_value();
     }
 
     std::optional<Type> NewObject(IReg dst, uint32_t typeId, New kind)
