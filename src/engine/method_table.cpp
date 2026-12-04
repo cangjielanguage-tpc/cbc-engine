@@ -304,6 +304,15 @@ struct MethodTableBuilder {
         return left.method == right.method && left.genericContext == right.genericContext;
     }
 
+    // A concrete entry whose body is declared in an interface is a default body:
+    // either the contract's own default or a default inherited from a
+    // super-interface (e.g. Equatable.!= implementing the NotEqual.!= contract).
+    bool IsDefault(Entry const& entry)
+    {
+        return entry.state == State::CONCRETE && entry.genericContext.GetKind() == TermKind::TYPE &&
+               Decode::Read(session, ExtractTypeDefIdentifier(entry.genericContext)).GetFlags().Is(TypeKind::INTERFACE);
+    }
+
     Entry MakeEntry(Identifier<MethodDefinition> identifier, Term context)
     {
         auto method = Decode::Read(session, identifier);
@@ -372,7 +381,13 @@ struct MethodTableBuilder {
                     if (target.state == State::ABSTRACT) {
                         Bind(target, incoming);
                     } else if (incoming.state != State::ABSTRACT && !SameBody(target, incoming)) {
-                        target.state = State::COLLISION;
+                        // An override wins over an interface default body on
+                        // another inheritance path, regardless of merge order.
+                        if (IsDefault(target) && incoming.state == State::CONCRETE) {
+                            Bind(target, incoming);
+                        } else if (!IsDefault(incoming)) {
+                            target.state = State::COLLISION;
+                        }
                     }
                 }
             }
