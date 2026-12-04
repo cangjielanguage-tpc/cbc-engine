@@ -24,4 +24,6 @@ void VisitFrameRootsExpansion(
 void VisitGlobalRoots(DYN_RootVisitor visitor);
 uint32_t GetFrameSize(DYN_FramePointer fp);
 void FrameInfoProvider(DYN_InstructionPointer ip, DYN_FramePointer fp, INT_InterpretedFrameInfo* info);
-void FrameDescProvider(INT_FunctionHandle fuh, INT_BytecodePos pos, INT_InterpretedFrameDesc* frameDesc);
+void VisitFrameDescriptionsProvider(
+    INT_FunctionHandle fuh, void* pos, void* ctx, void (*callback)(void* ctx, INT_InterpretedFrameDesc* desc)
+);

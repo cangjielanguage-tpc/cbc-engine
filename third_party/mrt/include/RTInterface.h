@@ -83,14 +83,13 @@ typedef struct INT_InterpretedFrameInfo {
     INT_BytecodePos bcPos;
 } INT_InterpretedFrameInfo;
 
-// This struct describes interpreted method. Interpreter would fill this structure in `INT_FrameDescProviderFn` function
-// using `INT_InterpretedFrameInfo`.
+// Interpreted method description. The description and its strings are interpreter-owned
+// and valid only during the visitFrameDescriptions callback.
 typedef struct INT_InterpretedFrameDesc {
     size_t lineNumber;
     char* methodName;
     char* className;
     char* fileName;
-    void (*freeResources)(char* methodName, char* className, char* fileName);
 } INT_InterpretedFrameDesc;
 
 // Published unwind-context state. Values other than NORMAL/NATIVE are runtime-owned
@@ -237,17 +236,18 @@ typedef void (*DYN_PublishCJThreadSpecificDataFn)(DYN_CJThreadSpecificData*);
 //  this function call.
 typedef uint32_t (*INT_GetFrameSize)(DYN_FramePointer fp);
 
-// Provides description of given frame which could be used for precise stack trace generation.
+// Visits descriptions of a frame, innermost inlined method first and containing method last.
 // This method could be called by any thread (e.g. auxiliary stack dumper thread) to query information about
 // interpreter frames.
 // Important: this function may invoke "long-running" tasks (fseek, pthread_mutex_lock) so CJNative runtime
 //            should treat this method as "foreign" code.
 // params:
 // - fuh - Internal interpreter data pointer that's got by `INT_FrameInfoProviderFn`.
-// - bc - Internal interpreter data pointer that's got by `INT_FrameInfoProviderFn`.
-// - frameDesc - [OUT] Pointer to INT_InterpretedFrameDesc. Fields of this struct will be initialized by interpreter.
-typedef void (*INT_FrameDescProviderFn)(
-    INT_FunctionHandle fuh, INT_BytecodePos pos, INT_InterpretedFrameDesc* frameDesc);
+// - pos - Internal interpreter bytecode position obtained from `INT_FrameInfoProviderFn`.
+// - ctx - Context passed unchanged to callback.
+// - callback - Called synchronously for each description; copy any data needed after it returns.
+typedef void (*VisitFrameDescriptions)(
+    INT_FunctionHandle fuh, void* pos, void* ctx, void (*callback)(void* ctx, INT_InterpretedFrameDesc* desc));
 
 // Provides information related to interpreted frame that can be used later for getting a description of the frame
 // for printable stacktrace collection.
@@ -783,7 +783,7 @@ struct INT_InterpreterInterface {
     INT_CJThreadOnDestroyFn cjThreadOnDestroy;
 
     INT_GetFrameSize getFrameSize;
-    INT_FrameDescProviderFn frameDescProvider;
+    VisitFrameDescriptions visitFrameDescriptions;
     INT_FrameInfoProviderFn frameInfoProvider;
     INT_GetLandingPadFn getLandingPad;
 };
