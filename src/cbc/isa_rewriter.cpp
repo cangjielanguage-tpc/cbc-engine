@@ -502,6 +502,7 @@ struct IsaRewriter : public IsaParser {
     void CheckedCast(Format::CastType::Pair cast, AnyReg to, AnyReg from) override
     {
         EmitCast<Format::CheckedCasts>(cast, to, from);
+        BindStatePoint();
     }
 
     template <typename Kind> void EmitCast(Format::CastType::Pair cast, AnyReg to, AnyReg from)
