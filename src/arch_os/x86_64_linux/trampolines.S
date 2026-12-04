@@ -31,7 +31,6 @@
     #define engine_future_execute_function _engine_future_execute_function
     #define engine_set_runtime_cjthread_handle_function _engine_set_runtime_cjthread_handle_function
     #define engine_universal_direct_function_handles _engine_universal_direct_function_handles
-    #define engine_tls_function _engine_tls_function
     #define engine_read_generic _engine_read_generic
     #define engine_newobject_function _engine_newobject_function
     #define engine_newarray_function _engine_newarray_function
@@ -96,7 +95,6 @@ declare_hidden engine_c_abi_adapter
 declare_hidden engine_c_abi_adapter_start
 declare_hidden engine_c_abi_adapter_end
 declare_hidden engine_universal_direct_function_handles
-declare_hidden engine_tls_function
 declare_hidden engine_read_generic
 declare_hidden engine_throw_out_of_interpreter
 declare_hidden engine_implicit_exception_thrower
@@ -130,8 +128,6 @@ engine_universal_direct_function_handles:
   .skip 8 * TRAMPOLINE_COUNT
 
 .balign 64
-engine_tls_function:
-  .skip 8
 engine_throw_out_of_interpreter:
   .skip 8
 engine_implicit_exception_thrower:
@@ -329,11 +325,11 @@ engine_trampolines_dyn_static_end:
   mov   ECTYPE_REG, QWORD PTR [rip + engine_carrier_specific_offset]
   mov   r12, [TLS_REG + ECTYPE_REG]
   mov   ECTYPE_REG, QWORD PTR [rip + engine_cjthread_specific_offset]
-  lea   r12, [r12 + ECTYPE_REG] // address of slot in fiber data that contains ectype addr
-  mov   ECTYPE_REG, [r12]       // ectype addr
+  mov   ECTYPE_REG, [r12 + ECTYPE_REG] // interpreter data header
 
   test  ECTYPE_REG, ECTYPE_REG
   jz    .Lc2i_prepare_ectype\@
+  add   ECTYPE_REG, THREAD_DATA_ECTYPE_OFFSET
 
 .Lc2i_args_preparation\@:
   c2i_emit_iregs_abi \ireg_count
@@ -381,7 +377,6 @@ FUNC_START c2i_prepare_ectype
   movsd qword PTR [rsp + 0x30], xmm6
   movsd qword PTR [rsp + 0x38], xmm7
 
-  mov   rdi, r12
   call  engine_fiber_data_init
   xchg  ECTYPE_REG, rax
 
@@ -506,6 +501,10 @@ FUNC_START perform_2i_call
   call  engine_log_int_start
 #endif
 
+.macro restore_tls
+  mov   TLS_REG, [ECTYPE_REG - THREAD_DATA_ECTYPE_OFFSET]
+.endm
+
 .Lcontinue_after_stack_expand: // just repeat stack overflow check again after stack expansion
   mov   rax, [rbp - FUH_SLOT_OFFSET] // load Function Handle
   mov   rax, [rax + FUNCTION_HANDLE_BYTECODE_OFFSET]
@@ -617,6 +616,7 @@ FUNC_START perform_2i_call
   mov   rax, 0x20
   call  [rip + engine_stack_grow_stub]
 engine_after_stack_grow:
+  restore_tls
   restore_all_iregs rdi
 
   add   rsp, STACK_OVERFLOW_REGDUMP_SIZE
@@ -636,6 +636,7 @@ engine_after_stack_grow:
   mov  [ECTYPE_REG + ECTYPE_IREGS_OFFSET + ECTYPE_REG_SIZE], rax
   movq [ECTYPE_REG + ECTYPE_FREGS_OFFSET], xmm0
 
+  restore_tls
   jmp .Lrestart_interpretation
 .endm
 
@@ -669,6 +670,7 @@ engine_after_stack_grow:
   lea   r8, [rip + engine_c_abi_adapter]
   mov   r9, TLS_REG
   call  [rip + engine_i2n_stub] // the I2N stub calls engine_c_abi_adapter
+  restore_tls
   jmp   .Lrestart_interpretation
 
 .balign 16
@@ -681,11 +683,6 @@ engine_after_stack_grow:
 
   call  perform_2i_call
   jmp   .Lrestart_interpretation
-
-.macro restore_tls // spoils volatile registers!
-  call  [rip + engine_tls_function]
-  mov   TLS_REG, rax
-.endm
 
 .balign 16
 // expects: (ECTYPE_REG: ectype, TLS_REG: th, rdi: mask)
@@ -725,6 +722,7 @@ engine_after_stack_grow:
   mov   ecx, [rcx + TYPEINFO_INSTANCESIZE_OFFSET]
   // perform generic read
   call  [rip + engine_read_generic]
+  restore_tls
   jmp   .Lrestart_interpretation
 
 .balign 16
@@ -789,6 +787,7 @@ engine_after_stack_grow:
   lea   rdi, [rip + engine_fake_execute_closure]
   xor   edx, edx
   call  [rip + engine_newthread_nret_function]
+  restore_tls
   jmp  .Lrestart_interpretation
 
 // expects: (ECTYPE_REG: ectype, TLS_REG: th)
@@ -810,6 +809,7 @@ engine_after_stack_grow:
   mov   rdi, rsp
   xor   ecx, ecx
   call  [rip + engine_set_runtime_cjthread_handle_function]
+  restore_tls
   jmp  .Lrestart_interpretation
 
 // expects: (ECTYPE_REG: ectype, TLS_REG: th, rdi: exception type)

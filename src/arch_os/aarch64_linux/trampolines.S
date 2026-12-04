@@ -29,7 +29,6 @@
     #define engine_future_execute_function _engine_future_execute_function
     #define engine_set_runtime_cjthread_handle_function _engine_set_runtime_cjthread_handle_function
     #define engine_universal_direct_function_handles _engine_universal_direct_function_handles
-    #define engine_tls_function _engine_tls_function
     #define engine_read_generic _engine_read_generic
     #define engine_newobject_function _engine_newobject_function
     #define engine_newarray_function _engine_newarray_function
@@ -125,7 +124,6 @@ declare_hidden engine_trampolines_direct_start
 declare_hidden engine_all_regs_c2i_call
 declare_hidden engine_iregs_only_c2i_call
 declare_hidden engine_universal_direct_function_handles
-declare_hidden engine_tls_function
 declare_hidden engine_read_generic
 declare_hidden engine_newobject_function
 declare_hidden engine_newobject_pinned_function
@@ -162,9 +160,6 @@ engine_universal_direct_function_handles:
   .skip 8 * TRAMPOLINE_COUNT
 
 .balign 64
-.Lfunc_anchor:
-engine_tls_function:
-  .skip 8
 engine_throw_out_of_interpreter:
   .skip 8
 engine_implicit_exception_thrower:
@@ -329,10 +324,10 @@ engine_trampolines_dyn_static_end:
   ldr   x21, [TLS_REG, ECTYPE_REG]
   adrp  ECTYPE_REG, Page(engine_cjthread_specific_offset)
   ldr   ECTYPE_REG, [ECTYPE_REG, PageOff(engine_cjthread_specific_offset)]
-  add   x21, x21, ECTYPE_REG // address of slot in fiber data that contains ectype addr
-  ldr   ECTYPE_REG, [x21]    // ectype addr
+  ldr   ECTYPE_REG, [x21, ECTYPE_REG] // interpreter data header
 
   cbz   ECTYPE_REG, .Lc2i_prepare_ectype\@
+  add   ECTYPE_REG, ECTYPE_REG, #THREAD_DATA_ECTYPE_OFFSET
 CFI_LABEL .Lc2i_args_preparation\@
 
   c2i_emit_iregs_abi \ireg_count
@@ -377,7 +372,6 @@ FUNC_START c2i_prepare_ectype
   stp   d4, d5, [sp, #-16]!
   stp   d6, d7, [sp, #-16]!
 
-  mov   x0, x21
   bl    engine_fiber_data_init
 
   mov   ECTYPE_REG, x0
@@ -503,6 +497,10 @@ CFI_LABEL .Lhave_bytecode
   ldr   x9, [x9, #FUNCTION_HANDLE_BYTECODE_OFFSET]
 #endif
 
+.macro restore_tls
+  ldur  TLS_REG, [ECTYPE_REG, #-THREAD_DATA_ECTYPE_OFFSET]
+.endm
+
 CFI_LABEL .Lcontinue_after_stack_expand
   mov   x1, sp // save current sp for registers saving to the bottom of frame
 
@@ -584,6 +582,7 @@ CFI_LABEL .Lstack_overflow
   ldr   x10, [x10, PageOff(engine_stack_grow_stub)]
   blr   x10
 CFI_LABEL engine_after_stack_grow
+  restore_tls
 
   restore_all_iregs x10
   add   sp, sp, #STACK_OVERFLOW_REGDUMP_SIZE
@@ -621,6 +620,7 @@ CFI_LABEL .Lthunk_op_I2ICall
   str   x0, [ECTYPE_REG, #(ECTYPE_IREGS_OFFSET + ECTYPE_REG_SIZE)]
   str   d0, [ECTYPE_REG, #(ECTYPE_FREGS_OFFSET)]
 
+  restore_tls
   b     .Lrestart_interpretation
 .endm
 
@@ -650,18 +650,8 @@ CFI_LABEL .Lengine_i2n_call
   ldr   x10, [x10, PageOff(engine_i2n_stub)]
   blr   x10  // call I2N adapter
 
+  restore_tls
   b     .Lrestart_interpretation
-
-.balign 16
-CFI_LABEL get_tls
-  adrp  x10, Page(engine_tls_function)
-  ldr   x10, [x10, PageOff(engine_tls_function)]
-  br    x10
-
-.macro restore_tls // spoils volatile registers!
-  bl    get_tls
-  mov   TLS_REG, x0
-.endm
 
 .balign 16
 // expects: (ECTYPE_REG: ectype, TLS_REG: th, x0: mask)
@@ -702,6 +692,7 @@ CFI_LABEL .Lthunk_op_LoadGeneric
   adrp  x4, Page(engine_read_generic)
   ldr   x4, [x4, PageOff(engine_read_generic)]
   blr   x4
+  restore_tls
   b     .Lrestart_interpretation
 
 .balign 16
@@ -784,6 +775,7 @@ CFI_LABEL .Lthunk_op_Spawn
   adrp  x4, Page(engine_newthread_nret_function)
   ldr   x4, [x4, PageOff(engine_newthread_nret_function)]
   blr   x4
+  restore_tls
   b     .Lrestart_interpretation
 
 // expects: (ECTYPE_REG: ectype, TLS_REG: th)
@@ -805,6 +797,7 @@ CFI_LABEL .Lspawn_future_success
   adrp  x9, Page(engine_set_runtime_cjthread_handle_function)
   ldr   x9, [x9, PageOff(engine_set_runtime_cjthread_handle_function)]
   blr   x9
+  restore_tls
   b     .Lrestart_interpretation
 
 // expects: (ECTYPE_REG: ectype, TLS_REG: th, x0: exception type)

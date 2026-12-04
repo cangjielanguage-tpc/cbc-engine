@@ -2,17 +2,17 @@
 
 #include "entrypoint.h"
 #include "exception_handling.h"
+#include "fiber_data.h"
 #include "gc_support.h"
-#include "interpreter/ectype.h"
 #include "stack_expansion.h"
 #include "utils/assertion.h"
 #include "utils/logger.h"
 #include "utils/ostream.h"
 #include "utils/rt_logger.h"
 
-void FiberStart(DYN_CJThreadSpecificData* data) { *data = nullptr; }
+void FiberStart(DYN_CJThreadSpecificData** data) { *data = nullptr; }
 
-void FiberDestroy(DYN_CJThreadSpecificData* data)
+void FiberDestroy(DYN_CJThreadSpecificData** data)
 {
     if (*data == nullptr) {
         // ectype wasn't initialized for this fiber, nothing to do here
@@ -20,11 +20,12 @@ void FiberDestroy(DYN_CJThreadSpecificData* data)
     }
 
     LOG_INFO(RTSupport::Log::rt, "fiber destroy, fsd: {}, ectype: {}", Stream::Hex(data), Stream::Hex(*data));
-    delete static_cast<Interpretation::Ectype*>(*data)->Checked();
+    delete reinterpret_cast<Interpretation::FiberData*>(*data);
+    *data = nullptr;
 }
 
 void IterateFramesWithState(
-    DYN_CJThreadSpecificData threadSpecificData, void (*callback)(DYN_VisitingState, void*), void* ctx
+    DYN_CJThreadSpecificData* threadSpecificData, void (*callback)(DYN_VisitingState, void*), void* ctx
 )
 {
     if (IsEngineLoaded()) {
