@@ -617,7 +617,7 @@ CBC_EXPORT int interpreter_bridge_init(
 
     interpInterf->getFrameSize      = &GetFrameSize;
     interpInterf->frameInfoProvider = &FrameInfoProvider;
-    interpInterf->frameDescProvider = &FrameDescProvider;
+    interpInterf->visitFrameDescriptions = &VisitFrameDescriptionsProvider;
 
     interpInterf->getLandingPad = &GetLandingPad;
 
