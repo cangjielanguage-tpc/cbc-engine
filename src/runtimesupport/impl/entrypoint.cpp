@@ -25,6 +25,7 @@
 #include "rt_interface.h"
 #include "runtimesupport/adapters.h"
 #include "runtimesupport/impl/rt_syms.h"
+#include "runtimesupport/impl/rt_intrinsics.h"
 #include "runtimesupport/typeinfo_factory.h"
 #include "utils/assertion.h"
 #include "utils/logger.h"
@@ -496,7 +497,13 @@ CBC_EXPORT CbcStatus engine_initialize_rt_staging(CbcStagingSym* symbols, int co
             RTSupport::InitializeStaging(sym.symbol);
             continue;
         }
-        LOG_ERROR(RTSupport::Log::rt, "unknown staging symbol token {}", sym.token);
+        if (std::strncmp(sym.token, "CJ_MCC_", 7) == 0) {
+            if (sym.symbol == nullptr) {
+                return CBC_INVALID_ARGUMENT;
+            }
+            RTSupport::RuntimeIntrinsics::Install(sym.token, sym.symbol);
+            continue;
+        }        LOG_ERROR(RTSupport::Log::rt, "unknown staging symbol token {}", sym.token);
         return CBC_UNKNOWN_TOKEN;
     }
     return CBC_OK;

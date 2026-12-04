@@ -7,6 +7,7 @@
 #include "cbc_engine.h"
 #include "utils/logger.h"
 #include "utils/rt_logger.h"
+#include <string_view>
 
 namespace {
 
@@ -111,6 +112,34 @@ CBC_EXPORT CbcStatus engine_preset_init_staging(CbcDlsym resolver)
     // resolver only knows the actual runtime symbol names, so fall back to them.
     static constexpr std::pair<char const*, char const*> stagingSymbolNames[] = {
         { READ_WEAK_REF_TOKEN, "CJ_MCC_ReadWeakRef" },
+        { INTRINSIC_READ_WEAK_REF_TOKEN, "CJ_MCC_ReadWeakRef" },
+        { INTRINSIC_ACQUIRE_RAW_DATA_TOKEN, "CJ_MCC_AcquireRawData" },
+        { INTRINSIC_RELEASE_RAW_DATA_TOKEN, "CJ_MCC_ReleaseRawData" },
+        { INTRINSIC_DECODE_STACK_TRACE_TOKEN, "CJ_MCC_DecodeStackTrace" },
+        { INTRINSIC_FILL_IN_STACK_TRACE_TOKEN, "CJ_MCC_FillInStackTrace" },
+        { INTRINSIC_GET_ALL_THREAD_SNAPSHOTS_TOKEN, "CJ_MCC_GetAllThreadSnapshot" },
+        { INTRINSIC_GET_CURRENT_THREAD_SNAPSHOT_TOKEN, "CJ_MCC_GetCurrentThreadSnapshot" },
+        { INTRINSIC_GET_CURRENT_CJ_THREAD_OBJECT_TOKEN, "CJ_MCC_GetCurrentCJThreadObject" },
+        { INTRINSIC_SET_CURRENT_CJ_THREAD_OBJECT_TOKEN, "CJ_MCC_SetCurrentCJThreadObject" },
+        { INTRINSIC_IS_THREAD_OBJECT_INITED_TOKEN, "CJ_MCC_IsThreadObjectInited" },
+        { INTRINSIC_FUTURE_INIT_TOKEN, "CJ_MCC_FutureInit" },
+        { INTRINSIC_FUTURE_IS_COMPLETE_TOKEN, "CJ_MCC_FutureIsComplete" },
+        { INTRINSIC_FUTURE_NOTIFY_ALL_TOKEN, "CJ_MCC_FutureNotifyAll" },
+        { INTRINSIC_FUTURE_WAIT_TOKEN, "CJ_MCC_FutureWait" },
+        { INTRINSIC_EXCLUSIVE_SCOPE_TOKEN, "CJ_MCC_ExclusiveScope" },
+        { INTRINSIC_MONITOR_NOTIFY_TOKEN, "CJ_MCC_MonitorNotify" },
+        { INTRINSIC_MONITOR_NOTIFY_ALL_TOKEN, "CJ_MCC_MonitorNotifyAll" },
+        { INTRINSIC_MONITOR_WAIT_TOKEN, "CJ_MCC_MonitorWait" },
+        { INTRINSIC_MULTI_CONDITION_MONITOR_NOTIFY_TOKEN, "CJ_MCC_MultiConditionMonitorNotify" },
+        { INTRINSIC_MULTI_CONDITION_MONITOR_NOTIFY_ALL_TOKEN, "CJ_MCC_MultiConditionMonitorNotifyAll" },
+        { INTRINSIC_MULTI_CONDITION_MONITOR_WAIT_TOKEN, "CJ_MCC_MultiConditionMonitorWait" },
+        { INTRINSIC_MUTEX_CHECK_STATUS_TOKEN, "CJ_MCC_MutexCheckStatus" },
+        { INTRINSIC_MUTEX_INIT_TOKEN, "CJ_MCC_MutexInit" },
+        { INTRINSIC_MUTEX_LOCK_TOKEN, "CJ_MCC_MutexLock" },
+        { INTRINSIC_MUTEX_TRY_LOCK_TOKEN, "CJ_MCC_MutexTryLock" },
+        { INTRINSIC_MUTEX_UNLOCK_TOKEN, "CJ_MCC_MutexUnlock" },
+        { INTRINSIC_WAIT_QUEUE_INIT_TOKEN, "CJ_MCC_WaitQueueInit" },
+        { INTRINSIC_WAIT_QUEUE_FOR_MONITOR_INIT_TOKEN, "CJ_MCC_WaitQueueForMonitorInit" },
     };
 
     char buffer[CBC_FIND_SYM_ERR_MAX_LEN];

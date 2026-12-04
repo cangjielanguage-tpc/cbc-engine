@@ -129,6 +129,39 @@ CBC_EXPORT int interpreter_bridge_init(
 
 #define READ_WEAK_REF_TOKEN "ReadWeakRef:0"
 
+/// Runtime intrinsic tokens: AOT-flagged call references to `VERYFAKEINTRINSICSTYPE`
+/// methods carry only the runtime symbol name (e.g. `CJ_MCC_FillInStackTrace`), and in
+/// cbc-only mode there is no AOT dependency table to resolve them through. The launcher
+/// registers these staging tokens so the resolution path can bind the runtime symbols.
+#define INTRINSIC_READ_WEAK_REF_TOKEN        "CJ_MCC_ReadWeakRef:0"
+#define INTRINSIC_ACQUIRE_RAW_DATA_TOKEN     "CJ_MCC_AcquireRawData:0"
+#define INTRINSIC_RELEASE_RAW_DATA_TOKEN     "CJ_MCC_ReleaseRawData:0"
+#define INTRINSIC_DECODE_STACK_TRACE_TOKEN   "CJ_MCC_DecodeStackTrace:0"
+#define INTRINSIC_FILL_IN_STACK_TRACE_TOKEN  "CJ_MCC_FillInStackTrace:0"
+#define INTRINSIC_GET_ALL_THREAD_SNAPSHOTS_TOKEN "CJ_MCC_GetAllThreadSnapshot:0"
+#define INTRINSIC_GET_CURRENT_THREAD_SNAPSHOT_TOKEN "CJ_MCC_GetCurrentThreadSnapshot:0"
+#define INTRINSIC_GET_CURRENT_CJ_THREAD_OBJECT_TOKEN "CJ_MCC_GetCurrentCJThreadObject:0"
+#define INTRINSIC_SET_CURRENT_CJ_THREAD_OBJECT_TOKEN "CJ_MCC_SetCurrentCJThreadObject:0"
+#define INTRINSIC_IS_THREAD_OBJECT_INITED_TOKEN "CJ_MCC_IsThreadObjectInited:0"
+#define INTRINSIC_FUTURE_INIT_TOKEN          "CJ_MCC_FutureInit:0"
+#define INTRINSIC_FUTURE_IS_COMPLETE_TOKEN   "CJ_MCC_FutureIsComplete:0"
+#define INTRINSIC_FUTURE_NOTIFY_ALL_TOKEN    "CJ_MCC_FutureNotifyAll:0"
+#define INTRINSIC_FUTURE_WAIT_TOKEN          "CJ_MCC_FutureWait:0"
+#define INTRINSIC_EXCLUSIVE_SCOPE_TOKEN      "CJ_MCC_ExclusiveScope:0"
+#define INTRINSIC_MONITOR_NOTIFY_TOKEN       "CJ_MCC_MonitorNotify:0"
+#define INTRINSIC_MONITOR_NOTIFY_ALL_TOKEN   "CJ_MCC_MonitorNotifyAll:0"
+#define INTRINSIC_MONITOR_WAIT_TOKEN         "CJ_MCC_MonitorWait:0"
+#define INTRINSIC_MULTI_CONDITION_MONITOR_NOTIFY_TOKEN "CJ_MCC_MultiConditionMonitorNotify:0"
+#define INTRINSIC_MULTI_CONDITION_MONITOR_NOTIFY_ALL_TOKEN "CJ_MCC_MultiConditionMonitorNotifyAll:0"
+#define INTRINSIC_MULTI_CONDITION_MONITOR_WAIT_TOKEN "CJ_MCC_MultiConditionMonitorWait:0"
+#define INTRINSIC_MUTEX_CHECK_STATUS_TOKEN   "CJ_MCC_MutexCheckStatus:0"
+#define INTRINSIC_MUTEX_INIT_TOKEN           "CJ_MCC_MutexInit:0"
+#define INTRINSIC_MUTEX_LOCK_TOKEN           "CJ_MCC_MutexLock:0"
+#define INTRINSIC_MUTEX_TRY_LOCK_TOKEN       "CJ_MCC_MutexTryLock:0"
+#define INTRINSIC_MUTEX_UNLOCK_TOKEN         "CJ_MCC_MutexUnlock:0"
+#define INTRINSIC_WAIT_QUEUE_INIT_TOKEN      "CJ_MCC_WaitQueueInit:0"
+#define INTRINSIC_WAIT_QUEUE_FOR_MONITOR_INIT_TOKEN "CJ_MCC_WaitQueueForMonitorInit:0"
+
 typedef struct {
     char const* token;
     void* symbol;
