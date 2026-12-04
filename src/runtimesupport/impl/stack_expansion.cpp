@@ -153,8 +153,7 @@ void VisitFrameRootsForStackPtrs(
             for (auto& paramSlot : gcPosInfo->paramRecSlots) {
                 auto loc = stackBottom + STACK_SLOT_SIZE * paramSlot;
                 LOG_TRACE(RTSupport::Log::gc, "paramslot {}, loc={}", Stream::Hex(paramSlot), Stream::Hex(loc));
-                auto refLocation = reinterpret_cast<Placeholder>(loc);
-                visitRef(refLocation);
+                visitRoot(reinterpret_cast<Placeholder>(loc));
             }
         }
 
