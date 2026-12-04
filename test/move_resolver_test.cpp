@@ -90,8 +90,8 @@ TEST(MoveResolver, ThreeCycle)
 TEST(MoveResolver, FRegCycle)
 {
     MoveResolver mr;
-    mr.AddMove(Location { 15 }, Location { 14 }); // FR1 <- FR0
-    mr.AddMove(Location { 14 }, Location { 15 }); // FR0 <- FR1
+    mr.AddMove(Location { 16 }, Location { 15 }); // FR1 <- FR0
+    mr.AddMove(Location { 15 }, Location { 16 }); // FR0 <- FR1
 
     RegsAndSlots r;
     r.Resolve(mr);
@@ -104,15 +104,15 @@ TEST(MoveResolver, FRegCycle)
 TEST(MoveResolver, SlotCycle)
 {
     MoveResolver mr;
-    mr.AddMove(Location { 31 }, Location { 30 }); // Slot1 <- Slot0
-    mr.AddMove(Location { 30 }, Location { 31 }); // Slot0 <- Slot1
+    mr.AddMove(Location::Slot(1), Location::Slot(0));
+    mr.AddMove(Location::Slot(0), Location::Slot(1));
 
     RegsAndSlots r;
     r.Resolve(mr);
 
     ASSERT_EQ(r.movCount, 2);
-    EXPECT_EQ(r.paramPassingStackSlots[1], Cell::Move(StValue(0)));
-    EXPECT_EQ(r.paramPassingStackSlots[0], Cell::Move(StValue(1)));
+    EXPECT_EQ(r.Slot(1), Cell::Move(StValue(0)));
+    EXPECT_EQ(r.Slot(0), Cell::Move(StValue(1)));
 }
 
 TEST(MoveResolver, SingleMove)
@@ -163,15 +163,19 @@ TEST(MoveResolver, LocationKind)
 {
     EXPECT_EQ(Location { 0 }.Kind(), Location::IREG);
     EXPECT_EQ(Location { 13 }.Kind(), Location::IREG);
-    EXPECT_EQ(Location { 14 }.Kind(), Location::FREG);
-    EXPECT_EQ(Location { 29 }.Kind(), Location::FREG);
-    EXPECT_EQ(Location { 30 }.Kind(), Location::SLOT);
-    EXPECT_EQ(Location { 35 }.Kind(), Location::SLOT);
+    EXPECT_EQ(Location { 14 }.Kind(), Location::IREG); // IR_ACC must be encodable as a register
+    EXPECT_EQ(Location { 15 }.Kind(), Location::FREG);
+    EXPECT_EQ(Location { 30 }.Kind(), Location::FREG);
+    EXPECT_EQ(Location::Slot(0).Kind(), Location::SLOT);
+    EXPECT_EQ(Location::Stack(12).Kind(), Location::SLOT);
 
-    EXPECT_EQ(Location { 14 }.FRegIdx(), 0u);
-    EXPECT_EQ(Location { 29 }.FRegIdx(), 15u);
-    EXPECT_EQ(Location { 30 }.SlotIdx(), 0u);
-    EXPECT_EQ(Location { 35 }.SlotIdx(), 5u);
+    EXPECT_EQ(Location::IReg(IReg::IR_ACC).IRegIdx(), static_cast<uint32_t>(IReg::IR_ACC));
+    EXPECT_EQ(Location { 15 }.FRegIdx(), 0u);
+    EXPECT_EQ(Location { 30 }.FRegIdx(), 15u);
+    EXPECT_EQ(Location::Slot(0).SlotIdx(), 0u);
+    EXPECT_EQ(Location::Slot(5).SlotIdx(), 5u);
+    EXPECT_EQ(Location::Stack(12).StackOffset(), 12u);
+    EXPECT_NE(Location::Stack(8), Location::Stack(12));
 }
 
 // --- Similar resource tests: dst and src from the same resource class ---
@@ -216,9 +220,9 @@ TEST(MoveResolver, SimilarFRegNoCycle)
 {
     // Both src and dst are param-passing FRs (FR0-FR7), no cycles.
     MoveResolver mr;
-    mr.AddMove(Location { 15 }, Location { 14 }); // FR1 <- FR0
-    mr.AddMove(Location { 17 }, Location { 16 }); // FR3 <- FR2
-    mr.AddMove(Location { 19 }, Location { 18 }); // FR5 <- FR4
+    mr.AddMove(Location { 16 }, Location { 15 }); // FR1 <- FR0
+    mr.AddMove(Location { 18 }, Location { 17 }); // FR3 <- FR2
+    mr.AddMove(Location { 20 }, Location { 19 }); // FR5 <- FR4
 
     RegsAndSlots r;
     r.Resolve(mr);
@@ -233,9 +237,9 @@ TEST(MoveResolver, SimilarFRegCycle)
 {
     // 3-cycle among param-passing FRs: FR0->FR1->FR2->FR0
     MoveResolver mr;
-    mr.AddMove(Location { 15 }, Location { 14 }); // FR1 <- FR0
-    mr.AddMove(Location { 16 }, Location { 15 }); // FR2 <- FR1
-    mr.AddMove(Location { 14 }, Location { 16 }); // FR0 <- FR2
+    mr.AddMove(Location { 16 }, Location { 15 }); // FR1 <- FR0
+    mr.AddMove(Location { 17 }, Location { 16 }); // FR2 <- FR1
+    mr.AddMove(Location { 15 }, Location { 17 }); // FR0 <- FR2
 
     RegsAndSlots r;
     r.Resolve(mr);
@@ -250,17 +254,17 @@ TEST(MoveResolver, SimilarSlotNoCycle)
 {
     // Both src and dst are stack slots, no cycles (impossible per doc).
     MoveResolver mr;
-    mr.AddMove(Location { 31 }, Location { 30 }); // Slot1 <- Slot0
-    mr.AddMove(Location { 33 }, Location { 32 }); // Slot3 <- Slot2
-    mr.AddMove(Location { 35 }, Location { 34 }); // Slot5 <- Slot4
+    mr.AddMove(Location::Slot(1), Location::Slot(0));
+    mr.AddMove(Location::Slot(3), Location::Slot(2));
+    mr.AddMove(Location::Slot(5), Location::Slot(4));
 
     RegsAndSlots r;
     r.Resolve(mr);
 
     ASSERT_EQ(r.movCount, 3);
-    EXPECT_EQ(r.paramPassingStackSlots[1], Cell::Move(StValue(0)));
-    EXPECT_EQ(r.paramPassingStackSlots[3], Cell::Move(StValue(2)));
-    EXPECT_EQ(r.paramPassingStackSlots[5], Cell::Move(StValue(4)));
+    EXPECT_EQ(r.Slot(1), Cell::Move(StValue(0)));
+    EXPECT_EQ(r.Slot(3), Cell::Move(StValue(2)));
+    EXPECT_EQ(r.Slot(5), Cell::Move(StValue(4)));
 }
 
 // --- Doc invariant: volatile src -> param-passing dst (no cycle) ---
@@ -325,9 +329,9 @@ TEST(MoveResolver, FullFRegParamCycle)
     // 8-cycle: all x64 param-passing FRs (FR0-FR7)
     MoveResolver mr;
     for (int i = 0; i < 7; i++) {
-        mr.AddMove(Location { 15 + i }, Location { 14 + i }); // FR(i+1) <- FRi
+        mr.AddMove(Location { 16 + i }, Location { 15 + i }); // FR(i+1) <- FRi
     }
-    mr.AddMove(Location { 14 }, Location { 21 }); // FR0 <- FR7
+    mr.AddMove(Location { 15 }, Location { 22 }); // FR0 <- FR7
 
     RegsAndSlots r;
     r.Resolve(mr);
@@ -366,10 +370,10 @@ TEST(MoveResolver, ThreeIndependentCyclesMixed)
     MoveResolver mr;
     mr.AddMove(Location { 2 }, Location { 1 });   // IR2 <- IR1
     mr.AddMove(Location { 1 }, Location { 2 });   // IR1 <- IR2
-    mr.AddMove(Location { 15 }, Location { 14 }); // FR1 <- FR0
-    mr.AddMove(Location { 14 }, Location { 15 }); // FR0 <- FR1
-    mr.AddMove(Location { 31 }, Location { 30 }); // Slot1 <- Slot0
-    mr.AddMove(Location { 33 }, Location { 32 }); // Slot3 <- Slot2
+    mr.AddMove(Location { 16 }, Location { 15 }); // FR1 <- FR0
+    mr.AddMove(Location { 15 }, Location { 16 }); // FR0 <- FR1
+    mr.AddMove(Location::Slot(1), Location::Slot(0));
+    mr.AddMove(Location::Slot(3), Location::Slot(2));
 
     RegsAndSlots r;
     r.Resolve(mr);
@@ -380,8 +384,8 @@ TEST(MoveResolver, ThreeIndependentCyclesMixed)
     EXPECT_EQ(r.iregs[1], Cell::Move(IrValue(2)));
     EXPECT_EQ(r.fregs[1], Cell::Move(FrValue(0)));
     EXPECT_EQ(r.fregs[0], Cell::Move(FrValue(1)));
-    EXPECT_EQ(r.paramPassingStackSlots[1], Cell::Move(StValue(0)));
-    EXPECT_EQ(r.paramPassingStackSlots[3], Cell::Move(StValue(2)));
+    EXPECT_EQ(r.Slot(1), Cell::Move(StValue(0)));
+    EXPECT_EQ(r.Slot(3), Cell::Move(StValue(2)));
 }
 
 TEST(MoveResolver, IndependentCyclesWithSlotMoves)
@@ -391,11 +395,11 @@ TEST(MoveResolver, IndependentCyclesWithSlotMoves)
     mr.AddMove(Location { 2 }, Location { 1 });   // IR2 <- IR1
     mr.AddMove(Location { 3 }, Location { 2 });   // IR3 <- IR2
     mr.AddMove(Location { 1 }, Location { 3 });   // IR1 <- IR3
-    mr.AddMove(Location { 15 }, Location { 14 }); // FR1 <- FR0
-    mr.AddMove(Location { 14 }, Location { 15 }); // FR0 <- FR1
-    mr.AddMove(Location { 31 }, Location { 30 }); // Slot1 <- Slot0
-    mr.AddMove(Location { 33 }, Location { 32 }); // Slot3 <- Slot2
-    mr.AddMove(Location { 35 }, Location { 34 }); // Slot5 <- Slot4
+    mr.AddMove(Location { 16 }, Location { 15 }); // FR1 <- FR0
+    mr.AddMove(Location { 15 }, Location { 16 }); // FR0 <- FR1
+    mr.AddMove(Location::Slot(1), Location::Slot(0));
+    mr.AddMove(Location::Slot(3), Location::Slot(2));
+    mr.AddMove(Location::Slot(5), Location::Slot(4));
 
     RegsAndSlots r;
     r.Resolve(mr);
@@ -407,32 +411,32 @@ TEST(MoveResolver, IndependentCyclesWithSlotMoves)
     EXPECT_EQ(r.iregs[1], Cell::Move(IrValue(3)));
     EXPECT_EQ(r.fregs[1], Cell::Move(FrValue(0)));
     EXPECT_EQ(r.fregs[0], Cell::Move(FrValue(1)));
-    EXPECT_EQ(r.paramPassingStackSlots[1], Cell::Move(StValue(0)));
-    EXPECT_EQ(r.paramPassingStackSlots[3], Cell::Move(StValue(2)));
-    EXPECT_EQ(r.paramPassingStackSlots[5], Cell::Move(StValue(4)));
+    EXPECT_EQ(r.Slot(1), Cell::Move(StValue(0)));
+    EXPECT_EQ(r.Slot(3), Cell::Move(StValue(2)));
+    EXPECT_EQ(r.Slot(5), Cell::Move(StValue(4)));
 }
 
 TEST(MoveResolver, ManySlotMovesNoCycle)
 {
     // 6 independent slot moves, no register moves
     MoveResolver mr;
-    mr.AddMove(Location { 31 }, Location { 30 }); // Slot1 <- Slot0
-    mr.AddMove(Location { 33 }, Location { 32 }); // Slot3 <- Slot2
-    mr.AddMove(Location { 35 }, Location { 34 }); // Slot5 <- Slot4
-    mr.AddMove(Location { 37 }, Location { 36 }); // Slot7 <- Slot6
-    mr.AddMove(Location { 39 }, Location { 38 }); // Slot9 <- Slot8
-    mr.AddMove(Location { 41 }, Location { 40 }); // Slot11 <- Slot10
+    mr.AddMove(Location::Slot(1), Location::Slot(0));
+    mr.AddMove(Location::Slot(3), Location::Slot(2));
+    mr.AddMove(Location::Slot(5), Location::Slot(4));
+    mr.AddMove(Location::Slot(7), Location::Slot(6));
+    mr.AddMove(Location::Slot(9), Location::Slot(8));
+    mr.AddMove(Location::Slot(11), Location::Slot(10));
 
     RegsAndSlots r;
     r.Resolve(mr);
 
     ASSERT_EQ(r.movCount, 6);
-    EXPECT_EQ(r.paramPassingStackSlots[1], Cell::Move(StValue(0)));
-    EXPECT_EQ(r.paramPassingStackSlots[3], Cell::Move(StValue(2)));
-    EXPECT_EQ(r.paramPassingStackSlots[5], Cell::Move(StValue(4)));
-    EXPECT_EQ(r.paramPassingStackSlots[7], Cell::Move(StValue(6)));
-    EXPECT_EQ(r.paramPassingStackSlots[9], Cell::Move(StValue(8)));
-    EXPECT_EQ(r.paramPassingStackSlots[11], Cell::Move(StValue(10)));
+    EXPECT_EQ(r.Slot(1), Cell::Move(StValue(0)));
+    EXPECT_EQ(r.Slot(3), Cell::Move(StValue(2)));
+    EXPECT_EQ(r.Slot(5), Cell::Move(StValue(4)));
+    EXPECT_EQ(r.Slot(7), Cell::Move(StValue(6)));
+    EXPECT_EQ(r.Slot(9), Cell::Move(StValue(8)));
+    EXPECT_EQ(r.Slot(11), Cell::Move(StValue(10)));
 }
 
 TEST(MoveResolver, SlotMovesWithSingleRegCycle)
@@ -441,10 +445,10 @@ TEST(MoveResolver, SlotMovesWithSingleRegCycle)
     MoveResolver mr;
     mr.AddMove(Location { 6 }, Location { 5 });   // IR6 <- IR5
     mr.AddMove(Location { 5 }, Location { 6 });   // IR5 <- IR6
-    mr.AddMove(Location { 31 }, Location { 30 }); // Slot1 <- Slot0
-    mr.AddMove(Location { 33 }, Location { 32 }); // Slot3 <- Slot2
-    mr.AddMove(Location { 35 }, Location { 34 }); // Slot5 <- Slot4
-    mr.AddMove(Location { 37 }, Location { 36 }); // Slot7 <- Slot6
+    mr.AddMove(Location::Slot(1), Location::Slot(0));
+    mr.AddMove(Location::Slot(3), Location::Slot(2));
+    mr.AddMove(Location::Slot(5), Location::Slot(4));
+    mr.AddMove(Location::Slot(7), Location::Slot(6));
 
     RegsAndSlots r;
     r.Resolve(mr);
@@ -453,10 +457,10 @@ TEST(MoveResolver, SlotMovesWithSingleRegCycle)
     ASSERT_EQ(r.movCount, 7);
     EXPECT_EQ(r.iregs[6], Cell::Move(IrValue(5)));
     EXPECT_EQ(r.iregs[5], Cell::Move(IrValue(6)));
-    EXPECT_EQ(r.paramPassingStackSlots[1], Cell::Move(StValue(0)));
-    EXPECT_EQ(r.paramPassingStackSlots[3], Cell::Move(StValue(2)));
-    EXPECT_EQ(r.paramPassingStackSlots[5], Cell::Move(StValue(4)));
-    EXPECT_EQ(r.paramPassingStackSlots[7], Cell::Move(StValue(6)));
+    EXPECT_EQ(r.Slot(1), Cell::Move(StValue(0)));
+    EXPECT_EQ(r.Slot(3), Cell::Move(StValue(2)));
+    EXPECT_EQ(r.Slot(5), Cell::Move(StValue(4)));
+    EXPECT_EQ(r.Slot(7), Cell::Move(StValue(6)));
 }
 
 TEST(MoveResolver, ThreeIndependentIRCycles)
@@ -492,10 +496,10 @@ TEST(MoveResolver, MixedCycleSizesWithSlots)
     mr.AddMove(Location { 4 }, Location { 3 });   // IR4 <- IR3
     mr.AddMove(Location { 5 }, Location { 4 });   // IR5 <- IR4
     mr.AddMove(Location { 3 }, Location { 5 });   // IR3 <- IR5
-    mr.AddMove(Location { 15 }, Location { 14 }); // FR1 <- FR0
-    mr.AddMove(Location { 14 }, Location { 15 }); // FR0 <- FR1
-    mr.AddMove(Location { 31 }, Location { 30 }); // Slot1 <- Slot0
-    mr.AddMove(Location { 33 }, Location { 32 }); // Slot3 <- Slot2
+    mr.AddMove(Location { 16 }, Location { 15 }); // FR1 <- FR0
+    mr.AddMove(Location { 15 }, Location { 16 }); // FR0 <- FR1
+    mr.AddMove(Location::Slot(1), Location::Slot(0));
+    mr.AddMove(Location::Slot(3), Location::Slot(2));
 
     RegsAndSlots r;
     r.Resolve(mr);
@@ -509,8 +513,8 @@ TEST(MoveResolver, MixedCycleSizesWithSlots)
     EXPECT_EQ(r.iregs[3], Cell::Move(IrValue(5)));
     EXPECT_EQ(r.fregs[1], Cell::Move(FrValue(0)));
     EXPECT_EQ(r.fregs[0], Cell::Move(FrValue(1)));
-    EXPECT_EQ(r.paramPassingStackSlots[1], Cell::Move(StValue(0)));
-    EXPECT_EQ(r.paramPassingStackSlots[3], Cell::Move(StValue(2)));
+    EXPECT_EQ(r.Slot(1), Cell::Move(StValue(0)));
+    EXPECT_EQ(r.Slot(3), Cell::Move(StValue(2)));
 }
 
 // --- Fan-out: one src used by multiple dsts ---
@@ -571,15 +575,15 @@ TEST(MoveResolver, FanOutToSlots)
 {
     // IR1 -> Slot0, IR1 -> Slot1 (register broadcast to two slots)
     MoveResolver mr;
-    mr.AddMove(Location { 30 }, Location { 1 }); // Slot0 <- IR1
-    mr.AddMove(Location { 31 }, Location { 1 }); // Slot1 <- IR1
+    mr.AddMove(Location::Slot(0), Location { 1 }); // Slot0 <- IR1
+    mr.AddMove(Location::Slot(1), Location { 1 }); // Slot1 <- IR1
 
     RegsAndSlots r;
     r.Resolve(mr);
 
     ASSERT_EQ(r.movCount, 2);
-    EXPECT_EQ(r.paramPassingStackSlots[0], Cell::Move(IrValue(1)));
-    EXPECT_EQ(r.paramPassingStackSlots[1], Cell::Move(IrValue(1)));
+    EXPECT_EQ(r.Slot(0), Cell::Move(IrValue(1)));
+    EXPECT_EQ(r.Slot(1), Cell::Move(IrValue(1)));
 }
 
 TEST(MoveResolver, FanOutMultipleSrcs)
@@ -627,9 +631,9 @@ TEST(MoveResolver, FanOutFRegWithCycle)
     // FR0 -> FR1, FR0 -> FR2, FR1 -> FR0
     // FR0 broadcast to FR1 and FR2; FR1 feeds back to FR0.
     MoveResolver mr;
-    mr.AddMove(Location { 15 }, Location { 14 }); // FR1 <- FR0
-    mr.AddMove(Location { 16 }, Location { 14 }); // FR2 <- FR0
-    mr.AddMove(Location { 14 }, Location { 15 }); // FR0 <- FR1
+    mr.AddMove(Location { 16 }, Location { 15 }); // FR1 <- FR0
+    mr.AddMove(Location { 17 }, Location { 15 }); // FR2 <- FR0
+    mr.AddMove(Location { 15 }, Location { 16 }); // FR0 <- FR1
 
     RegsAndSlots r;
     r.Resolve(mr);
@@ -666,7 +670,7 @@ TEST(MoveResolver, FanOutWithSlotAndCycle)
     // IR1 broadcasts to IR2 and Slot0; IR2 feeds back to IR1.
     MoveResolver mr;
     mr.AddMove(Location { 2 }, Location { 1 });  // IR2 <- IR1
-    mr.AddMove(Location { 30 }, Location { 1 }); // Slot0 <- IR1
+    mr.AddMove(Location::Slot(0), Location { 1 }); // Slot0 <- IR1
     mr.AddMove(Location { 1 }, Location { 2 });  // IR1 <- IR2
 
     RegsAndSlots r;
@@ -676,7 +680,7 @@ TEST(MoveResolver, FanOutWithSlotAndCycle)
     ASSERT_EQ(r.movCount, 4);
     EXPECT_EQ(r.iregs[2], Cell::Move(IrValue(1)));
     EXPECT_EQ(r.iregs[1], Cell::Move(IrValue(2)));
-    EXPECT_EQ(r.paramPassingStackSlots[0], Cell::Move(IrValue(1)));
+    EXPECT_EQ(r.Slot(0), Cell::Move(IrValue(1)));
 }
 
 TEST(MoveResolver, RegressionMatrixMultiply_parallel_bench)
@@ -707,9 +711,9 @@ TEST(MoveResolver, RegressionMatrixMultiply_parallel_bench)
     EXPECT_EQ(r.iregs[4], Cell::Move(IrValue(10)));
     EXPECT_EQ(r.iregs[5], Cell::Move(IrValue(11)));
     EXPECT_EQ(r.iregs[6], Cell::Move(IrValue(13)));
-    EXPECT_EQ(r.paramPassingStackSlots[0], Cell::Move(StValue(0)));
-    EXPECT_EQ(r.paramPassingStackSlots[1], Cell::Move(IrValue(12)));
-    EXPECT_EQ(r.paramPassingStackSlots[2], Cell::Move(IrValue(8)));
+    EXPECT_EQ(r.Slot(0), Cell::Move(StValue(0)));
+    EXPECT_EQ(r.Slot(1), Cell::Move(IrValue(12)));
+    EXPECT_EQ(r.Slot(2), Cell::Move(IrValue(8)));
 }
 
 // --- Load-from-address tests ---
@@ -747,7 +751,7 @@ TEST(MoveResolver, LoadIntoSlotFromIRegAddr)
     r.Resolve(mr);
 
     ASSERT_EQ(r.movCount, 1);
-    EXPECT_EQ(r.paramPassingStackSlots[0], Cell::Load(IrValue(1), 16, LDK::LD_64));
+    EXPECT_EQ(r.Slot(0), Cell::Load(IrValue(1), 16, LDK::LD_64));
 }
 
 TEST(MoveResolver, LoadFromSlotAddrIntoRegs)
@@ -774,7 +778,7 @@ TEST(MoveResolver, LoadFromSlotAddrIntoSlot)
     r.Resolve(mr);
 
     ASSERT_EQ(r.movCount, 1);
-    EXPECT_EQ(r.paramPassingStackSlots[0], Cell::Load(StValue(2), 8, LDK::LD_64));
+    EXPECT_EQ(r.Slot(0), Cell::Load(StValue(2), 8, LDK::LD_64));
 }
 
 TEST(MoveResolver, LoadToSlotIsAtTheBeginning)
@@ -788,7 +792,7 @@ TEST(MoveResolver, LoadToSlotIsAtTheBeginning)
     r.Resolve(mr);
 
     ASSERT_EQ(r.movCount, 2);
-    EXPECT_EQ(r.paramPassingStackSlots[0], Cell::Load(IrValue(1), 8, LDK::LD_64));
+    EXPECT_EQ(r.Slot(0), Cell::Load(IrValue(1), 8, LDK::LD_64));
     EXPECT_EQ(r.iregs[1], Cell::Move(IrValue(5)));
 }
 
@@ -979,11 +983,11 @@ TEST(MoveResolver, AllSrcDstKindsWithLoads)
     EXPECT_EQ(r.fregs[1], Cell::Load(IrValue(2), 16, LDK::LD_F64));
     EXPECT_EQ(r.fregs[2], Cell::Move(StValue(7)));
     EXPECT_EQ(r.fregs[3], Cell::Load(StValue(9), 16, LDK::LD_F32));
-    EXPECT_EQ(r.paramPassingStackSlots[0], Cell::Move(IrValue(4)));
-    EXPECT_EQ(r.paramPassingStackSlots[1], Cell::Move(FrValue(3)));
-    EXPECT_EQ(r.paramPassingStackSlots[2], Cell::Move(StValue(0)));
-    EXPECT_EQ(r.paramPassingStackSlots[3], Cell::Load(IrValue(2), 24, LDK::LD_32));
-    EXPECT_EQ(r.paramPassingStackSlots[5], Cell::Load(StValue(4), 0, LDK::LD_U16));
+    EXPECT_EQ(r.Slot(0), Cell::Move(IrValue(4)));
+    EXPECT_EQ(r.Slot(1), Cell::Move(FrValue(3)));
+    EXPECT_EQ(r.Slot(2), Cell::Move(StValue(0)));
+    EXPECT_EQ(r.Slot(3), Cell::Load(IrValue(2), 24, LDK::LD_32));
+    EXPECT_EQ(r.Slot(5), Cell::Load(StValue(4), 0, LDK::LD_U16));
 }
 
 TEST(MoveResolver, MixedCyclesLoadsAndSlots)
@@ -1020,8 +1024,8 @@ TEST(MoveResolver, MixedCyclesLoadsAndSlots)
     EXPECT_EQ(r.fregs[1], Cell::Move(FrValue(0)));
     EXPECT_EQ(r.fregs[2], Cell::Load(StValue(2), 16, LDK::LD_F32));
     EXPECT_EQ(r.fregs[3], Cell::Move(StValue(4)));
-    EXPECT_EQ(r.paramPassingStackSlots[0], Cell::Move(IrValue(4)));
-    EXPECT_EQ(r.paramPassingStackSlots[1], Cell::Load(IrValue(5), 8, LDK::LD_32));
+    EXPECT_EQ(r.Slot(0), Cell::Move(IrValue(4)));
+    EXPECT_EQ(r.Slot(1), Cell::Load(IrValue(5), 8, LDK::LD_32));
 }
 
 TEST(MoveResolver, LoadsFromSlotsAfterResolving)
@@ -1079,7 +1083,7 @@ TEST(MoveResolver, TwoCyclesOneWithLoad)
     EXPECT_EQ(r.iregs[5], Cell::Move(IrValue(4)));
     EXPECT_EQ(r.iregs[6], Cell::Move(StValue(2)));
     EXPECT_EQ(r.fregs[1], Cell::Load(StValue(1), 8, LDK::LD_64));
-    EXPECT_EQ(r.paramPassingStackSlots[0], Cell::Move(FrValue(0)));
+    EXPECT_EQ(r.Slot(0), Cell::Move(FrValue(0)));
 }
 
 TEST(MoveResolver, ManyLoadsFromOneAddr)
@@ -1113,6 +1117,6 @@ TEST(MoveResolver, ManyLoadsFromOneAddr)
     EXPECT_EQ(r.iregs[9], Cell::Move(IrValue(5)));
     EXPECT_EQ(r.fregs[0], Cell::Load(IrValue(9), 8, LDK::LD_F64));
     EXPECT_EQ(r.fregs[2], Cell::Move(FrValue(1)));
-    EXPECT_EQ(r.paramPassingStackSlots[0], Cell::Load(IrValue(9), 24, LDK::LD_64));
-    EXPECT_EQ(r.paramPassingStackSlots[1], Cell::Move(IrValue(11)));
+    EXPECT_EQ(r.Slot(0), Cell::Load(IrValue(9), 24, LDK::LD_64));
+    EXPECT_EQ(r.Slot(1), Cell::Move(IrValue(11)));
 }

@@ -11,21 +11,23 @@ static constexpr int REG_COUNT  = Location::REG_COUNT;
 
 void MoveResolver::Clear() { assignments.Clear(); }
 
-void MoveResolver::AddMove(Location dst, Location src)
+void MoveResolver::AddMove(Location dst, Location src, CbcTypeKind kind)
 {
     ASSERT(src.Kind() != Location::NIL);
     ASSERT(dst.Kind() != Location::NIL);
-    if (dst.Kind() != Location::SLOT && src.idx == dst.idx) {
+    if (dst.Kind() != Location::SLOT && src == dst) {
         return;
     }
-    assignments.PushBack(Assignment { dst, src, 0, Format::LoadAccessKind::LD_64, false });
+    auto loadKind  = kind == CbcTypeKind::REC ? CbcTypeKind::U64 : kind;
+    auto storeKind = kind == CbcTypeKind::REF ? CbcTypeKind::U64 : loadKind;
+    assignments.PushBack(Assignment { dst, src, 0, Ldk(loadKind), Stk(storeKind), false });
 }
 
 void MoveResolver::AddLoadFromAddr(Location dst, Location srcAddr, int32_t offset, Format::LoadAccessKind ldk)
 {
     ASSERT(srcAddr.Kind() == Location::IREG || srcAddr.Kind() == Location::SLOT);
     ASSERT(dst.Kind() != Location::NIL);
-    assignments.PushBack(Assignment { dst, srcAddr, offset, ldk, true });
+    assignments.PushBack(Assignment { dst, srcAddr, offset, ldk, StkOfLdk(ldk), true });
 }
 
 // Dispatches a single load-from-address to the matching MoveEmitter method.
@@ -36,7 +38,7 @@ static void EmitLoadFromAddr(
     switch (dst.Kind()) {
         case Location::IREG: emitter.AssignIRegFromAddr(IReg::From(dst.IRegIdx()), srcAddr, offset, ldk); break;
         case Location::FREG: emitter.AssignFRegFromAddr(FReg::From(dst.FRegIdx()), srcAddr, offset, ldk); break;
-        case Location::SLOT: emitter.AssignSlotFromAddr(dst.SlotIdx(), srcAddr, offset, ldk); break;
+        case Location::SLOT: emitter.AssignSlotFromAddr(dst.StackOffset(), srcAddr, offset, ldk); break;
         default:             ASSERT(false);
     }
 }
@@ -179,13 +181,13 @@ bool MoveResolver::Resolve(MoveEmitter& emitter)
             // Param slots cannot form any chains: emit immediately, before
             // the register shuffle.
             case Pack(Location::SLOT, Location::IREG, MOVE):
-                emitter.AssignSlotFromIReg(dst.SlotIdx(), IReg::From(src.IRegIdx()));
+                emitter.AssignSlotFromIReg(dst.StackOffset(), IReg::From(src.IRegIdx()), assignment.stk);
                 break;
             case Pack(Location::SLOT, Location::FREG, MOVE):
-                emitter.AssignSlotFromFReg(dst.SlotIdx(), FReg::From(src.FRegIdx()));
+                emitter.AssignSlotFromFReg(dst.StackOffset(), FReg::From(src.FRegIdx()), assignment.stk);
                 break;
             case Pack(Location::SLOT, Location::SLOT, MOVE):
-                emitter.AssignParamSlot(dst.SlotIdx(), src.SlotIdx());
+                emitter.AssignParamSlot(dst.StackOffset(), src.StackOffset(), assignment.stk);
                 break;
 
             case Pack(Location::SLOT, Location::IREG, LOAD):
@@ -307,10 +309,10 @@ bool MoveResolver::Resolve(MoveEmitter& emitter)
 
         if (assignment.fromAddr && src.Kind() == Location::SLOT && dkind != Location::SLOT) {
             EmitLoadFromAddr(emitter, dst, src, assignment.offset, assignment.ldk);
-        } else if (src.Kind() == Location::SLOT && dkind == Location::IREG) {
-            emitter.AssignIRegFromSlot(IReg::From(dst.IRegIdx()), src.SlotIdx());
-        } else if (src.Kind() == Location::SLOT && dkind == Location::FREG) {
-            emitter.AssignFRegFromSlot(FReg::From(dst.FRegIdx()), src.SlotIdx());
+        } else if (src.Kind() == Location::SLOT && (dkind == Location::IREG || dkind == Location::FREG)) {
+            auto reg = dkind == Location::IREG ? Format::Reg(IReg::From(dst.IRegIdx()))
+                                               : Format::Reg(FReg::From(dst.FRegIdx()));
+            emitter.AssignRegFromFrame(reg, src.StackOffset(), assignment.ldk);
         }
     }
     return true;

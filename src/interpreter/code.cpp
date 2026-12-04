@@ -1,5 +1,6 @@
 #include "interpreter/code.h"
 #include "cbc/abi.h"
+#include "cbc/call_stager.h"
 #include "engine/image/flags.h"
 #include "interpreter/ectype.h"
 #include "platform_traits.h"
@@ -60,35 +61,21 @@ AbiInfo BuildAbiInfo(Engine::Session& session, Engine::Term signature, AbiInfoFl
         }
     });
 
-    if (flags.isSRet) {
-        abi.ConsumeSret();
-    }
-
-    switch (flags.abiKind) {
-        case Image::MethodAbiKind::MUT: {
-            auto derived = abi.Consume(Cbc::CbcTypeKind::I64);
-            abi.Consume(Cbc::CbcTypeKind::REF);
-            derivedPairs |= (1u << derived.IRegIdx());
-            break;
+    auto visit = [&](Cbc::ManagedArgRole role, Cbc::CbcTypeKind kind) {
+        auto target = role == Cbc::ManagedArgRole::Sret ? abi.ConsumeSret() : abi.Consume(kind);
+        if (role == Cbc::ManagedArgRole::Derived) {
+            ASSERT(target.Kind() == Cbc::Location::IREG);
+            derivedPairs |= (1u << target.IRegIdx());
         }
-        case Image::MethodAbiKind::REF_RECEIVER:   abi.Consume(Cbc::CbcTypeKind::REF); break;
-        case Image::MethodAbiKind::REC_RECEIVER:   abi.Consume(Cbc::CbcTypeKind::REC); break;
-        case Image::MethodAbiKind::PRIM_RECEIVER:  abi.Consume(Cbc::CbcTypeKind::I64); break;
-        case Image::MethodAbiKind::FPRIM_RECEIVER: abi.Consume(Cbc::CbcTypeKind::F64); break;
-        case Image::MethodAbiKind::STATIC:
-        case Image::MethodAbiKind::HAS_THIS_TI:    ;
-    }
-
-    int termIdx = 0;
-    int length  = signature.GetLength() - 1; // skip ret type term.
-    while (termIdx < length) {
-        abi.Consume(signature.Subterm(termIdx++));
-    }
-
-    bool hasThisTi = (flags.abiKind == Image::MethodAbiKind::HAS_THIS_TI);
-    for (int i = 0; i < hasThisTi + flags.hasOuterTi + flags.funcVars; i++) {
-        abi.Consume(Cbc::CbcTypeKind::I64);
-    }
+    };
+    auto params = signature.SubTerms();
+    Cbc::ForEachManagedArg(
+        Utils::Span(params.Data(), params.Size() - 1),
+        flags.funcVars,
+        { flags.isSRet, flags.hasOuterTi, flags.abiKind },
+        false,
+        visit
+    );
 
     bool hasTailReg = (totalIntArgs > IREG_PARAM_PASSING_AMOUNT || totalFloatArgs > FREG_ABI_AMOUNT);
     if (hasTailReg) {

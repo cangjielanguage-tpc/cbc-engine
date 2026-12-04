@@ -1,6 +1,7 @@
 #include "isa_rewriter.h"
 #include "cbc/abi.h"
 #include "cbc/c_abi.h"
+#include "cbc/call_stager.h"
 #include "cbc/emitter/emitter.h"
 #include "cbc/emitter/symbols.h"
 #include "cbc/formater_rt.h"
@@ -37,7 +38,6 @@
 #include <cstring>
 #include <optional>
 #include <sys/types.h>
-#include <tuple>
 #include <variant>
 
 namespace Cbc {
@@ -53,57 +53,6 @@ enum class New {
     ObjPinned,
     Arr,
 };
-
-static LDK Ldk(CbcTypeKind tk)
-{
-    switch (tk) {
-        case TK::U8:  return LDK::LD_U8;
-        case TK::I8:  return LDK::LD_S8;
-        case TK::U16: return LDK::LD_U16;
-        case TK::I16: return LDK::LD_S16;
-        case TK::U32:
-        case TK::I32: return LDK::LD_32;
-        case TK::U64:
-        case TK::I64: return LDK::LD_64;
-        case TK::F16: return LDK::LD_F16;
-        case TK::F32: return LDK::LD_F32;
-        case TK::F64: return LDK::LD_F64;
-
-        case TK::BOOL: return LDK::LD_U8;
-        case TK::REF:  return LDK::LD_REF;
-        case TK::REC:  return LDK::LD_LEA; // record types: load effective address
-
-        default: {
-            FATAL("Not supported type kind %d", tk);
-            return LDK::LD_S8;
-        }
-    }
-}
-
-static STK Stk(TK tk)
-{
-    switch (tk) {
-        case TK::U8:
-        case TK::I8:  return STK::ST_8;
-        case TK::U16:
-        case TK::I16: return STK::ST_16;
-        case TK::U32:
-        case TK::I32: return STK::ST_32;
-        case TK::U64:
-        case TK::I64: return STK::ST_64;
-        case TK::F16: return STK::ST_F16;
-        case TK::F32: return STK::ST_F32;
-        case TK::F64: return STK::ST_F64;
-
-        case TK::BOOL: return STK::ST_8;
-        case TK::REF:  return STK::ST_REF;
-
-        default: {
-            FATAL("Not supported type kind %d", tk);
-            return STK::ST_8;
-        }
-    }
-}
 
 STK Stk(Interpretation::BuiltinType bt)
 {
@@ -154,41 +103,40 @@ LDK Ldk(Interpretation::BuiltinType bt)
 }
 
 struct RewriterMoveEmitter : public MoveEmitter {
-    FrameLayout& frameLayout;
+    const FrameLayout& frameLayout;
     Emitter::Emitter& emit;
 
-    RewriterMoveEmitter(FrameLayout& frameLayout, Emitter::Emitter& emit) : frameLayout(frameLayout), emit(emit) {}
+    RewriterMoveEmitter(const FrameLayout& frameLayout, Emitter::Emitter& emit) : frameLayout(frameLayout), emit(emit)
+    {}
 
     void AssignIReg(IReg dst, IReg src) override { emit.Mov(dst, src); }
 
     void AssignFReg(FReg dst, FReg src) override { emit.Mov(dst, src); }
 
-    void AssignParamSlot(int paramSlot, int stackSlot) override
+    void AssignParamSlot(uint32_t dstOffset, uint32_t srcOffset, Format::StoreAccessKind stk) override
     {
-        auto srcOffset = frameLayout.UntypedSlotOffset(stackSlot);
-        auto dstOffset = static_cast<uint16_t>(paramSlot) * 8;
-        if (MathUtils::IsNBitsSigned(srcOffset, 16)) {
-            emit.StackParamS16(srcOffset, dstOffset);
+        auto offset = frameLayout.UntypedByteOffset(srcOffset);
+        if (MathUtils::IsNBitsSigned(offset, 16)) {
+            emit.StackParamS16(offset, dstOffset, stk);
         } else {
-            emit.StackParamS32(srcOffset, dstOffset);
+            emit.StackParamS32(offset, dstOffset, stk);
         }
     }
 
-    void AssignFRegFromSlot(FReg dst, int slot) override
+    void AssignRegFromFrame(Format::Reg dst, uint32_t srcOffset, Format::LoadAccessKind ldk) override
     {
-        // FIXME: load/stores must be typed
-        emit.LoadFrame(LDK::LD_F64, dst, frameLayout.UntypedSlotOffset(slot));
+        emit.LoadFrame(ldk, dst, frameLayout.UntypedByteOffset(srcOffset));
     }
 
-    void AssignIRegFromSlot(IReg dst, int slot) override
+    void AssignSlotFromIReg(uint32_t dstOffset, IReg src, Format::StoreAccessKind stk) override
     {
-        // FIXME: load/stores must be typed
-        emit.LoadFrame(LDK::LD_64, dst, frameLayout.UntypedSlotOffset(slot));
+        emit.StackParam(src, dstOffset, stk);
     }
 
-    void AssignSlotFromIReg(int slot, IReg src) override { emit.StackParam(src, static_cast<uint16_t>(slot) * 8); }
-
-    void AssignSlotFromFReg(int slot, FReg src) override { emit.StackParamF(src, static_cast<uint16_t>(slot) * 8); }
+    void AssignSlotFromFReg(uint32_t dstOffset, FReg src, Format::StoreAccessKind stk) override
+    {
+        emit.StackParamF(src, dstOffset, stk);
+    }
 
     void AssignIRegFromAddr(IReg dst, Location addr, int32_t offset, Format::LoadAccessKind ldk) override
     {
@@ -200,21 +148,23 @@ struct RewriterMoveEmitter : public MoveEmitter {
         emit.LoadRec(ldk, dst, AddrReg(addr), offset);
     }
 
-    void AssignSlotFromAddr(int paramSlot, Location addr, int32_t offset, Format::LoadAccessKind ldk) override
+    void AssignSlotFromAddr(uint32_t dstOffset, Location addr, int32_t srcOffset, Format::LoadAccessKind ldk) override
     {
         auto base = AddrReg(addr);
-        emit.LoadRec(ldk, SCRATCH_FOR_PBV, base, offset);
-        emit.StackParam(SCRATCH_FOR_PBV, static_cast<uint16_t>(paramSlot) * 8);
+        emit.LoadRec(ldk, SCRATCH_FOR_PBV, base, srcOffset);
+        emit.StackParam(SCRATCH_FOR_PBV, dstOffset, StkOfLdk(ldk));
     }
+
+    void LeaParamArea(IReg dst, uint32_t offset) override { emit.LeaStackParam(dst, offset); }
 
     IReg AddrReg(Location addr)
     {
         if (addr.Kind() == Location::IREG) {
             return IReg::From(addr.IRegIdx());
         }
-        emit.LoadFrame(
-            LDK::LD_64, SCRATCH_FOR_PBV, frameLayout.UntypedSlotOffset(static_cast<uint16_t>(addr.SlotIdx()))
-        );
+        ASSERT(addr.Kind() == Location::SLOT);
+        auto offset = frameLayout.UntypedByteOffset(addr.StackOffset());
+        emit.LoadFrame(LDK::LD_64, SCRATCH_FOR_PBV, offset);
         return SCRATCH_FOR_PBV;
     }
 
@@ -231,7 +181,8 @@ struct IsaRewriter : public IsaParser {
         Image::Identifier<Image::MethodDefinition> method,
         MethodCode& code,
         FrameLayout& frameLayout,
-        Emitter::Emitter& emit
+        Emitter::Emitter& emit,
+        Utils::Vector<TailParamInfo> tailParams
     )
         : IsaParser(code),
           session(session),
@@ -241,6 +192,7 @@ struct IsaRewriter : public IsaParser {
           code(code),
           emit(emit),
           frameLayout(frameLayout),
+          tailParams(std::move(tailParams)),
           bytecodeSize(reader.End() - reader.Start()),
           startPosition(0)
     {}
@@ -252,6 +204,9 @@ struct IsaRewriter : public IsaParser {
     MethodCode& code;
     Emitter::Emitter& emit;
     FrameLayout& frameLayout;
+    RewriterMoveEmitter moveEmitter { frameLayout, emit };
+    CallStager stager { moveEmitter, AbiAssigner::PlatformDescription::FromTraits<HOST_PLATFORM>() };
+    Utils::Vector<TailParamInfo> tailParams;
     size_t bytecodeSize;
     uint32_t maxParamPassingSize = 0;
     Utils::Vector<uint32_t> pendingParamRefSlots;
@@ -370,352 +325,90 @@ struct IsaRewriter : public IsaParser {
         }
     }
 
-    struct CallAbiFlags {
-        bool isSRet;
-        bool hasOuterTi;
-        Image::MethodAbiKind abiKind;
-    };
-
-    // By-reference struct argument: the content copy and the pointer to
-    // it are staged after the regular argument moves, because the copy area sits
-    // after all stack arguments.
-    struct ForeignStructCopy {
-        Location srcAddr; // location of caller-owned struct
-        Location ptrLoc;  // location where pointer to callee-owned struct copy should be saved
-        uint32_t size;
-        uint32_t dstOffset = 0; // byte offset of the callee-owned copy from the frame bottom
-    };
-
-    bool CheckArgCount(size_t argCount, CallAbiFlags flags, size_t funcVarCount, size_t sigParamCount)
+    ForeignStagingResult StageForeignCallArgs(
+        Utils::Span<const Location> args,
+        CallAbiFlags const& flags,
+        Resolution::MethodSignature const& sig,
+        const std::optional<CAbiStructPlan>& retPlan
+    )
     {
-        size_t expected  = 0;
-        expected        += flags.isSRet;
-        switch (flags.abiKind) {
-            case Image::MethodAbiKind::STATIC:         expected += 0; break;
-            case Image::MethodAbiKind::HAS_THIS_TI:
-            case Image::MethodAbiKind::REF_RECEIVER:
-            case Image::MethodAbiKind::REC_RECEIVER:
-            case Image::MethodAbiKind::PRIM_RECEIVER:
-            case Image::MethodAbiKind::FPRIM_RECEIVER: expected += 1; break;
-            case Image::MethodAbiKind::MUT:            expected += 2; break;
+        auto transform = [&](Engine::Term term) { return MakeForeignParam(resolver, term); };
+        bool isVarArg  = false;
+        for (auto term : sig.Params()) {
+            isVarArg |= term.GetKind() == Engine::TermKind::VARARGLABEL;
         }
-        expected += sigParamCount;
-        expected += funcVarCount;
-        expected += flags.hasOuterTi;
-
-        if (expected != argCount) {
-            Stream::StringBuffer buf;
-            buf.PrintLn(
-                "Expected = {}. Actual = {}. ps = {}, ftvs = {}, sret = {}, outerti = {}, abi_kind = {}",
-                expected,
-                argCount,
-                sigParamCount,
-                funcVarCount,
-                flags.isSRet,
-                flags.hasOuterTi,
-                flags.abiKind
-            );
-            Fail(buf.ToString());
-            return false;
+        auto staging = stager.StageForeign(args, flags, sig.Params(), isVarArg, retPlan, transform);
+        if (!staging.result.ok) {
+            return staging;
         }
-        return true;
+        maxParamPassingSize  = std::max(maxParamPassingSize, staging.result.maxParamPassingSize);
+        pendingParamRecSlots = std::move(staging.result.paramRecSlots);
+        return staging;
     }
 
-    /// Stages arguments of a managed (Cangjie ABI) call.
     void StageManagedCallArgs(
         Utils::Span<const Location> args,
-        CallAbiFlags flags,
-        Resolution::MethodSignature& sig,
+        CallAbiFlags const& flags,
+        Resolution::MethodSignature const& sig,
         Location* outerTiLoc = nullptr,
         Location* thisTiLoc  = nullptr,
         bool genericParams   = false
     )
     {
         ASSERT(!sig.isVarArg);
-        int funcVarsCount = sig.tvars.GetLength();
-        if (!CheckArgCount(args.Size(), flags, funcVarsCount, sig.ParamCount())) {
-            return;
-        }
-
         pendingParamRefSlots.Clear();
         pendingParamRecSlots.Clear();
-        MoveResolver moves;
-        TrackedAbiAssigner abi([&](Location target, CbcTypeKind kind) {
+        pendingDerived    = std::nullopt;
+        auto params       = sig.Params();
+        auto funcVarCount = sig.tvars.GetLength();
+        auto expected     = ManagedArgCount(params.Size(), funcVarCount, flags);
+        if (args.Size() != expected) {
+            Stream::StringBuffer buf;
+            buf.PrintLn(
+                "Expected = {}. Actual = {}. ps = {}, ftvs = {}, sret = {}, outerti = {}, abi_kind = {}",
+                expected,
+                args.Size(),
+                params.Size(),
+                funcVarCount,
+                flags.isSRet,
+                flags.hasOuterTi,
+                flags.abiKind
+            );
+            Fail(buf.ToString());
+            return;
+        }
+        Location outerTi = Location::Nil();
+        Location thisTi  = Location::Nil();
+        auto consume     = [&](ManagedArgRole role, CbcTypeKind kind, Location target) {
+            switch (role) {
+                case ManagedArgRole::Derived:
+                    ASSERT(target.Kind() == Location::IREG);
+                    pendingDerived = target.IRegIdx();
+                    break;
+                case ManagedArgRole::OuterTi: outerTi = target; break;
+                case ManagedArgRole::ThisTi:  thisTi = target; break;
+                default:                      break;
+            }
             if (target.Kind() == Location::SLOT) {
                 if (kind == CbcTypeKind::REF)
                     pendingParamRefSlots.PushBack(target.SlotIdx());
                 if (kind == CbcTypeKind::REC)
                     pendingParamRecSlots.PushBack(target.SlotIdx());
             }
-        });
-
-        int idx = 0;
-        if (flags.isSRet) {
-            moves.AddMove(abi.ConsumeSret(), args[idx++]);
-        }
-        switch (flags.abiKind) {
-            case Image::MethodAbiKind::MUT: {
-                auto derived    = args[idx++];
-                auto base       = args[idx++];
-                auto derivedLoc = abi.Consume(CbcTypeKind::REC);
-                auto baseLoc    = abi.Consume(CbcTypeKind::REF);
-                moves.AddMove(derivedLoc, derived);
-                moves.AddMove(baseLoc, base);
-                ASSERT(derivedLoc.Kind() == Location::IREG);
-                pendingDerived = derivedLoc.IRegIdx();
-                break;
-            }
-            case Image::MethodAbiKind::REF_RECEIVER: {
-                moves.AddMove(abi.Consume(CbcTypeKind::REF), args[idx++]);
-                break;
-            }
-            case Image::MethodAbiKind::PRIM_RECEIVER: {
-                moves.AddMove(abi.Consume(CbcTypeKind::I64), args[idx++]);
-                break;
-            }
-            case Image::MethodAbiKind::FPRIM_RECEIVER: {
-                moves.AddMove(abi.Consume(CbcTypeKind::F64), args[idx++]);
-                break;
-            }
-            case Image::MethodAbiKind::REC_RECEIVER: {
-                moves.AddMove(abi.Consume(CbcTypeKind::REC), args[idx++]);
-                break;
-            }
-            case Image::MethodAbiKind::STATIC:
-            case Image::MethodAbiKind::HAS_THIS_TI:;
-        }
-
-        auto params = sig.Params();
-        ASSERT(args.Size() >= params.Size() + idx);
-
-        if (genericParams) {
-            // Special case for call.closure.g
-            // The referenced type (of closure) in instruction doesn't encode parameters as boxes.
-            for (int j = 0; j < params.Size(); ++idx, ++j) {
-                moves.AddMove(abi.Consume(CbcTypeKind::REF), args[idx]);
-            }
-        } else {
-            for (int j = 0; j < params.Size(); ++j) {
-                moves.AddMove(abi.Consume(params[j]), args[idx++]);
-            }
-        }
-
-        ASSERT(funcVarsCount <= args.Size());
-        for (int j = 0; j < funcVarsCount; idx++, j++) {
-            moves.AddMove(abi.Consume(CbcTypeKind::I64), args[idx]);
-        }
-
-        if (flags.hasOuterTi) {
-            Location loc = abi.Consume(CbcTypeKind::I64);
-            moves.AddMove(loc, args[idx++]);
-            if (outerTiLoc)
-                *outerTiLoc = loc;
-        }
-
-        if (flags.abiKind == Image::MethodAbiKind::HAS_THIS_TI) {
-            Location loc = abi.Consume(CbcTypeKind::I64);
-            moves.AddMove(loc, args[idx++]);
-            if (thisTiLoc)
-                *thisTiLoc = loc;
-        }
-
-        RewriterMoveEmitter emitter(frameLayout, emit);
-        if (!moves.Resolve(emitter)) {
+        };
+        auto stackBytes = stager.StageManaged(args, flags, params, funcVarCount, genericParams, consume);
+        if (!stackBytes.has_value()) {
+            pendingParamRefSlots.Clear();
+            pendingParamRecSlots.Clear();
+            pendingDerived = std::nullopt;
             Fail("Register kind mismatch");
             return;
         }
-
-        maxParamPassingSize =
-            std::max(maxParamPassingSize, static_cast<uint32_t>(abi.MaxStackSlot()) * Cbc::STACK_SLOT_SIZE);
-    }
-
-    /// Stages arguments of a foreign (C ABI) call.
-    ///
-    /// Note: IR_ACC is used heavily during foreign calls:
-    ///     1) Can be used as scratch register during arguments resolution;
-    ///     2) Can be used as destination caller-allocated buffer for struct return value.
-    ///
-    /// @return stack arguments count and fregs count
-    std::tuple<int, int> StageForeignCallArgs(
-        Utils::Span<const Location> args,
-        CallAbiFlags flags,
-        Resolution::MethodSignature& sig,
-        std::optional<CAbiStructPlan> retPlan
-    )
-    {
-        ASSERT(sig.tvars.GetLength() == 0);
-        ASSERT(flags.abiKind == Image::MethodAbiKind::STATIC);
-        ASSERT(!flags.hasOuterTi);
-
-        int varArgLabelsCnt = (sig.isVarArg ? 1 : 0);
-        if (!CheckArgCount(args.Size(), flags, 0, sig.ParamCount() - varArgLabelsCnt)) {
-            return {};
-        }
-
-        MoveResolver moves;
-        TrackedAbiAssigner abi([&](Location target, CbcTypeKind kind) {
-            // Foreign functions cannot receive managed references.
-            ASSERT(kind != CbcTypeKind::REF);
-            if (target.Kind() == Location::SLOT && kind == CbcTypeKind::REC)
-                pendingParamRecSlots.PushBack(target.SlotIdx());
-        });
-        Utils::Vector<ForeignStructCopy> structCopies;
-
-        int idx = 0;
-
-        if (retPlan.has_value()) {
-            idx++;
-            if (retPlan->passBy != CAbiPassBy::EMPTY && retPlan->passBy != CAbiPassBy::REGS) {
-                moves.AddMove(abi.ConsumeSret(), args[0]);
-            }
-        }
-
-        auto params = sig.Params();
-        ASSERT(args.Size() >= params.Size() + idx - varArgLabelsCnt);
-
-        bool isVarArg = false;
-        for (int j = 0; j < params.Size(); ++j) {
-            if (params[j].GetKind() == Engine::TermKind::VARARGLABEL) {
-                isVarArg = true;
-                continue;
-            }
-
-            if (params[j].GetKind() == Engine::TermKind::VARRAY) {
-                // VArrays are always passed by reference.
-                moves.AddMove(abi.Consume(CbcTypeKind::I64), args[idx++]);
-            } else if (params[j].IsRecord()) {
-                // Pass struct argument by value.
-                if (!StageForeignStructArg(args[idx++], params[j], isVarArg, moves, abi, structCopies)) {
-                    Fail("failed to stage by-value struct argument");
-                    return {};
-                }
-            } else if (!isVarArg) {
-                moves.AddMove(abi.Consume(params[j]), args[idx++]);
-            } else {
-                moves.AddMove(abi.ConsumeVarArg(params[j]), args[idx++]);
-            }
-        }
-
-        int sretSpillSlot = -1;
-        if (retPlan.has_value() && retPlan->PiecesNum() > 0) {
-            // If sretAddrLocation is reg, move resolver can spoil it, so save it to stack before resolution.
-            auto sretAddrLocation = args[0];
-            if (sretAddrLocation.Kind() != Location::SLOT) {
-                sretSpillSlot = abi.ConsumeStackArea(Cbc::STACK_SLOT_SIZE);
-                moves.AddMove(Location::Slot(sretSpillSlot), sretAddrLocation);
-            }
-        }
-
-        // By-reference struct copies are placed after all stack arguments:
-        // the I2N adapter copies only the stack-argument area, so each copy
-        // stays in the frame and only its pointer is passed.
-        uint32_t copyOffset = static_cast<uint32_t>(abi.MaxStackSlot()) * Cbc::STACK_SLOT_SIZE;
-        for (auto& copy : structCopies) {
-            copy.dstOffset = copyOffset;
-            for (uint32_t offset = 0; offset < copy.size; offset += Cbc::STACK_SLOT_SIZE) {
-                moves.AddLoadFromAddr(
-                    Location::Slot((copyOffset + offset) / Cbc::STACK_SLOT_SIZE), copy.srcAddr, offset, LDK::LD_64
-                );
-            }
-            copyOffset += MathUtils::AlignUp(copy.size, Cbc::STACK_SLOT_SIZE);
-        }
-
-        RewriterMoveEmitter emitter(frameLayout, emit);
-        if (!moves.Resolve(emitter)) {
-            Fail("Register kind mismatch");
-            return {};
-        }
-
-        for (const auto& copy : structCopies) {
-            // Done after moves resolve, so copy.ptrLoc doesn't contain any useful data.
-            if (copy.ptrLoc.Kind() == Location::SLOT) {
-                emit.LeaStackParam(RewriterMoveEmitter::SCRATCH_FOR_PBV, copy.dstOffset);
-                emit.StackParam(RewriterMoveEmitter::SCRATCH_FOR_PBV, static_cast<uint16_t>(copy.ptrLoc.SlotIdx()) * 8);
-            } else {
-                emit.LeaStackParam(IReg::From(copy.ptrLoc.IRegIdx()), copy.dstOffset);
-            }
-        }
-
-        if (retPlan.has_value() && retPlan->PiecesNum() > 0) {
-            // Move sret destination address into ACC. It will be used after call by `EmitFillSRetAreaByRegs`.
-            auto sretAddrLocation = args[0];
-            if (sretAddrLocation.Kind() != Location::SLOT) {
-                emit.LeaStackParam(IReg::IR_ACC, static_cast<uint32_t>(sretSpillSlot) * Cbc::STACK_SLOT_SIZE);
-                emit.LoadRec(LDK::LD_64, IReg::IR_ACC, IReg::IR_ACC, 0);
-            } else {
-                emitter.AssignIRegFromSlot(IReg::IR_ACC, sretAddrLocation.SlotIdx());
-            }
-        }
-
-        maxParamPassingSize = std::max(maxParamPassingSize, copyOffset);
-        return { abi.MaxStackSlot(), abi.MaxFRegs() };
-    }
-
-    std::optional<CAbiStructPlan> StageForeignStructRet(Resolution::MethodSignature& sig, CallAbiFlags flags)
-    {
-        if (!flags.isSRet) {
-            return std::nullopt;
-        }
-
-        auto type = sig.ResType().term;
-        Utils::Vector<CAbiField> fields0;
-        if (!FlattenCAbiFields(resolver, type, 0, fields0)) {
-            return std::nullopt;
-        }
-
-        auto size0 = resolver.fieldManager->GetFlatSize(type);
-        if (!size0.has_value()) {
-            return std::nullopt;
-        }
-
-        auto size   = size0.value();
-        auto fields = Utils::Span<CAbiField>(fields0.Data(), fields0.Size());
-        return ClassifyCAbiStructRet(fields, size);
-    }
-
-    bool StageForeignStructArg(
-        Location srcAddr,
-        Engine::Term type,
-        bool varArgPos,
-        MoveResolver& moves,
-        AbiAssigner& abi,
-        Utils::Vector<ForeignStructCopy>& copies
-    )
-    {
-        Utils::Vector<CAbiField> fields0;
-        if (!FlattenCAbiFields(resolver, type, 0, fields0)) {
-            return false;
-        }
-
-        UNWRAP_OPT_B(size, resolver.fieldManager->GetFlatSize(type));
-        auto fields = Utils::Span<CAbiField>(fields0.Data(), fields0.Size());
-        auto plan   = ClassifyCAbiStruct(fields, size, varArgPos, abi.FreeIRegs(), abi.FreeFRegs());
-        switch (plan.passBy) {
-            case CAbiPassBy::EMPTY: break;
-            case CAbiPassBy::REGS:  {
-                for (const auto& piece : plan.pieces) {
-                    auto loc = abi.Consume(piece.kind);
-                    moves.AddLoadFromAddr(loc, srcAddr, piece.offset, Ldk(piece.kind));
-                }
-                break;
-            }
-            case CAbiPassBy::STACK: {
-                int base = abi.ConsumeStackArea(size);
-                // Place struct in stack args area.
-                for (uint32_t offset = 0; offset < size; offset += Cbc::STACK_SLOT_SIZE) {
-                    moves.AddLoadFromAddr(
-                        Location::Slot(base + offset / Cbc::STACK_SLOT_SIZE), srcAddr, offset, LDK::LD_64
-                    );
-                }
-                break;
-            }
-            case CAbiPassBy::REF: {
-                // Stage placing struct after all args and consume location for reference.
-                copies.PushBack(ForeignStructCopy { srcAddr, abi.Consume(CbcTypeKind::I64), size });
-                break;
-            }
-        }
-        return true;
+        if (outerTiLoc)
+            *outerTiLoc = outerTi;
+        if (thisTiLoc)
+            *thisTiLoc = thisTi;
+        maxParamPassingSize = std::max(maxParamPassingSize, *stackBytes);
     }
 
     void Bcc(Format::Width width, Format::CC cc, AnyReg l, AnyReg r, int64_t delta) override
@@ -1182,10 +875,14 @@ struct IsaRewriter : public IsaParser {
         emit.LoadFrame(Format::LoadAccessKind::LD_LEA, r, TypedSlotOffset(ts));
     }
 
-    void LoadTailParam(AnyReg dst, IReg tailReg, int64_t number, Format::LoadAccessKind ldk) override
+    void LoadTailParam(AnyReg dst, IReg tailReg, int64_t number, Format::LoadAccessKind) override
     {
-        auto offset = number * Cbc::STACK_SLOT_SIZE; // TODO: support different stack param layouts (e.g. iOS)
-        LoadRawMemory(dst, tailReg, offset, ldk);
+        if (number < 0 || static_cast<size_t>(number) >= tailParams.Size()) {
+            Fail("tail parameter index " + std::to_string(number) + " is out of range");
+            return;
+        }
+        const auto& param = tailParams[static_cast<size_t>(number)];
+        LoadRawMemory(dst, tailReg, param.offset, param.ldk);
     }
 
     void LoadRawMemory(AnyReg dst, IReg base, int64_t offset, Format::LoadAccessKind ldk) override
@@ -1709,15 +1406,19 @@ public:
         Resolution::MethodSignature methodSig = { .resolver = &resolver,
                                                   .term     = sig,
                                                   .tvars    = tvars }; // synthetic method signature
-        auto flags                            = MakeCallAbiFlags(ref.flags, ref.abiKind);
-        auto retPlan                          = StageForeignStructRet(methodSig, flags);
+        auto flags   = MakeCallAbiFlags(ref.flags, ref.abiKind);
+        auto retPlan                          = stager.StageForeignStructRet(resolver, methodSig, flags);
         if (flags.isSRet && !retPlan.has_value()) {
             Fail("Unable to plan struct returning");
             return;
         }
-        auto [stackSlotsCount, fregsCount] = StageForeignCallArgs(args, flags, methodSig, retPlan);
-        ASSERTION(stackSlotsCount * STACK_SLOT_SIZE <= UINT8_MAX, "too many stack arguments in foreign call");
-        emit.CallCFunc(target, stackSlotsCount * STACK_SLOT_SIZE, fregsCount);
+        auto staged = StageForeignCallArgs(args, flags, methodSig, retPlan);
+        if (!staged.result.ok) {
+            Fail(std::move(staged.result.failure));
+            return;
+        }
+        ASSERTION(staged.stackBytes <= UINT8_MAX, "too many stack arguments in foreign call");
+        emit.CallCFunc(target, staged.stackBytes, staged.fregs);
         EmitFillSRetAreaByRegs(retPlan);
         BindStatePoint();
         EmitReturnedTo();
@@ -1744,17 +1445,20 @@ public:
         auto callFlags = MakeCallAbiFlags(ref.flags, ref.abiKind);
 
         if (compiled && compiled->isForeign) {
-            // Foreign call
-            auto sym = emit.NewAddressSym(compiled->funcPtr);
-            auto retPlan = StageForeignStructRet(method->signature, callFlags);
+            auto sym     = emit.NewAddressSym(compiled->funcPtr);
+            auto retPlan = stager.StageForeignStructRet(resolver, method->signature, callFlags);
             if (callFlags.isSRet && !retPlan.has_value()) {
                 Fail("Unable to plan struct returning");
                 return;
             }
-            auto [stackSlotsCount, fregsCount] = StageForeignCallArgs(args, callFlags, method->signature, retPlan);
+            auto staged = StageForeignCallArgs(args, callFlags, method->signature, retPlan);
+            if (!staged.result.ok) {
+                Fail(std::move(staged.result.failure));
+                return;
+            }
             EmitLogCall("call.2n", method);
-            ASSERTION(stackSlotsCount * STACK_SLOT_SIZE <= UINT8_MAX, "too many stack arguments in foreign call");
-            emit.DirectCall2n(sym, stackSlotsCount * STACK_SLOT_SIZE, fregsCount);
+            ASSERTION(staged.stackBytes <= UINT8_MAX, "too many stack arguments in foreign call");
+            emit.DirectCall2n(sym, staged.stackBytes, staged.fregs);
             BindStatePoint();
             EmitFillSRetAreaByRegs(retPlan);
         } else if (compiled) {
@@ -1802,9 +1506,9 @@ public:
             argnum = Interpretation::StaticCallTypeInfoArgs::NONE;
         } else if (loc.Kind() == Location::IREG) {
             argnum = loc.IRegIdx();
-            ASSERT(argnum < IReg::VIRT_COUNT);
+            ASSERT(argnum < IReg::COUNT);
         } else if (loc.Kind() == Location::SLOT) {
-            argnum = loc.SlotIdx() + IReg::VIRT_COUNT;
+            argnum = loc.SlotIdx() + IReg::COUNT;
         } else {
             ASSERTION(false, "outerti loc can not be freg");
         }
@@ -1831,7 +1535,7 @@ public:
 
         auto flags         = MakeCallAbiFlags(ref.flags, ref.abiKind);
         Location thisTiLoc = Location::Nil();
-        StageManagedCallArgs(args, MakeCallAbiFlags(ref.flags, ref.abiKind), method->signature, nullptr, &thisTiLoc);
+        StageManagedCallArgs(args, flags, method->signature, nullptr, &thisTiLoc);
         EmitLogCall("call.interf", method);
 
         uint16_t thisTiLocArgNum = ArgNumber(thisTiLoc);
@@ -2560,7 +2264,21 @@ std::optional<Interpretation::ExecBytecodeInfo> Rewrite(
         FATAL("Rewriter failed: cannot make frame layout.");
     }
 
-    auto rewriter = IsaRewriter(resolver, session, method, code, *frameLayout, emitter);
+    auto def     = Decode::Read(session, method);
+    auto flags   = def.GetABIFlags();
+    auto sigTerm = Engine::TermManager::Resolve(session, def.Signature());
+
+    auto params     = sigTerm.SubTerms();
+    auto tailParams = ComputeTailParams(
+        Utils::Span(params.Data(), params.Size() - 1),
+        def->arity,
+        { .isSRet     = flags.Is(Image::MethodRefFlag::SRET),
+          .hasOuterTi = flags.Is(Image::MethodRefFlag::HAS_OUTER_TI),
+          .abiKind    = def->abiKind },
+        AbiAssigner::PlatformDescription::FromTraits<HOST_PLATFORM>()
+    );
+
+    auto rewriter = IsaRewriter(resolver, session, method, code, *frameLayout, emitter, std::move(tailParams));
     rewriter.ParseAll();
 
     auto fullFrameSize =
@@ -2576,11 +2294,9 @@ std::optional<Interpretation::ExecBytecodeInfo> Rewrite(
         return std::nullopt;
     }
 
-    auto def     = Decode::Read(session, method);
-    auto flags   = def.GetABIFlags();
     auto abiInfo = Interpretation::BuildAbiInfo(
         session,
-        Engine::TermManager::Resolve(session, def.Signature()),
+        sigTerm,
         {
             .isSRet     = flags.Is(Image::MethodRefFlag::SRET),
             .isMut      = def->abiKind == Image::MethodAbiKind::MUT,

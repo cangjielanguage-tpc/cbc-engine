@@ -24,6 +24,9 @@ public:
         bool sretShifts;
         int sretIrIdx;
         bool onlyOnStackVarargs;
+        bool compactStackSlots;
+        bool exhaustFRegsOnHfaSpill;
+        CAbi cAbi;
 
         template <Platform p> static PlatformDescription FromTraits()
         {
@@ -31,7 +34,10 @@ public:
                                        { PlatformTraits<p>::FR_HEAD_AREA, PlatformTraits<p>::FR_PARAM_COUNT },
                                        PlatformTraits<p>::SRET_SHIFTS,
                                        0,
-                                       PlatformTraits<p>::ONLY_ONSTACK_VARARGS };
+                                       PlatformTraits<p>::ONLY_ONSTACK_VARARGS,
+                                       PlatformTraits<p>::COMPACT_STACK_SLOTS,
+                                       PlatformTraits<p>::EXHAUST_FREGS_ON_HFA_SPILL,
+                                       PlatformTraits<p>::C_ABI };
             if constexpr (!PlatformTraits<p>::SRET_SHIFTS) {
                 desc.sretIrIdx = static_cast<int>(PlatformTraits<p>::SRET_REG);
             }
@@ -50,7 +56,10 @@ public:
     // as a record; on fixed-register platforms a dedicated slot.
     Location ConsumeSret();
 
-    int MaxStackSlot() const { return slotIdx; }
+    int MaxStackSlot() const { return MaxStackBytes() / STACK_SLOT_SIZE; }
+
+    /// Size in bytes of the whole passing area, rounded up to a whole slot.
+    int MaxStackBytes() const { return static_cast<int>(MathUtils::AlignUp(stackBytes, STACK_SLOT_SIZE)); }
 
     int MaxFRegs() const { return fargIdx; }
 
@@ -58,11 +67,18 @@ public:
 
     int FreeFRegs() const { return static_cast<int>(desc.fregHeadArea.Size()) - fargIdx; }
 
-    int ConsumeStackArea(uint32_t size)
+    /// Rounds size and start to whole stack slots; returns a byte offset.
+    uint32_t ConsumeStackArea(uint32_t size)
     {
-        int base  = slotIdx;
-        slotIdx  += static_cast<int>(MathUtils::AlignUp(size, STACK_SLOT_SIZE) / STACK_SLOT_SIZE);
-        return base;
+        return ConsumeStackBytes(MathUtils::AlignUp(size, STACK_SLOT_SIZE), STACK_SLOT_SIZE);
+    }
+
+    /// Reserves exactly size bytes at the requested alignment; returns a byte offset.
+    uint32_t ConsumeStackBytes(uint32_t size, uint32_t alignment)
+    {
+        auto base   = AlignStackCursor(alignment);
+        stackBytes += static_cast<int>(size);
+        return static_cast<uint32_t>(base);
     }
 
 private:
@@ -70,10 +86,12 @@ private:
     Location GiveFReg();
     Location GiveStackSlot();
 
+    int AlignStackCursor(uint32_t align);
+
     PlatformDescription desc;
     int iargIdx;
     int fargIdx;
-    int slotIdx;
+    int stackBytes;
 };
 
 template <typename F> class TrackedAbiAssigner : public AbiAssigner {

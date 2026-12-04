@@ -1288,6 +1288,7 @@ struct InterfaceCallGeneric {
 struct StackParam {
     Opcode opc;
     IReg src;
+    Format::StoreAccessKind stk;
     uint16_t dst;
 
     inline static StackParam Decode(Decoder::ByteReader& reader)
@@ -1295,14 +1296,16 @@ struct StackParam {
         auto opc    = Opcode(reader.Read8());
         auto b      = reader.Read8();
         auto src    = IReg::From(b >> 4);
+        auto stk    = Format::StoreAccessKind::From(b & 0xf);
         auto offset = reader.Read16();
-        return StackParam { opc, src, offset };
+        return StackParam { opc, src, stk, offset };
     }
 };
 
 struct StackParamF {
     Opcode opc;
     FReg src;
+    Format::StoreAccessKind stk;
     uint16_t dst;
 
     inline static StackParamF Decode(Decoder::ByteReader& reader)
@@ -1310,8 +1313,9 @@ struct StackParamF {
         auto opc = Opcode(reader.Read8());
         auto b   = reader.Read8();
         auto src = FReg::From(b >> 4);
+        auto stk = Format::StoreAccessKind::From(b & 0xf);
         auto dst = reader.Read16();
-        return StackParamF { opc, src, dst };
+        return StackParamF { opc, src, stk, dst };
     }
 };
 
@@ -1319,13 +1323,15 @@ struct StackParamS16 {
     Opcode opc;
     int16_t src;
     uint16_t dst;
+    Format::StoreAccessKind stk;
 
     inline static StackParamS16 Decode(Decoder::ByteReader& reader)
     {
         auto opc = Opcode(reader.Read8());
         auto src = static_cast<int16_t>(reader.Read16());
         auto dst = reader.Read16();
-        return StackParamS16 { opc, src, dst };
+        auto stk = Format::StoreAccessKind::From(reader.Read8());
+        return StackParamS16 { opc, src, dst, stk };
     }
 };
 
@@ -1333,13 +1339,15 @@ struct StackParamS32 {
     Opcode opc;
     int32_t src;
     uint16_t dst;
+    Format::StoreAccessKind stk;
 
     inline static StackParamS32 Decode(Decoder::ByteReader& reader)
     {
         auto opc = Opcode(reader.Read8());
         auto src = static_cast<int32_t>(reader.Read32());
         auto dst = reader.Read16();
-        return StackParamS32 { opc, src, dst };
+        auto stk = Format::StoreAccessKind::From(reader.Read8());
+        return StackParamS32 { opc, src, dst, stk };
     }
 };
 

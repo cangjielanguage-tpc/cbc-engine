@@ -2,6 +2,7 @@
 
 #include <ostream>
 
+#include "cbc/frame.h"
 #include "cbc/isa.h"
 #include "cbc/move_resolver.h"
 #include "utils/assertion.h"
@@ -16,17 +17,21 @@ static inline int FrValue(int freg) { return freg + kAddend; }
 
 static inline int StValue(int slot) { return slot + 2 * kAddend; }
 
+// Symbolic contents of a test register or stack location. Tracks value source
+// rather than actual numeric data, so tests can detect clobbered or misplaced arguments.
+// Moving a LOAD or ADDRESS cell preserves its tag and source.
 struct Cell {
     enum Tag : char {
-        NONE,
-        MOVE,
-        LOAD
+        NONE,   // Untouched location: value identifies its original contents; -1 means empty.
+        MOVE,   // Copied original contents: value identifies the source, not its current location.
+        LOAD,   // Symbolic memory read: *(source identified by value + offset), using ldk.
+        ADDRESS // Pointer into the outgoing passing area: offset is relative to its base; value is unused.
     };
 
     Tag tag;
-    int value;                      // MOVE: the moved value; LOAD: the value in the address register
-    int32_t offset             = 0; // LOAD: byte offset
-    Format::LoadAccessKind ldk = Format::LoadAccessKind::LD_64; // LOAD: access kind
+    int value;
+    int32_t offset             = 0;
+    Format::LoadAccessKind ldk = Format::LoadAccessKind::LD_64;
 
     static Cell None(int value = -1) { return { NONE, value }; }
 
@@ -35,6 +40,11 @@ struct Cell {
     static Cell Load(int addrValue, int32_t offset, Format::LoadAccessKind ldk)
     {
         return { LOAD, addrValue, offset, ldk };
+    }
+
+    static Cell ParamAddress(uint32_t offset)
+    {
+        return { ADDRESS, 0, static_cast<int32_t>(offset), Format::LoadAccessKind::LD_LEA };
     }
 
     bool operator==(const Cell& other) const
@@ -47,30 +57,72 @@ struct Cell {
 
 inline std::ostream& operator<<(std::ostream& os, const Cell& cell)
 {
-    const char* tag = cell.tag == Cell::NONE ? "None" : cell.tag == Cell::MOVE ? "Move" : "Load";
+    const char* tag = cell.tag == Cell::NONE   ? "None"
+                      : cell.tag == Cell::MOVE ? "Move"
+                      : cell.tag == Cell::LOAD ? "Load"
+                                               : "Address";
     return os << tag << "(" << cell.value << ", " << cell.offset << ", " << cell.ldk.CStr() << ")";
 }
 
 struct RegsAndSlots : public MoveEmitter {
     static constexpr int stackSlotCount = kAddend;
+    static constexpr int stackByteCount = stackSlotCount * sizeof(uint64_t);
 
-    Cell iregs[IReg::VIRT_COUNT];
+    Cell iregs[IReg::COUNT];
     Cell fregs[FReg::COUNT];
     Cell untyped[stackSlotCount];
-    Cell paramPassingStackSlots[stackSlotCount];
+
+    uint8_t storeKinds[stackByteCount] {};
+    Cell paramBytes[stackByteCount] {};
+    bool writtenBytes[stackByteCount] {};
+    bool overlappingWrites = false;
 
     int movCount = 0;
 
     RegsAndSlots()
     {
-        for (int i = 0; i < IReg::VIRT_COUNT; i++)
+        for (int i = 0; i < IReg::COUNT; i++)
             iregs[i] = Cell::None(IrValue(i));
         for (int i = 0; i < FReg::COUNT; i++)
             fregs[i] = Cell::None(FrValue(i));
         for (int i = 0; i < stackSlotCount; i++)
             untyped[i] = Cell::None(StValue(i));
-        for (int i = 0; i < stackSlotCount; i++)
-            paramPassingStackSlots[i] = Cell::None();
+    }
+
+    /// Value of the slot-aligned argument in `slot` (byte offset 0).
+    Cell& Slot(int n) { return paramBytes[ParamIndex(n)]; }
+
+    const Cell& Slot(int n) const { return paramBytes[ParamIndex(n)]; }
+
+    static size_t ParamIndex(int slot)
+    {
+        ASSERT(slot >= 0 && slot < stackSlotCount);
+        return static_cast<size_t>(slot) * STACK_SLOT_SIZE;
+    }
+
+    void WriteParam(uint32_t dstOffset, Format::StoreAccessKind stk, Cell cell)
+    {
+        size_t width;
+        switch (stk) {
+            case Format::StoreAccessKind::ST_8:   width = 1; break;
+            case Format::StoreAccessKind::ST_16:
+            case Format::StoreAccessKind::ST_F16: width = 2; break;
+            case Format::StoreAccessKind::ST_32:
+            case Format::StoreAccessKind::ST_F32: width = 4; break;
+            case Format::StoreAccessKind::ST_64:
+            case Format::StoreAccessKind::ST_F64:
+            case Format::StoreAccessKind::ST_REF: width = 8; break;
+            default:                              FATAL("unexpected stack store kind");
+        }
+        size_t index = dstOffset;
+        ASSERT(index + width <= stackByteCount);
+        for (size_t i = index; i < index + width; i++) {
+            overlappingWrites |= writtenBytes[i];
+            writtenBytes[i]    = true;
+        }
+        storeKinds[index] = static_cast<uint8_t>(stk);
+        paramBytes[index] = cell;
+        movCount++;
     }
 
     Cell Read(Location src) const
@@ -88,42 +140,65 @@ struct RegsAndSlots : public MoveEmitter {
         switch (dst.Kind()) {
             case Location::IREG: iregs[dst.IRegIdx()] = cell; break;
             case Location::FREG: fregs[dst.FRegIdx()] = cell; break;
-            case Location::SLOT: paramPassingStackSlots[dst.SlotIdx()] = cell; break;
+            case Location::SLOT: Slot(dst.SlotIdx()) = cell; break;
             case Location::NIL: FATAL("illegal dst nil");
         }
         movCount++;
     }
 
-    void Mov(Location dst, Location src)
+    Cell Moved(Location src)
     {
-        // A move stamps a pristine value as moved; a load record keeps its provenance.
         Cell cell = Read(src);
         if (cell.tag == Cell::NONE)
             cell.tag = Cell::MOVE;
-        Assign(dst, cell);
+        return cell;
+    }
+
+    void Mov(Location dst, Location src) { Assign(dst, Moved(src)); }
+
+    Location FrameSource(uint32_t offset) const
+    {
+        ASSERT(offset < stackByteCount && offset % STACK_SLOT_SIZE == 0);
+        return Location::Stack(offset);
     }
 
     void LoadTo(Location dst, Location addr, int32_t offset, Format::LoadAccessKind ldk)
     {
-        Assign(dst, Cell::Load(Read(addr).value, offset, ldk));
+        auto source = Read(addr);
+        if (source.tag == Cell::ADDRESS) {
+            auto index = source.offset + offset;
+            ASSERT(index >= 0 && index < stackByteCount);
+            ASSERT(writtenBytes[index]);
+            Assign(dst, paramBytes[index]);
+        } else {
+            Assign(dst, Cell::Load(source.value, offset, ldk));
+        }
     }
 
     void AssignIReg(IReg dst, IReg src) override { Mov(Location::IReg(dst), Location::IReg(src)); }
 
     void AssignFReg(FReg dst, FReg src) override { Mov(Location::FReg(dst), Location::FReg(src)); }
 
-    void AssignParamSlot(int paramSlot, int stackSlot) override
+    void AssignParamSlot(uint32_t dstOffset, uint32_t srcOffset, Format::StoreAccessKind stk) override
     {
-        Mov(Location::Slot(paramSlot), Location::Slot(stackSlot));
+        WriteParam(dstOffset, stk, Moved(FrameSource(srcOffset)));
     }
 
-    void AssignFRegFromSlot(FReg dst, int slot) override { Mov(Location::FReg(dst), Location::Slot(slot)); }
+    void AssignRegFromFrame(Format::Reg dst, uint32_t srcOffset, Format::LoadAccessKind ldk) override
+    {
+        auto target = ldk.IsFloat() ? Location::FReg(dst.FR()) : Location::IReg(dst.IR());
+        Mov(target, FrameSource(srcOffset));
+    }
 
-    void AssignIRegFromSlot(IReg dst, int slot) override { Mov(Location::IReg(dst), Location::Slot(slot)); }
+    void AssignSlotFromIReg(uint32_t dstOffset, IReg src, Format::StoreAccessKind stk) override
+    {
+        WriteParam(dstOffset, stk, Moved(Location::IReg(src)));
+    }
 
-    void AssignSlotFromIReg(int slot, IReg src) override { Mov(Location::Slot(slot), Location::IReg(src)); }
-
-    void AssignSlotFromFReg(int slot, FReg src) override { Mov(Location::Slot(slot), Location::FReg(src)); }
+    void AssignSlotFromFReg(uint32_t dstOffset, FReg src, Format::StoreAccessKind stk) override
+    {
+        WriteParam(dstOffset, stk, Moved(Location::FReg(src)));
+    }
 
     void AssignIRegFromAddr(IReg dst, Location addr, int32_t offset, Format::LoadAccessKind ldk) override
     {
@@ -135,10 +210,12 @@ struct RegsAndSlots : public MoveEmitter {
         LoadTo(Location::FReg(dst), addr, offset, ldk);
     }
 
-    void AssignSlotFromAddr(int paramSlot, Location addr, int32_t offset, Format::LoadAccessKind ldk) override
+    void AssignSlotFromAddr(uint32_t dstOffset, Location addr, int32_t srcOffset, Format::LoadAccessKind ldk) override
     {
-        LoadTo(Location::Slot(paramSlot), addr, offset, ldk);
+        WriteParam(dstOffset, StkOfLdk(ldk), Cell::Load(Read(addr).value, srcOffset, ldk));
     }
+
+    void LeaParamArea(IReg dst, uint32_t offset) override { Assign(Location::IReg(dst), Cell::ParamAddress(offset)); }
 
     void Resolve(MoveResolver& mr) { mr.Resolve(*this); }
 };
