@@ -267,8 +267,9 @@ ResolvingOutput& ResolvingOutput::operator<<(Engine::MethodTable const& mt)
             size_t index = 0;
             for (auto const& entry : section.methods) {
                 auto def = Decode::Read(session, entry.method);
-                Engine::MethodSignatureSubstitution sub(session, entry.genericContext);
-                auto signature = sub(Engine::TermManager::Resolve(session, def.Signature()));
+                auto signature = Engine::InstantiateABISignature(
+                    session, Engine::TermManager::Resolve(session, def.Signature()), entry.genericContext
+                );
                 PrintLn("      {}: {} {} from: {}", index++, Detailed(def.Name()), signature, entry.genericContext);
             }
         }
