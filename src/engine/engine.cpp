@@ -317,6 +317,23 @@ Engine& Loader::Build()
 
         deps        = ReadDependencies(loader.get(), &CbcFile::AotDependencies, aotBase);
         foreignLibs = ReadDependencies(loader.get(), &CbcFile::ForeignLibs, foreignBase);
+    } else {
+        // In cbc-only mode the CBC files carry no native AOT dependency metadata,
+        // so per-file dependency entries are created with the symbol resolver
+        // fallback only. Foreign libs (stdFFI and friends) stay meaningful:
+        // FOREIGN methods (e.g. CJ_CORE_CPow from libstdFFI.so) resolve through them.
+        auto fileCount = loader->files.Size();
+        for (size_t i = 0; i < fileCount; i++) {
+            Utils::Vector<std::shared_ptr<Utils::SharedObject>> noObjects;
+            deps.EmplaceBack(Dependencies(std::move(noObjects), loader->resolverCtx, loader->resolverFn));
+        }
+
+        auto executable = std::make_shared<Utils::SharedObject>(Utils::SharedObject::OpenCurrentExecutable());
+        auto libc       = std::make_shared<Utils::SharedObject>(Utils::SharedObject::OpenLibc());
+        Utils::Vector<std::shared_ptr<Utils::SharedObject>> foreignBase;
+        foreignBase.EmplaceBack(libc);
+        foreignBase.EmplaceBack(executable);
+        foreignLibs = ReadDependencies(loader.get(), &CbcFile::ForeignLibs, foreignBase);
     }
 
     auto engineInstance = new Engine(std::make_unique<Engine::Impl>(

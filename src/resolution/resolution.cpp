@@ -11,6 +11,7 @@
 #include "engine/typeinfo_manager.h"
 #include "interpreter/function_handle.h"
 #include "runtimesupport/adapters.h"
+#include "runtimesupport/impl/rt_intrinsics.h"
 #include "runtimesupport/runtime.h"
 #include "utils/assertion.h"
 #include "utils/logger.h"
@@ -675,6 +676,19 @@ struct ResolverProxy {
         auto data   = Decode::GetAotData<Image::DirectCallAotData>(resolver, ref.identifier);
 
         auto linkageName = Decode::Read(resolver, data.linkangeName);
+
+        // Runtime intrinsics (e.g. CJ_MCC_FillInStackTrace) are registered as
+        // staging symbols; in cbc-only mode there is no dependency table to
+        // resolve them through.
+        if (auto* intrinsic = RTSupport::RuntimeIntrinsics::Find(linkageName)) {            auto sig = ConstructSignature(resolver, ref);
+            DirectCall::CallData callData = DirectCall::Compiled {
+                .funcPtr    = reinterpret_cast<uintptr_t>(intrinsic),
+                .isForeign  = false,
+            };
+            auto refType = resolver.Wrap(ref.refType);
+            return DirectCall::Content { refType, ref.name, std::move(sig), callData };
+        }
+
         auto funcPtr     = resolver.session.GetEngine().Dependencies().At(fileId).FindSymbol(linkageName);
 
         if (!funcPtr) {
