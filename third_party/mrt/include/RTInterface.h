@@ -136,8 +136,8 @@ struct INT_InterpreterInterface;
 // Collection of callbacks implemented by CJNative. See detailed description below.
 struct DYN_CJNativeInterface;
 
-#define INT_INTERPRETER_INTERFACE_VERSION 3
-#define DYN_CJNATIVE_INTERFACE_VERSION 5
+#define INT_INTERPRETER_INTERFACE_VERSION 4
+#define DYN_CJNATIVE_INTERFACE_VERSION 6
 
 // region interpreter interface
 
