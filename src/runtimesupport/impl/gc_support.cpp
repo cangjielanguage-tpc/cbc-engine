@@ -151,10 +151,17 @@ void VisitGCFrameRoots(
         VisitRoot(rootVisitor, refLocation);
     }
 
-    for (auto refOffset : bc->gcInfo.refOffsets) {
+    const auto visitTypedRoot = [&](uint32_t refOffset) {
         auto refLocation = reinterpret_cast<Placeholder>(stackBottomWithoutParams + refOffset);
         LOG_TRACE(RTSupport::Log::gc, "found reference at {}", Hex(refLocation));
         VisitRoot(rootVisitor, refLocation);
+    };
+    for (auto refOffset : bc->gcInfo.refOffsets) {
+        visitTypedRoot(refOffset);
+    }
+    if (curPos != 0) {
+        // The saved cursor is immediately after the statepoint instruction.
+        bc->inlineContext.VisitRefOffsets(curPos - 1, visitTypedRoot);
     }
 
     auto aliveRegsMap = std::bitset<ECTYPE_IREGS_COUNT>(NOTNULL(positionalInfo)->regMask);

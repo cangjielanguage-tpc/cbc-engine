@@ -28,9 +28,7 @@ struct RewrittenCodeEdit {
     uint32_t newSize;
 };
 
-std::optional<uint32_t> RelocateRewrittenPosition(
-    uint32_t oldPosition, const std::vector<RewrittenCodeEdit>& edits
-);
+std::optional<uint32_t> RelocateRewrittenPosition(uint32_t oldPosition, const std::vector<RewrittenCodeEdit>& edits);
 
 class InstructionOffsetsIndex {
     using Offset = uint32_t;
@@ -48,7 +46,8 @@ public:
 
     std::optional<Offset> FindContainingCbcOffset(Offset rtOffset) const;
 
-    InstructionOffsetsIndex RelocateRewrittenOffsets(const std::vector<RewrittenCodeEdit>& edits) const;
+    InstructionOffsetsIndex RelocateRewrittenOffsets(const std::vector<RewrittenCodeEdit>& edits, uint32_t base = 0)
+        const;
 
 private:
     Utils::Vector<Offset> cbcOffsets = {};

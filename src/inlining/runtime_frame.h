@@ -1,7 +1,6 @@
 #pragma once
 
 #include "cbc/isa.h"
-#include "utils/vector.h"
 
 #include <array>
 #include <cstdint>
@@ -19,7 +18,8 @@ struct InlineCallSite;
 struct ExpandedFrameLayout {
     uint32_t frameSize;
     uint32_t staticFrameSize;
-    uint32_t inlineAreaSize;
+    uint32_t inlineAreaSize;   // Total space below the physical caller's own locals.
+    uint32_t inlineAreaGrowth; // Space added below the previous version's static bottom.
     uint32_t callerSlotShift;
 };
 
@@ -31,7 +31,6 @@ struct InlineFramePlacement {
     std::array<int32_t, FReg::COUNT> fRegSaveOffsets;
     int32_t localsOffset;
     uint32_t localsSize;
-    bool clearOnReturn;
 };
 
 struct InlineFramePlan {
@@ -39,16 +38,14 @@ struct InlineFramePlan {
     uint16_t savedIMask;
     uint16_t savedFMask;
     std::vector<InlineFramePlacement> placements; // In call-site order.
-    Utils::Vector<uint32_t> inlineRefOffsets;
 };
 
 // Reserve space above the caller's slots for new saves and below them for inline bodies.
 std::optional<ExpandedFrameLayout> ExpandFrame(
-    const Interpretation::ExecBytecodeInfo& caller, uint32_t requiredInlineAreaSize, uint32_t addedSaveSize = 0
+    const Interpretation::ExecBytecodeInfo& caller, uint32_t requiredInlineAreaGrowth, uint32_t addedSaveSize = 0
 );
 
-// Size the shared and dedicated inline areas and compute each site's placement
-// and frame-wide GC reference offsets in the expanded caller frame.
+// Size the shared inline area and compute each site's placement in the caller frame.
 std::optional<InlineFramePlan> PlanInlineFrames(
     const Interpretation::ExecBytecodeInfo& caller, const std::vector<InlineCallSite>& sites
 );
