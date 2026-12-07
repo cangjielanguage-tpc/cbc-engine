@@ -101,14 +101,15 @@ std::optional<uint32_t> RelocateRewrittenPosition(uint32_t oldPosition, const st
     return static_cast<uint32_t>(relocated);
 }
 
-InstructionOffsetsIndex InstructionOffsetsIndex::RelocateRewrittenOffsets(const std::vector<RewrittenCodeEdit>& edits
+InstructionOffsetsIndex InstructionOffsetsIndex::RelocateRewrittenOffsets(
+    const std::vector<RewrittenCodeEdit>& edits, uint32_t base
 ) const
 {
     auto relocated = *this;
     for (auto& offset : relocated.rtOffsets) {
         auto newOffset = RelocateRewrittenPosition(offset, edits);
         ASSERTION(newOffset.has_value(), "Mapped runtime offset is inside a replaced instruction");
-        offset = *newOffset;
+        offset = *newOffset + base;
     }
     ASSERTION(relocated.OffsetsAreInAscendingOrder(relocated.rtOffsets), "Relocated offsets are not sorted");
     return relocated;

@@ -11,6 +11,7 @@
 #include "cbc/offsets_index.h"
 #include "engine/engine.h"
 #include "engine/terms.h"
+#include "inline_context.h"
 #include "literals.h"
 #include "utils/misc.h"
 #include "utils/ostream.h"
@@ -143,15 +144,6 @@ struct AbiInfo {
     bool hasTailReg;
 };
 
-struct InlineFrame {
-    uint32_t begin;
-    uint32_t end;
-    const DynamicFunctionHandle* callee;
-    std::optional<size_t> parent;
-    std::optional<uint32_t> callerSourcePos;
-    std::vector<std::pair<uint32_t, uint32_t>> sourcePositions;
-};
-
 struct StackTraceFrame {
     const DynamicFunctionHandle* function;
     std::optional<uint32_t> sourcePos;
@@ -169,13 +161,15 @@ struct ExecBytecodeInfo {
     StackPtrsInfo stackPtrsInfo;
     InstructionOffsetsIndex offsetsIndex; // TODO: remove, use bcPositionsForExceptions
     std::vector<std::pair<uint32_t, uint32_t>> bcPositionsForExceptions;
-    std::vector<InlineFrame> inlineFrames;
+    InlineContext inlineContext;
+    uint32_t inlineAreaSize = 0;
 
     // for profiling
     uint64_t version = 0;
     DynamicFunctionHandle* ownerFuh = nullptr;
 
     std::optional<uint32_t> FindSourcePosition(uint32_t rtPos) const;
+    std::optional<uint32_t> FindContainingCbcOffset(uint32_t instructionPos) const;
     std::vector<StackTraceFrame> GetStackTraceFrames(uint32_t rtPos) const;
 
     friend Stream::Output& operator<<(Stream::Output& out, const ExecBytecodeInfo& bc);

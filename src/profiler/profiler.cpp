@@ -156,7 +156,7 @@ private:
         const auto callee                = bytecode->code.literals->at(args.xi12.imm12).uintptr;
         auto* calleeFuh                  = reinterpret_cast<Interpretation::DynamicFunctionHandle*>(callee);
         const auto runtimeCallSiteOffset = static_cast<uint32_t>(edge.callSite - bytecodeStart);
-        const auto cbcCallSiteOffset     = bytecode->offsetsIndex.FindContainingCbcOffset(runtimeCallSiteOffset);
+        const auto cbcCallSiteOffset     = bytecode->FindContainingCbcOffset(runtimeCallSiteOffset);
         if (!cbcCallSiteOffset.has_value()) {
             return std::nullopt;
         }

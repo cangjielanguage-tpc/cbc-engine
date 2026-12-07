@@ -27,31 +27,36 @@ static std::optional<uint32_t> FindSourcePosition(
 
 std::optional<uint32_t> ExecBytecodeInfo::FindSourcePosition(uint32_t rtPos) const
 {
+    if (rtPos != 0) {
+        const auto owner = inlineContext.FindOwner(rtPos - 1);
+        if (owner) {
+            return Interpretation::FindSourcePosition(inlineContext.Get(*owner).sourcePositions, rtPos);
+        }
+    }
     return Interpretation::FindSourcePosition(bcPositionsForExceptions, rtPos);
+}
+
+std::optional<uint32_t> ExecBytecodeInfo::FindContainingCbcOffset(uint32_t instructionPos) const
+{
+    const auto owner    = inlineContext.FindOwner(instructionPos);
+    const auto& offsets = owner ? inlineContext.Get(*owner).offsetsIndex : offsetsIndex;
+    return offsets.FindContainingCbcOffset(instructionPos);
 }
 
 std::vector<StackTraceFrame> ExecBytecodeInfo::GetStackTraceFrames(uint32_t rtPos) const
 {
-    if (rtPos != 0) {
-        const auto instructionPos = rtPos - 1;
-        const auto innermost = std::find_if(inlineFrames.rbegin(), inlineFrames.rend(), [instructionPos](const auto& frame) {
-            return frame.begin <= instructionPos && instructionPos < frame.end;
-        });
-        if (innermost != inlineFrames.rend()) {
-            std::vector<StackTraceFrame> frames {
-                { innermost->callee, Interpretation::FindSourcePosition(innermost->sourcePositions, rtPos) },
-            };
-            const auto* frame = &*innermost;
-            while (frame->parent) {
-                const auto& parent = inlineFrames[*frame->parent];
-                frames.push_back({ parent.callee, frame->callerSourcePos });
-                frame = &parent;
-            }
-            frames.push_back({ ownerFuh, frame->callerSourcePos });
-            return frames;
-        }
+    auto owner              = rtPos == 0 ? std::nullopt : inlineContext.FindOwner(rtPos - 1);
+    const auto& positions   = owner ? inlineContext.Get(*owner).sourcePositions : bcPositionsForExceptions;
+    auto sourcePos          = Interpretation::FindSourcePosition(positions, rtPos);
+    std::vector<StackTraceFrame> frames;
+    while (owner) {
+        const auto& frame = inlineContext.Get(*owner);
+        frames.push_back({ frame.callee, sourcePos });
+        sourcePos = frame.callerSourcePos;
+        owner = frame.parent;
     }
-    return { { ownerFuh, FindSourcePosition(rtPos) } };
+    frames.push_back({ ownerFuh, sourcePos });
+    return frames;
 }
 
 Stream::Output& operator<<(Stream::Output& out, const ExecBytecodeInfo& bc)
