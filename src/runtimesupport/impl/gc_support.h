@@ -13,7 +13,7 @@ void VisitMutPair(DYN_DerivedPtrVisitor derivedPtrVisitor, Placeholder basePh, P
 bool IsCABiAdapterFrame(uintptr_t ip);
 
 void IterateFramesWithState(
-    DYN_CJThreadSpecificData* threadSpecificData, void (*callback)(DYN_VisitingState, void*), void* ctx
+    DYN_CJThreadSpecificData threadSpecificData, void (*callback)(DYN_VisitingState, void*), void* ctx
 );
 
 void VisitGCFrameRoots(

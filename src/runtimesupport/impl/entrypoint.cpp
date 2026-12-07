@@ -20,7 +20,7 @@
 #include "engine/image/io/filesystem.h"
 #include "engine/options.h"
 #include "engine/resolving_output.h"
-#include "fiber_data.h"
+#include "interpreter/ectype.h"
 #include "interpreter/function_handle.h"
 #include "rt_interface.h"
 #include "runtimesupport/adapters.h"
@@ -202,20 +202,20 @@ static void PerformPatching()
     RTSupport::Log::rt.Log(Logging::Level::INFO, [](Stream::Output& out) { out << "end patching" << Stream::endl; });
 }
 
-extern "C" Interpretation::Ectype* engine_fiber_data_init()
+extern "C" Interpretation::Ectype* engine_fiber_data_init(DYN_CJThreadSpecificData* data)
 {
-    auto* fiberData = new Interpretation::FiberData();
-    if (!fiberData) {
+    ASSERTION(*data == nullptr, "Incorrect data value: %p", *data);
+
+    auto ectype = new Interpretation::Ectype();
+    if (!ectype) {
         FATAL("Ectype allocation error");
     }
 
-    g_CJNativeInterfaceInstance.publishCJThreadSpecificData(&fiberData->header);
+    *data = ectype;
 
-    LOG_INFO(
-        RTSupport::Log::rt, "fiber init, fsd: {}, ectype: {}", Stream::Hex(fiberData), Stream::Hex(&fiberData->ectype)
-    );
+    LOG_INFO(RTSupport::Log::rt, "fiber init, fsd: {}, ectype: {}", Stream::Hex(data), Stream::Hex(ectype));
 
-    return &fiberData->ectype;
+    return ectype;
 }
 
 namespace {
@@ -597,7 +597,7 @@ CBC_EXPORT int interpreter_bridge_init(
     g_CJNativeInterfaceInstance = *rtInterf;
 
     interpInterf->version                  = INT_INTERPRETER_INTERFACE_VERSION;
-    interpInterf->cjThreadSpecificDataSize = sizeof(Interpretation::FiberData);
+    interpInterf->cjThreadSpecificDataSize = sizeof(Interpretation::Ectype);
     interpInterf->classifyFrame            = &ClassifyFrame;
     interpInterf->n2iGetUnwind             = &N2IGetUnwind;
     interpInterf->cjThreadOnStart          = &FiberStart;
@@ -618,6 +618,7 @@ CBC_EXPORT int interpreter_bridge_init(
     Asm::engine_carrier_specific_offset  = g_CJNativeInterfaceInstance.carrierSpecificOffset;
     Asm::engine_cjthread_specific_offset = g_CJNativeInterfaceInstance.cjThreadSpecificOffset;
 
+    Asm::engine_tls_function              = g_CJNativeInterfaceInstance.getThreadLocalData;
     Asm::engine_throw_out_of_interpreter  = g_CJNativeInterfaceInstance.throwException;
     Asm::engine_newobject_function        = g_CJNativeInterfaceInstance.objectAlloc;
     Asm::engine_newobject_pinned_function = g_CJNativeInterfaceInstance.newPinnedObject;

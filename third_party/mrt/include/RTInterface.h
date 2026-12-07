@@ -37,11 +37,9 @@ typedef void* DYN_TypeTemplate;
 // Pointer to ThreadLocalData that is currently executing current cjThread.
 typedef void* DYN_ThreadLocalData;
 
-// Header of interpreter-owned data for a cjThread. Its address is stable once published.
-typedef struct DYN_CJThreadSpecificData {
-    // Runtime-maintained carrier data, including runtime-defined tags. May be null while unbound.
-    void* tld;
-} DYN_CJThreadSpecificData;
+// Pointer to cjThread specific data that is used by interpreter during execution.
+// This pointer is stored in cjThread specific storage.
+typedef void* DYN_CJThreadSpecificData;
 
 // Handle of a cjThread.
 typedef void* DYN_CJThreadHandle;
@@ -158,7 +156,7 @@ typedef int (*INT_InitInterpreter)(struct INT_InterpreterInterface* interpreterI
 // - callback - continuation that expects initialized state and context.
 // - ctx - context that should be passed to callback.
 typedef void (*INT_IterateFramesWithStateFn)(
-    DYN_CJThreadSpecificData* cjThreadData, void (*callback)(DYN_VisitingState, void*), void* ctx);
+    DYN_CJThreadSpecificData cjThreadData, void (*callback)(DYN_VisitingState, void*), void* ctx);
 
 // Visit all frame slots that contain pointers to stack using provided visitor.
 // params:
@@ -217,18 +215,17 @@ typedef void (*INT_VisitGlobalRootsFn)(DYN_RootVisitor visitor);
 // Registers newly created cjThread in interpreter. This method could be called by any thread (e.g. auxiliary scheduler
 // thread) to notify interpreter about creation of new cjThread.
 // params:
-// - Address of the slot for the interpreter-owned header pointer. Leave it null for lazy allocation.
-typedef void (*INT_CJThreadOnStartFn)(DYN_CJThreadSpecificData**);
+// - Pointer to CJThreadSpecificData
+// Notes:
+//  Interpreter will save auxiliary metadata in [DYN_CJThreadSpecificData + offsetToCJThreadSpecificMemory] memory area
+//  to simplify support of interpretation and Garbage collection.
+typedef void (*INT_CJThreadOnStartFn)(DYN_CJThreadSpecificData*);
 
 // Unregisters cjThread in interpreter. This method could be called by any thread (e.g. auxiliary scheduler thread) to
 // notify interpreter about termination of some completed cjThread.
 // params:
-// - Address of the header pointer slot. Release any interpreter-owned data and clear the slot.
-typedef void (*INT_CJThreadOnDestroyFn)(DYN_CJThreadSpecificData**);
-
-// Publish a newly initialized header for the currently executing managed cjThread.
-// The slot must be empty; runtime initializes the backlink and records the header.
-typedef void (*DYN_PublishCJThreadSpecificDataFn)(DYN_CJThreadSpecificData*);
+// - Pointer to CJThreadSpecificData
+typedef void (*INT_CJThreadOnDestroyFn)(DYN_CJThreadSpecificData*);
 
 // Provides size of interpreted frame by frame pointer.
 // Notes:
@@ -859,7 +856,6 @@ struct DYN_CJNativeInterface {
     DYN_AtomicWriteRef atomicWriteRef;
     DYN_AtomicSwapRef atomicSwapRef;
     DYN_AtomicCompareAndSwapRef atomicCompareAndSwapRef;
-    DYN_PublishCJThreadSpecificDataFn publishCJThreadSpecificData;
 };
 
 #ifdef __cplusplus

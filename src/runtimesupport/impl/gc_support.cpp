@@ -1,11 +1,11 @@
 #include "gc_support.h"
 
 #include "asm_export.h"
-#include "asm_trampolines.h"
 #include "cbc/frame.h"
+#include "asm_trampolines.h"
 #include "cjnative.h"
 #include "engine/statics_manager.h"
-#include "fiber_data.h"
+#include "interpreter/ectype.h"
 #include "interpreter/function_handle.h"
 #include "runtimesupport/runtime.h"
 #include "utils/logger.h"
@@ -41,7 +41,7 @@ bool IsCABiAdapterFrame(uintptr_t ip)
 }
 
 void IterateFramesWithState(
-    DYN_CJThreadSpecificData* threadSpecificData, void (*callback)(DYN_VisitingState, void*), void* ctx
+    DYN_CJThreadSpecificData threadSpecificData, void (*callback)(DYN_VisitingState, void*), void* ctx
 )
 {
     if (threadSpecificData == nullptr) {
@@ -53,8 +53,7 @@ void IterateFramesWithState(
         out.PrintFmtLn("start scanning frames, thread spec data = %p", threadSpecificData);
     });
 
-    auto* fiberData = reinterpret_cast<Interpretation::FiberData*>(NOTNULL(threadSpecificData));
-    auto* ectype    = fiberData->ectype.Checked();
+    auto ectype = static_cast<Interpretation::Ectype*>(NOTNULL(threadSpecificData))->Checked();
 
     RegistersTable regTable(ectype);
     DYN_VisitingState state = &regTable;

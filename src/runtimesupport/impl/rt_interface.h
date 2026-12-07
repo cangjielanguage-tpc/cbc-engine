@@ -2,10 +2,10 @@
 
 #include "RTInterface.h"
 
-void FiberStart(DYN_CJThreadSpecificData** data);
-void FiberDestroy(DYN_CJThreadSpecificData** data);
+void FiberStart(DYN_CJThreadSpecificData* data);
+void FiberDestroy(DYN_CJThreadSpecificData* data);
 void IterateFramesWithState(
-    DYN_CJThreadSpecificData* threadSpecificData, void (*callback)(DYN_VisitingState, void*), void* ctx
+    DYN_CJThreadSpecificData threadSpecificData, void (*callback)(DYN_VisitingState, void*), void* ctx
 );
 void VisitFrameRootsMarking(DYN_VisitingState state, INT_FrameDesc frame_desc, DYN_RootVisitor root_visitor);
 void VisitFrameRootsAdjusting(
