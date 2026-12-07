@@ -305,6 +305,12 @@ struct MethodTableBuilder {
         return left.method == right.method && left.genericContext == right.genericContext;
     }
 
+    bool IsInterfaceDefault(Entry const& entry)
+    {
+        return HasTypeDefinition(entry.genericContext) &&
+               Decode::Read(session, ExtractTypeDefIdentifier(entry.genericContext)).GetFlags().Is(TypeKind::INTERFACE);
+    }
+
     Entry MakeEntry(Identifier<MethodDefinition> identifier, Term context)
     {
         auto method = Decode::Read(session, identifier);
@@ -372,8 +378,15 @@ struct MethodTableBuilder {
                     }
                     if (target.state == State::ABSTRACT) {
                         Bind(target, incoming);
-                    } else if (incoming.state != State::ABSTRACT && !SameBody(target, incoming)) {
-                        target.state = State::COLLISION;
+                    } else if (incoming.state != State::ABSTRACT &&
+                               (incoming.state == State::COLLISION || !SameBody(target, incoming))) {
+                        bool targetDefault   = IsInterfaceDefault(target);
+                        bool incomingDefault = IsInterfaceDefault(incoming);
+                        if (targetDefault && !incomingDefault) {
+                            Bind(target, incoming);
+                        } else if (targetDefault == incomingDefault) {
+                            target.state = State::COLLISION;
+                        }
                     }
                 }
             }
