@@ -1,11 +1,16 @@
 #include "formater_rt.h"
+
+#ifdef CBC_ENGINE_ENABLE_ISA_FORMATTING
+
 #include "cbc/isa.h"
 #include "cbc/isa_rt.h"
+#include "interpreter/loggers.h"
 #include "utils/math.h"
 #include "utils/ostream.h"
 
 namespace Cbc {
 namespace RT {
+namespace {
 
 // Characters that could end an argument format descriptor.
 constexpr static std::string_view delimiters(" .,])");
@@ -580,16 +585,37 @@ void Log(Interpretation::LiteralTable* table, Stream::Output& stream, ConstIndex
     formatter.Format();
 }
 
-void LogBaseSpaceInstruction(
-    uint32_t opc, Interpretation::LiteralTable* table, Stream::Output& stream, Decoder::ByteReader& reader
+void LogInstruction(
+    Interpretation::LiteralTable* table, Stream::Output& stream, Decoder::ByteReader& reader, uint8_t* start
 )
 {
-#define FMT_LOGGER(opcode, fmt, sfmt)                                                                                  \
-    case Opcode::opcode: Log(table, stream, fmt::Decode(reader)); break;
-    switch (opc) {
+    stream.PrintFmt("0x%03lx: ", reader.Cursor() - start);
+    #define FMT_LOGGER(opcode, fmt, sfmt)                                                                              \
+        case Opcode::opcode: Log(table, stream, fmt::Decode(reader)); break;
+    switch (reader.PeekOpcode()) {
         CBC_RT_OPCODES(FMT_LOGGER)
     }
-#undef FMT_LOGGER
+    #undef FMT_LOGGER
+}
+
+} // namespace
+
+void Log(Interpretation::LiteralTable* table, Stream::Output& stream, uint8_t* cursor, uint8_t* start, int64_t funcCtr)
+{
+    if (funcCtr <= Interpretation::Log::skipThreshold) {
+        return;
+    }
+    stream.PrintFmt("0x%03lx: ", cursor - start);
+    #define FMT_LOGGER(opcode, fmt, sfmt)                                                                              \
+        case Opcode::opcode: {                                                                                         \
+            Decoder::ByteReader reader(cursor, start, cursor + sizeof(fmt));                                           \
+            Log(table, stream, fmt::Decode(reader));                                                                   \
+            break;                                                                                                     \
+        }
+    switch (*cursor) {
+        CBC_RT_OPCODES(FMT_LOGGER)
+    }
+    #undef FMT_LOGGER
 }
 
 void Log(Interpretation::Code code, Stream::Output& stream)
@@ -602,12 +628,25 @@ void Log(Interpretation::Code code, Stream::Output& stream)
 
     Decoder::ByteReader reader(bytecode, bytecode, end);
     while (!reader.EndOfMem(end)) {
-        auto opc      = reader.PeekOpcode();
-        auto position = reader.Cursor() - bytecode;
-        stream.PrintFmt("0x%03lx: ", position);
-        LogBaseSpaceInstruction(opc, table, stream, reader);
+        LogInstruction(table, stream, reader, bytecode);
     }
 }
 
 } // namespace RT
 } // namespace Cbc
+
+#endif
+
+#ifndef CBC_ENGINE_ENABLE_ISA_FORMATTING
+
+namespace Cbc {
+namespace RT {
+
+void Log(Interpretation::Code, Stream::Output&) {}
+
+void Log(Interpretation::LiteralTable*, Stream::Output&, uint8_t*, uint8_t*, int64_t) {}
+
+} // namespace RT
+} // namespace Cbc
+
+#endif

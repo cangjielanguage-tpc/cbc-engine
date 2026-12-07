@@ -60,8 +60,7 @@ static void DoInterpretationLoop(
     uintptr_t frameBot
 )
 {
-    Log::interpretation.Stream(Logging::Level::DEBUG).PrintFmt("Started interpration of mock method");
-    Log::interpretation.Stream(Logging::Level::DEBUG).NewLine();
+    LOG_DEBUG(Log::interpretation, "Started interpration of mock method");
     while (true) {
         auto thunk = InterpretationLoop(ectype, frame, th, literals, reader, frameBot);
         if (thunk.op == ThunkOp::None) {
@@ -79,8 +78,7 @@ static void DoInterpretationLoop(
             default: FATAL("Unhandled mock thunk op");
         }
     }
-    Log::interpretation.Stream(Logging::Level::DEBUG).PrintFmt("Stopped interpration of mock method");
-    Log::interpretation.Stream(Logging::Level::DEBUG).NewLine();
+    LOG_DEBUG(Log::interpretation, "Stopped interpration of mock method");
 }
 
 static void DoInterpretationLoop(

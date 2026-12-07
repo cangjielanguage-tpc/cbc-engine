@@ -43,9 +43,7 @@ static std::pair<const GCPositionalInfo*, const StackPtrsPositionalInfo*> FindPo
     // Stack pointer maps are sparse: no entry means that the state point has no
     // pointers into the stack. GC info, however, is required at every state point.
     if (!gcPosInfo) {
-        RTSupport::Log::gc.Log(Logging::Level::ERROR, [&](Stream::Output& out) {
-            out.PrintFmtLn("gc info not found (pos=%lu)", pos);
-        });
+        LOG_ERROR(RTSupport::Log::gc, "gc info not found (pos={})", pos);
     }
 
     return std::pair(gcPosInfo, stackPtrsPosInfo);
@@ -74,11 +72,13 @@ void VisitFrameRootsForStackPtrs(
     auto stackBottom              = slotsStartAddr - bc->frameSize;
     auto stackBottomWithoutParams = slotsStartAddr - bc->staticFrameSize;
 
-    RTSupport::Log::gc.Log(Logging::Level::INFO, [&](Stream::Output& out) {
-        out.PrintFmtLn(
-            "start visiting frame for stack ptrs adjusting (fuh=%p, ip=%p, fp=%p)", fuh, frameDesc.ip, frameDesc.fp
-        );
-    });
+    LOG_INFO(
+        RTSupport::Log::gc,
+        "start visiting frame for stack ptrs adjusting (fuh={}, ip={}, fp={})",
+        Stream::Hex(fuh),
+        Stream::Hex(frameDesc.ip),
+        Stream::Hex(frameDesc.fp)
+    );
 
     auto visitRoot = [&stackPtrVisitor](Placeholder ph) { VisitRoot(stackPtrVisitor, ph); };
     auto visitRef  = [&stackAllocVisitor](Placeholder ph) { VisitRoot(stackAllocVisitor, ph); };
@@ -94,9 +94,12 @@ void VisitFrameRootsForStackPtrs(
         // Detected frame is in which prologue stack check happens.
         // There are no stack ptr maps for prologue, find roots by abi and signature info.
 
-        RTSupport::Log::gc.Log(Logging::Level::TRACE, [&](Stream::Output& out) {
-            out.PrintFmtLn("found top frame (ip=%p, fp=%p)", frameDesc.ip, frameDesc.fp);
-        });
+        LOG_TRACE(
+            RTSupport::Log::gc,
+            "found top frame (ip={}, fp={})",
+            Stream::Hex(frameDesc.ip),
+            Stream::Hex(frameDesc.fp)
+        );
 
         auto dumpSize      = STACK_OVERFLOW_REGDUMP_SIZE;
         auto dumpStartAddr = ((uint8_t*)frameDesc.fp) - (LOCAL_SLOTS_OFFSET + dumpSize);
@@ -110,10 +113,13 @@ void VisitFrameRootsForStackPtrs(
         }
 
         auto abiInfo = bc->abiInfo;
-        RTSupport::Log::gc.Log(Logging::Level::WARN, [&](Stream::Output& out) {
-            out.PrintFmtLn("rec args: %x, %p", abiInfo.stackPtrParams, fuh);
-            out.PrintFmtLn("derived pairs: %x", abiInfo.derivedPairs);
-        });
+        LOG_WARN(
+            RTSupport::Log::gc,
+            "rec args: {}, {}\nderived pairs: {}",
+            Stream::Hex(abiInfo.stackPtrParams),
+            Stream::Hex(fuh),
+            Stream::Hex(abiInfo.derivedPairs)
+        );
 
         for (uint32_t i = 0; i < IReg::COUNT; i++) {
             if (abiInfo.stackPtrParams & (1 << i)) {

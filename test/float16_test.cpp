@@ -1,5 +1,5 @@
 #include "cbc/c_abi.h"
-#include "cbc/isa_disasm.h"
+#include "cbc/isa_disasm_extended.h"
 #include "cbc/platforms.h"
 #include "emit_test_common.h"
 #include "interpreter/casts.h"

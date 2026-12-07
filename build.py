@@ -157,6 +157,8 @@ class CmakeOptions:
             f"-DENABLE_SANITIZERS={build_sanitizers}",
             f"-DENABLE_COVERAGE={build_coverage}",
             f"-DCOMPILER_WARNINGS={build_compiler_warnings}",
+            f"-DCBC_ENGINE_LOG_LEVEL={getattr(self.args, 'log_level', 'TRACE')}",
+            f"-DCBC_ENGINE_ENABLE_ISA_FORMATTING={'OFF' if getattr(self.args, 'no_isa_formatting', False) else 'ON'}",
         ]
 
 
@@ -475,6 +477,10 @@ def main():
                               choices=["debug", "release"],
                               default="debug",
                               help="Build configuration (default: debug)")
+    build_parser.add_argument("--log-level", choices=["OFF", "FATAL", "ERROR", "WARN", "INFO", "DEBUG", "TRACE"],
+                              default="TRACE", help="Maximum compiled logging level (default: TRACE)")
+    build_parser.add_argument("--no-isa-formatting", action="store_true",
+                              help="Omit ISA disassembly and runtime instruction formatting")
     build_parser.add_argument("--run-tests",
                               action="store_true",
                               help="Run CTest after successful build")

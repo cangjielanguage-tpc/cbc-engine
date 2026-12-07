@@ -1,5 +1,9 @@
+#ifdef CBC_ENGINE_ENABLE_ISA_FORMATTING
+
 #include "cbc/decoder.h"
 #include "cbc/isa.h"
+#include "cbc/isa_disasm_extended.h"
+#include "engine/options.h"
 #include "isa_parser.h"
 #include "resolution/resolution.h"
 #include "utils/ostream.h"
@@ -687,6 +691,16 @@ struct IsaResolvingDisasm : IsaDisasm {
 
 bool g_IsRawDisasmEnabled = false;
 
+namespace {
+constexpr Options::Option options[] = {
+    { "cbc.dasm", &g_IsRawDisasmEnabled, &Options::SetBoolValue },
+};
+
+Options::Table optTable(options);
+
+OPTIONS_CONSTRUCTOR void Init() { Options::AddTable(&Engine::g_tables, &optTable); }
+}
+
 void EnableRawDisasm() { g_IsRawDisasmEnabled = true; }
 
 bool IsRawDisasmEnabled() { return g_IsRawDisasmEnabled; }
@@ -705,7 +719,7 @@ void RawDisasm(Stream::Output& stream, uint8_t* start, uint8_t* end)
     RawDisasm(stream, Decoder::FatByteReader(start, start, end));
 }
 
-void Disasm(Stream::Output& stream, Decoder::FatByteReader reader, Resolution::Resolver* resolver)
+void DisasmRange(Stream::Output& stream, Decoder::FatByteReader reader, Resolution::Resolver* resolver)
 {
     if (!g_IsRawDisasmEnabled && resolver != nullptr) {
         IsaResolvingDisasm(stream, reader, *resolver).ParseAll();
@@ -714,16 +728,30 @@ void Disasm(Stream::Output& stream, Decoder::FatByteReader reader, Resolution::R
     }
 }
 
-void Disasm(Stream::Output& stream, Cbc::MethodCode code, Resolution::Resolver* resolver)
+static void DisasmMethod(Stream::Output& stream, Cbc::MethodCode code, Resolution::Resolver* resolver)
 {
     auto start = code.CodePtr();
     auto end   = start + code.CodeSize();
-    Disasm(stream, Decoder::FatByteReader(start, start, end), resolver);
+    DisasmRange(stream, Decoder::FatByteReader(start, start, end), resolver);
 }
 
-void Disasm(Stream::Output& stream, uint8_t* start, uint8_t* end, Resolution::Resolver* resolver)
+DisasmFunction const Disasm = &DisasmMethod;
+
+void DisasmRange(Stream::Output& stream, uint8_t* start, uint8_t* end, Resolution::Resolver* resolver)
 {
-    Disasm(stream, Decoder::FatByteReader(start, start, end), resolver);
+    DisasmRange(stream, Decoder::FatByteReader(start, start, end), resolver);
 }
 
 } // namespace Cbc
+
+#endif
+
+#ifndef CBC_ENGINE_ENABLE_ISA_FORMATTING
+
+#include "cbc/isa_disasm.h"
+
+namespace Cbc {
+DisasmFunction const Disasm = nullptr;
+}
+
+#endif
