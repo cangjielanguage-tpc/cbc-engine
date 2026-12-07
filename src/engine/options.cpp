@@ -1,6 +1,5 @@
 #include "engine/options.h"
 
-#include "cbc/isa_disasm.h"
 #include "engine/field_layout.h"
 #include "engine/method_table.h"
 #include "interpreter/function_handle.h"
@@ -32,7 +31,6 @@ constexpr Option options[] = {
     { "cbc.log.init", &RTSupport::Log::init, &SetLogLevelValue },
     { "cbc.log.typeinfo", &RTSupport::Log::typeinfo, &SetLogLevelValue },
     { "cbc.log.all", nullptr, &SetAllLogLevels },
-    { "cbc.dasm", &Cbc::g_IsRawDisasmEnabled, &SetBoolValue },
     { "cbc.path", &g_cbcPath, &SetStringValue },
     { "cbc.main", &g_mainCbc, &SetStringValue },
     { "cbc.skip.n.int", &Interpretation::Log::skipThreshold, &SetIntValue },

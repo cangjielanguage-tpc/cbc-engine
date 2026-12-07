@@ -65,6 +65,16 @@ Applications using a `cbcengine` built with `--static-helper` must link the
 matching static helper archive and retain and export its symbols from the
 executable.
 
+## Lean build
+
+```bash
+python3 build.py build --build-type=release --log-level=WARN --no-isa-formatting
+```
+
+- `--build-type=release`: enable release optimizations and disable debug assertions.
+- `--log-level=WARN`: retain warning, error, and fatal logs; compile out info, debug, and trace logs.
+- `--no-isa-formatting`: omit bytecode disassembly and runtime instruction formatting from the engine.
+
 ## How to run tests
 
 Build project for the native target with additional `--run-tests` option:

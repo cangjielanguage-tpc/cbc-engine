@@ -191,7 +191,8 @@ private:
 
 class Hex {
 public:
-    Hex(void* ptr) : num(reinterpret_cast<uint64_t>(ptr)) {}
+    template <typename T>
+    Hex(T* ptr) : num(reinterpret_cast<uint64_t>(ptr)) {}
 
     template <typename T, std::enable_if_t<std::is_integral_v<T>, int> = 0> Hex(T num) : num(static_cast<uint64_t>(num))
     {}
@@ -204,9 +205,11 @@ Stream::Output& operator<<(Stream::Output& stream, Hex num);
 extern FileOutput cout;
 extern Output& cerr;
 
+#if CBC_ENGINE_ENABLE_ISA_FORMATTING
 namespace Disasm {
 extern Descripted isa;
 extern Descripted rt;
 } // namespace Disasm
+#endif
 
 }; // namespace Stream

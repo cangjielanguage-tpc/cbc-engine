@@ -180,9 +180,7 @@ struct ResolverProxy {
         auto linkageName = Decode::Read(resolver, data.linkangeName);
         auto location    = resolver.session.GetEngine().Dependencies().At(fileId).FindSymbol(linkageName);
         if (!location) {
-            log.Log(Logging::Level::FATAL, [linkageName](Stream::Output& stream) {
-                stream << "not found location of static field: " << linkageName << Stream::endl;
-            });
+            LOG_FATAL(log, "not found location of static field: {}", linkageName);
             return std::nullopt;
         }
         auto name = std::get<std::string_view>(ref.nameOrIdx);
@@ -289,17 +287,19 @@ struct ResolverProxy {
 
                             auto fieldDefIdentOpt = Decode::Find(resolver, typeDef.GetFields(), name);
                             if (!fieldDefIdentOpt.has_value()) {
-                                log.Stream(Logging::Level::ERROR)
-                                    << "Field definition search failed " << ref.GetRawIndex() << Stream::endl;
+                                LOG_ERROR(log, "Field definition search failed {}", ref.GetRawIndex());
                                 return std::nullopt;
                             }
 
                             auto fieldDef        = Decode::Read(resolver, fieldDefIdentOpt.value());
                             auto actualFieldType = TermManager::Resolve(resolver, fieldDef.FieldType());
                             if (ref.fieldType != actualFieldType) {
-                                log.Stream(Logging::Level::ERROR)
-                                    << "Field type mismatch expected:  " << ref.fieldType.GetName(resolver.session)
-                                    << ", actual: " << actualFieldType.GetName(resolver.session) << Stream::endl;
+                                LOG_ERROR(
+                                    log,
+                                    "Field type mismatch expected:  {}, actual: {}",
+                                    ref.fieldType.GetName(resolver.session),
+                                    actualFieldType.GetName(resolver.session)
+                                );
                                 return std::nullopt;
                             }
 
@@ -514,10 +514,7 @@ struct ResolverProxy {
         auto ident = RefIdentifier<Image::MethodReference>(index, resolver.method.GetFileId());
         auto ref   = ResolveReference(resolver, resolver.termManager, ident);
 
-        log.Log(Logging::Level::INFO, [&](Stream::Output& stream) {
-            Stream::ResolvingOutput out(resolver, stream);
-            out << "Resolving method: " << ref.refType << "." << ref.name << ref.signature << Stream::endl;
-        });
+        LOGS_INFO(log, resolver, "Resolving method: {}.{}{}", ref.refType, ref.name, ref.signature);
 
         return ref;
     }
@@ -678,9 +675,7 @@ struct ResolverProxy {
         auto funcPtr     = resolver.session.GetEngine().Dependencies().At(fileId).FindSymbol(linkageName);
 
         if (!funcPtr) {
-            log.Log(Logging::Level::FATAL, [linkageName](Stream::Output& stream) {
-                stream << "not found function: " << linkageName << Stream::endl;
-            });
+            LOG_FATAL(log, "not found function: {}", linkageName);
             return std::nullopt;
         }
 

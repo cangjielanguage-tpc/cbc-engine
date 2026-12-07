@@ -6,15 +6,14 @@
 
 namespace Cbc {
 
-extern bool g_IsRawDisasmEnabled;
+using DisasmFunction = void (*)(Stream::Output&, Cbc::MethodCode, Resolution::Resolver*);
+extern DisasmFunction const Disasm;
 
-void EnableRawDisasm();
-
-void RawDisasm(Stream::Output& stream, Cbc::MethodCode code);
-void RawDisasm(Stream::Output& stream, Decoder::FatByteReader reader);
-void RawDisasm(Stream::Output& stream, uint8_t* start, uint8_t* end);
-void Disasm(Stream::Output& stream, Cbc::MethodCode code, Resolution::Resolver* resolver);
-void Disasm(Stream::Output& stream, Decoder::FatByteReader reader, Resolution::Resolver* resolver);
-void Disasm(Stream::Output& stream, uint8_t* start, uint8_t* end, Resolution::Resolver* resolver);
+inline void TryDisasm(Stream::Output& stream, Cbc::MethodCode code, Resolution::Resolver* resolver)
+{
+    if (Disasm) {
+        Disasm(stream, code, resolver);
+    }
+}
 
 } // namespace Cbc

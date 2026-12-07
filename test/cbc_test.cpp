@@ -10,7 +10,7 @@
 #include <utility>
 #include <vector>
 
-#include "cbc/isa_disasm.h"
+#include "cbc/isa_disasm_extended.h"
 #include "engine/engine.h"
 #include "engine/image/io/byte_array_random_access_file.h"
 #include "engine/image/reader.h"

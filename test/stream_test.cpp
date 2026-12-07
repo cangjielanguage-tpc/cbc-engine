@@ -10,6 +10,21 @@
 
 #include "utils/ostream.h"
 
+TEST(Stream, PrintingStylesProduceEquivalentOutput)
+{
+    Stream::StringBuffer printfBuffer;
+    Stream::StringBuffer templateBuffer;
+    Stream::StringBuffer streamBuffer;
+    unsigned identifier = 7;
+    double value        = 1.25;
+    const char* name    = "sample";
+    printfBuffer.PrintFmtLn("id=%u value=%f name=%s", identifier, value, name);
+    templateBuffer.PrintLn("id={} value={} name={}", identifier, value, name);
+    streamBuffer << "id=" << identifier << " value=" << value << " name=" << name << Stream::endl;
+    EXPECT_EQ(printfBuffer.ToString(), templateBuffer.ToString());
+    EXPECT_EQ(printfBuffer.ToString(), streamBuffer.ToString());
+}
+
 TEST(Stream, string)
 {
     Stream::StringBuffer buf;

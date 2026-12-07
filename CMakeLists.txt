@@ -258,6 +258,7 @@ endif()
 
 # cbc_lib is core part that is shared between unit tests and resulting cbcengine shared lib
 # runtime specific sources are needed only for cbcengine
+option(CBC_ENGINE_ENABLE_ISA_FORMATTING "Build ISA disassembly and runtime instruction formatting" ON)
 file(GLOB_RECURSE COMMON_LIB_SOURCES CONFIGURE_DEPENDS "src/*.cpp")
 list(FILTER COMMON_LIB_SOURCES EXCLUDE REGEX "src/runtimesupport/.*")
 list(FILTER COMMON_LIB_SOURCES EXCLUDE REGEX "src/arch_os/.*")
@@ -266,35 +267,53 @@ add_subdirectory(src/arch_os/)
 
 set(LIB_SOURCES ${COMMON_LIB_SOURCES})
 
-add_library(cbc_lib OBJECT ${LIB_SOURCES})
-
-set_target_properties(cbc_lib PROPERTIES
-  CXX_VISIBILITY_PRESET hidden
-  POSITION_INDEPENDENT_CODE ON)
-
-target_compile_options(cbc_lib PRIVATE
-  -fno-omit-frame-pointer
-  -fno-stack-protector
-  -fno-exceptions
-  -fno-asynchronous-unwind-tables
-  -fno-unwind-tables
-)
-
-if(COMPILER_WARNINGS)
-  target_compile_options(cbc_lib PRIVATE ${ADDITIONAL_COMPILER_WARNINGS})
+set(CBC_ENGINE_LOG_LEVEL TRACE CACHE STRING "Maximum compiled engine log level")
+set(cbc_log_levels OFF FATAL ERROR WARN INFO DEBUG TRACE)
+set_property(CACHE CBC_ENGINE_LOG_LEVEL PROPERTY STRINGS ${cbc_log_levels})
+list(FIND cbc_log_levels "${CBC_ENGINE_LOG_LEVEL}" cbc_log_level_number)
+if(cbc_log_level_number EQUAL -1)
+  message(FATAL_ERROR "CBC_ENGINE_LOG_LEVEL must be one of: ${cbc_log_levels}")
 endif()
 
-if(NOT APPLE)
-  target_compile_options(cbc_lib PRIVATE
-    -fno-plt
+function(configure_cbc_core target enable_isa_formatting)
+  add_library(${target} OBJECT ${LIB_SOURCES})
+
+  set_target_properties(${target} PROPERTIES
+    CXX_VISIBILITY_PRESET hidden
+    POSITION_INDEPENDENT_CODE ON)
+
+  target_compile_options(${target} PRIVATE
+    -fno-omit-frame-pointer
+    -fno-stack-protector
+    -fno-exceptions
+    -fno-asynchronous-unwind-tables
+    -fno-unwind-tables
   )
-endif()
 
-target_include_directories(cbc_lib PUBLIC "src")
+  if(COMPILER_WARNINGS)
+    target_compile_options(${target} PRIVATE ${ADDITIONAL_COMPILER_WARNINGS})
+  endif()
 
-if(UNIT_TEST_MODE)
-  target_compile_definitions(cbc_lib PRIVATE UNIT_TEST_MODE)
-endif()
+  if(NOT APPLE)
+    target_compile_options(${target} PRIVATE -fno-plt)
+  endif()
+
+  target_include_directories(${target} PUBLIC "${PROJECT_SOURCE_DIR}/src")
+  target_include_directories(${target} PRIVATE "${PLATFORM_DIR}")
+  target_compile_definitions(${target} PUBLIC
+    CBC_ENGINE_LOG_LEVEL=${cbc_log_level_number}
+    $<$<BOOL:${enable_isa_formatting}>:CBC_ENGINE_ENABLE_ISA_FORMATTING=1>)
+
+  if(UNIT_TEST_MODE)
+    target_compile_definitions(${target} PRIVATE UNIT_TEST_MODE)
+  endif()
+
+  if(INT_SYMS)
+    target_compile_options(${target} PRIVATE "-DINT_SYMS")
+  endif()
+endfunction()
+
+configure_cbc_core(cbc_lib ${CBC_ENGINE_ENABLE_ISA_FORMATTING})
 
 file(GLOB_RECURSE ENGINE_SOURCES CONFIGURE_DEPENDS "src/runtimesupport/*.cpp")
 
@@ -302,7 +321,6 @@ file(GLOB_RECURSE ENGINE_SOURCES CONFIGURE_DEPENDS "src/runtimesupport/*.cpp")
 add_library(cbcengine SHARED ${PLATFORM_SOURCES} ${ENGINE_SOURCES})
 target_include_directories(cbcengine PUBLIC "include")
 target_include_directories(cbcengine PUBLIC "third_party/mrt/include")
-target_include_directories(cbc_lib PRIVATE "${PLATFORM_DIR}")
 target_link_libraries(cbcengine PRIVATE
   cbc_lib
   ${CMAKE_DL_LIBS}
@@ -346,10 +364,6 @@ else()
   endif()
 endif()
 
-if(INT_SYMS)
-  target_compile_options(cbc_lib PRIVATE "-DINT_SYMS")
-endif()
-
 set_target_properties(cbcengine PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
@@ -357,10 +371,15 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
 endif()
 
 string(TOLOWER "${CMAKE_OSX_SYSROOT}" CBC_OSX_SYSROOT_LOWER)
-if(NOT (CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND CBC_OSX_SYSROOT_LOWER MATCHES "iphone"))
+if(CBC_ENGINE_ENABLE_ISA_FORMATTING AND NOT (CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND CBC_OSX_SYSROOT_LOWER MATCHES "iphone"))
   add_subdirectory(tools/dis)
 endif()
 
 if(BUILD_TESTING)
+  if(CBC_ENGINE_ENABLE_ISA_FORMATTING)
+    add_library(cbc_test_lib ALIAS cbc_lib)
+  else()
+    configure_cbc_core(cbc_test_lib ON)
+  endif()
   add_subdirectory(test)
 endif()

@@ -109,10 +109,7 @@ StaticFieldsBundle StaticsManager::CreateBundle(Session& session, TypeIdent type
     uint32_t refFieldsNum    = 0;
     uint32_t primFieldsNum   = 0;
 
-    RTSupport::Log::gc.Log(Logging::Level::DEBUG, [&](Stream::Output& out0) {
-        Stream::ResolvingOutput out(session, out0);
-        out << "Start building sfb for " << Stream::Detailed(typeIdent) << Stream::endl;
-    });
+    LOGS_DEBUG(RTSupport::Log::gc, session, "Start building sfb for {}", Stream::Detailed(typeIdent));
 
     auto flm     = FieldLayoutManager::New(session);
     auto typeDef = Decode::Read(session, typeIdent);
@@ -143,10 +140,7 @@ StaticFieldsBundle StaticsManager::CreateBundle(Session& session, TypeIdent type
                 flm->FillRefOffsets(fterm, refOffsetInRecords, offset);
                 recordsSize += alignedSize;
 
-                RTSupport::Log::gc.Log(Logging::Level::DEBUG, [&](Stream::Output& out0) {
-                    Stream::ResolvingOutput out(session, out0);
-                    out << "record field " << fterm << ". size: " << *size << ". offset: " << offset << Stream::endl;
-                });
+                LOGS_DEBUG(RTSupport::Log::gc, session, "record field {}. size: {}. offset: {}", fterm, *size, offset);
                 break;
             }
         }
@@ -176,13 +170,18 @@ StaticFieldsBundle StaticsManager::CreateBundle(Session& session, TypeIdent type
         refOffsets[i] = refOffsetInRecords[i];
     }
 
-    RTSupport::Log::gc.Log(Logging::Level::DEBUG, [&](Stream::Output& out0) {
-        Stream::ResolvingOutput out(session, out0);
-        out << "Built sfb for " << Stream::Detailed(typeIdent) << Stream::endl;
-        out << "Primitives " << primitives << ". Count = " << primFieldsNum << Stream::endl;
-        out << "References " << refs << ". Count = " << refFieldsNum << Stream::endl;
-        out << "Records " << records << ". Size = " << recordsSize << Stream::endl;
-    });
+    LOGS_DEBUG(
+        RTSupport::Log::gc,
+        session,
+        "Built sfb for {}\nPrimitives {}. Count = {}\nReferences {}. Count = {}\nRecords {}. Size = {}",
+        Stream::Detailed(typeIdent),
+        primitives,
+        primFieldsNum,
+        refs,
+        refFieldsNum,
+        records,
+        recordsSize
+    );
 
     return StaticFieldsBundle(
         refs, primitives, records, std::move(memory), std::move(recOffsets), std::move(refOffsets), refFieldsNum, refOffsetInRecords.Size()

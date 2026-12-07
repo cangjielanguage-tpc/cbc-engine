@@ -212,7 +212,6 @@ struct IsaRewriter : public IsaParser {
     Utils::Vector<uint32_t> pendingParamRefSlots;
     Utils::Vector<uint32_t> pendingParamRecSlots;
     std::optional<int> pendingDerived;
-    Stream::Output& errStream = Interpretation::Log::preparation.Stream(Logging::Level::ERROR);
 
     size_t startPosition;
     std::unordered_map<ssize_t, Emitter::Label> instructionLabel;
@@ -598,7 +597,7 @@ struct IsaRewriter : public IsaParser {
     {
         UNWRAP_OPT(field, resolver.Query(Index<InstanceField>(fieldId)), Fail);
         UNWRAP_OPT(offset, field->offset, [&]() {
-            errStream << "Failed to get offset of field " << field << Stream::endl;
+            LOG_ERROR(Interpretation::Log::preparation, "Failed to get offset of field {}", field);
             Fail();
         });
         auto kind = Ldk(field->fieldType.GetKind());
@@ -643,7 +642,7 @@ struct IsaRewriter : public IsaParser {
     {
         UNWRAP_OPT(field, resolver.Query(Index<InstanceField>(fieldId)), Fail);
         UNWRAP_OPT(fieldOffset, field->offset, [&]() {
-            errStream << "Failed to get offset of field " << field << Stream::endl;
+            LOG_ERROR(Interpretation::Log::preparation, "Failed to get offset of field {}", field);
             Fail();
         });
 
@@ -656,7 +655,7 @@ struct IsaRewriter : public IsaParser {
     {
         UNWRAP_OPT(field, resolver.Query(Index<InstanceField>(fieldId)), Fail);
         UNWRAP_OPT(fieldOffset, field->offset, [&]() {
-            errStream << "Failed to get offset of field " << field << Stream::endl;
+            LOG_ERROR(Interpretation::Log::preparation, "Failed to get offset of field {}", field);
             Fail();
         });
 
@@ -676,7 +675,7 @@ struct IsaRewriter : public IsaParser {
     {
         UNWRAP_OPT(field, resolver.Query(Index<InstanceField>(fieldId)), Fail);
         UNWRAP_OPT(offset, field->offset, [&]() {
-            errStream << "Failed to get offset of field " << field << Stream::endl;
+            LOG_ERROR(Interpretation::Log::preparation, "Failed to get offset of field {}", field);
             Fail();
         });
         if (field->refType.term.IsRecord()) {
@@ -709,7 +708,7 @@ struct IsaRewriter : public IsaParser {
     {
         UNWRAP_OPT(field, resolver.Query(Index<InstanceField>(fieldId)), Fail);
         UNWRAP_OPT(offset, field->offset, [&]() {
-            errStream << "Failed to get offset of field " << field << Stream::endl;
+            LOG_ERROR(Interpretation::Log::preparation, "Failed to get offset of field {}", field);
             Fail();
         });
         auto kind = Stk(field->fieldType.GetKind());
@@ -732,7 +731,7 @@ struct IsaRewriter : public IsaParser {
     {
         UNWRAP_OPT(field, resolver.Query(Index<InstanceField>(fieldId)), Fail);
         UNWRAP_OPT(fieldOffset, field->offset, [&]() {
-            errStream << "Failed to get offset of field " << field << Stream::endl;
+            LOG_ERROR(Interpretation::Log::preparation, "Failed to get offset of field {}", field);
             Fail();
         });
 
@@ -744,7 +743,7 @@ struct IsaRewriter : public IsaParser {
     {
         UNWRAP_OPT(field, resolver.Query(Index<InstanceField>(fieldId)), Fail);
         UNWRAP_OPT(fieldOffset, field->offset, [&]() {
-            errStream << "Failed to get offset of field " << field << Stream::endl;
+            LOG_ERROR(Interpretation::Log::preparation, "Failed to get offset of field {}", field);
             Fail();
         });
 
@@ -768,7 +767,7 @@ struct IsaRewriter : public IsaParser {
     {
         UNWRAP_OPT(type, resolver.Query(Index<Type>(typeId)), Fail);
         UNWRAP_OPT(typeInfo, type.GetTypeInfo(), [&]() {
-            errStream << "Failed to get typeinfo for type " << typeId << Stream::endl;
+            LOG_ERROR(Interpretation::Log::preparation, "Failed to get typeinfo for type {}", typeId);
             Fail();
         });
         emit.CopyDerived(dstBase, dst, srcBase, src, typeInfo);
@@ -853,11 +852,11 @@ struct IsaRewriter : public IsaParser {
         auto kind = type.term.GetKind();
         assert(kind == Engine::TermKind::CANGJIE_ARRAY || kind == Engine::TermKind::VARRAY);
         UNWRAP_OPT(elemType, resolver.QueryElement(type), [&]() {
-            errStream << "Failed to get kind for type " << typeId << Stream::endl;
+            LOG_ERROR(Interpretation::Log::preparation, "Failed to get kind for type {}", typeId);
             Fail();
         });
         UNWRAP_OPT(typeInfo, elemType.GetTypeInfo(), [&]() {
-            errStream << "Failed to get typeinfo for type " << typeId << Stream::endl;
+            LOG_ERROR(Interpretation::Log::preparation, "Failed to get typeinfo for type {}", typeId);
             Fail();
         });
         emit.LeaIndex(dst, src, idx, typeInfo, kind == Engine::TermKind::CANGJIE_ARRAY);
@@ -910,7 +909,7 @@ private:
         ASSERT(!type->term.IsGeneric());
         auto ti = type->GetTypeInfo();
         if (!ti.has_value()) {
-            errStream << "Failed to get type info of " << *type << Stream::endl;
+            LOG_ERROR(Interpretation::Log::preparation, "Failed to get type info of {}", *type);
             Fail("Failed to get type info for size/align query");
             return;
         }
@@ -966,7 +965,7 @@ public:
         if (field->offset.has_value()) {
             emit.LoadObj(Ldk(field->fieldType.GetKind()), rd, rb, field->offset.value());
         } else {
-            errStream << "Failed to get offset of field " << field << Stream::endl;
+            LOG_ERROR(Interpretation::Log::preparation, "Failed to get offset of field {}", field);
             Fail();
         }
     }
@@ -986,7 +985,7 @@ public:
                 emit.StoreRec(Stk(field->fieldType.GetKind()), rs, rb, field->offset.value());
             }
         } else {
-            errStream << "Failed to get offset of field " << field << Stream::endl;
+            LOG_ERROR(Interpretation::Log::preparation, "Failed to get offset of field {}", field);
             Fail();
         }
     }
@@ -1013,7 +1012,7 @@ public:
         }
         auto ti = t->GetTypeInfo();
         if (!ti.has_value()) {
-            errStream << "Failed to get type info of " << *t << Stream::endl;
+            LOG_ERROR(Interpretation::Log::preparation, "Failed to get type info of {}", *t);
             Fail();
             return;
         }
@@ -1140,7 +1139,7 @@ public:
         }
         auto field = f.value();
         if (!field->offset.has_value()) {
-            errStream << "Failed to get offset of field " << field << Stream::endl;
+            LOG_ERROR(Interpretation::Log::preparation, "Failed to get offset of field {}", field);
             Fail();
             return;
         }
@@ -1157,7 +1156,7 @@ public:
         }
         auto field = f.value();
         if (!field->offset.has_value()) {
-            errStream << "Failed to get offset of field " << field << Stream::endl;
+            LOG_ERROR(Interpretation::Log::preparation, "Failed to get offset of field {}", field);
             Fail();
             return;
         }
@@ -1174,7 +1173,7 @@ public:
         }
         auto field = f.value();
         if (!field->offset.has_value()) {
-            errStream << "Failed to get offset of field " << field << Stream::endl;
+            LOG_ERROR(Interpretation::Log::preparation, "Failed to get offset of field {}", field);
             Fail();
             return;
         }
@@ -1200,7 +1199,7 @@ public:
         }
         auto field = f.value();
         if (!field->offset.has_value()) {
-            errStream << "Failed to get offset of field " << field << Stream::endl;
+            LOG_ERROR(Interpretation::Log::preparation, "Failed to get offset of field {}", field);
             Fail();
             return;
         }
@@ -1226,7 +1225,7 @@ public:
         }
         auto field = f.value();
         if (!field->offset.has_value()) {
-            errStream << "Failed to get offset of field " << field << Stream::endl;
+            LOG_ERROR(Interpretation::Log::preparation, "Failed to get offset of field {}", field);
             Fail();
             return;
         }
@@ -1251,7 +1250,7 @@ public:
         }
         auto field = f.value();
         if (!field->offset.has_value()) {
-            errStream << "Failed to get offset of field " << field << Stream::endl;
+            LOG_ERROR(Interpretation::Log::preparation, "Failed to get offset of field {}", field);
             Fail();
             return;
         }
@@ -1276,7 +1275,7 @@ public:
         }
         auto field = f.value();
         if (!field->offset.has_value()) {
-            errStream << "Failed to get offset of field " << field << Stream::endl;
+            LOG_ERROR(Interpretation::Log::preparation, "Failed to get offset of field {}", field);
             Fail();
             return;
         }
@@ -1301,7 +1300,7 @@ public:
         }
         auto field = f.value();
         if (!field->offset.has_value()) {
-            errStream << "Failed to get offset of field " << field << Stream::endl;
+            LOG_ERROR(Interpretation::Log::preparation, "Failed to get offset of field {}", field);
             Fail();
             return;
         }
@@ -1326,7 +1325,7 @@ public:
         }
         auto field = f.value();
         if (!field->offset.has_value()) {
-            errStream << "Failed to get offset of field " << field << Stream::endl;
+            LOG_ERROR(Interpretation::Log::preparation, "Failed to get offset of field {}", field);
             Fail();
             return;
         }
@@ -1362,7 +1361,7 @@ public:
         }
         auto ti = t->GetTypeInfo();
         if (!ti.has_value()) {
-            errStream << "Failed to get type info of " << *t << Stream::endl;
+            LOG_ERROR(Interpretation::Log::preparation, "Failed to get type info of {}", *t);
             Fail();
             return std::nullopt;
         }
@@ -1755,7 +1754,7 @@ public:
         }
         auto type = t.value();
         if (!type.GetTypeInfo().has_value()) {
-            errStream << "Failed to get type info of " << type << Stream::endl;
+            LOG_ERROR(Interpretation::Log::preparation, "Failed to get type info of {}", type);
             Fail();
             return;
         }
@@ -1846,7 +1845,7 @@ public:
             auto offset = TypedSlotOffset(ts, field->offset.value());
             emit.LoadFrame(Ldk(field->fieldType.GetKind()), dst, offset);
         } else {
-            errStream << "Failed to get offset of field " << field << Stream::endl;
+            LOG_ERROR(Interpretation::Log::preparation, "Failed to get offset of field {}", field);
             Fail();
         }
     }
@@ -1863,7 +1862,7 @@ public:
             auto offset = TypedSlotOffset(ts, field->offset.value());
             emit.StoreFrame(Stk(field->fieldType.GetKind()), src, offset);
         } else {
-            errStream << "Failed to get offset of field " << field << Stream::endl;
+            LOG_ERROR(Interpretation::Log::preparation, "Failed to get offset of field {}", field);
             Fail();
         }
     }
@@ -1880,7 +1879,7 @@ public:
             auto offset = TypedSlotOffset(ts, field->offset.value());
             emit.StoreFrameImm(Stk(field->fieldType.GetKind()), imm, offset);
         } else {
-            errStream << "Failed to get offset of field " << field << Stream::endl;
+            LOG_ERROR(Interpretation::Log::preparation, "Failed to get offset of field {}", field);
             Fail();
         }
     }
@@ -2240,6 +2239,7 @@ static std::vector<std::pair<uint32_t, uint32_t>> CalculateBcPositionsForExcepti
     return bcPositions;
 }
 
+#if CBC_ENGINE_ENABLE_ISA_FORMATTING
 static std::string Descriptor(Engine::Session& session, Image::Identifier<Image::MethodDefinition> method)
 {
     Stream::StringBuffer buf;
@@ -2247,6 +2247,7 @@ static std::string Descriptor(Engine::Session& session, Image::Identifier<Image:
     out << method << " ";
     return buf.ToString();
 }
+#endif
 
 std::optional<Interpretation::ExecBytecodeInfo> Rewrite(
     Engine::Session& session,
@@ -2285,7 +2286,7 @@ std::optional<Interpretation::ExecBytecodeInfo> Rewrite(
         MathUtils::AlignUp(frameLayout->frameSize + rewriter.maxParamPassingSize, Cbc::FRAME_ALIGNMENT);
 
     if (!rewriter.failureMessages.Empty()) {
-        Interpretation::Log::preparation.Log(Logging::Level::ERROR, [&](Stream::Output& out) {
+        LOG_ERROR(Interpretation::Log::preparation, [&](Stream::Output& out) {
             out << "Failed to rewrite method at positions: ";
             for (auto failure : rewriter.failureMessages) {
                 out << failure.position << ": " << failure.message << endl;
@@ -2341,12 +2342,16 @@ std::optional<Interpretation::ExecBytecodeInfo> Rewrite(
     Resolver resolver(session, method);
     auto code = Decode::Read(session, def.MethodCode().value());
 
-    Interpretation::Log::preparation.Log(Logging::Level::TRACE, [&](Stream::Output& out) {
-        Descripted desc(out, Descriptor(session, method));
-        ResolvingOutput resolving(session, desc);
-        resolving << code;
-        Disasm(desc, code, &resolver);
-    });
+#if CBC_ENGINE_ENABLE_ISA_FORMATTING
+    if (Disasm) {
+        LOG_TRACE(Interpretation::Log::preparation, [&](Stream::Output& out) {
+            Descripted desc(out, Descriptor(session, method));
+            ResolvingOutput resolving(session, desc);
+            resolving << code;
+            Disasm(desc, code, &resolver);
+        });
+    }
+#endif
 
     auto resOpt = Rewrite(session, code, resolver, heap, method);
     if (!resOpt.has_value()) {
@@ -2354,7 +2359,8 @@ std::optional<Interpretation::ExecBytecodeInfo> Rewrite(
     }
     auto res = *resOpt;
 
-    Interpretation::Log::preparation.Log(Logging::Level::TRACE, [&](Stream::Output& out) {
+#if CBC_ENGINE_ENABLE_ISA_FORMATTING
+    LOG_TRACE(Interpretation::Log::preparation, [&](Stream::Output& out) {
         Descripted desc(out, Descriptor(session, method));
 
         desc.Print("bytecode: {} {}", Hex(res.code.bytecode), res.code.bytecodeSize);
@@ -2365,6 +2371,7 @@ std::optional<Interpretation::ExecBytecodeInfo> Rewrite(
         desc << res;
         Cbc::RT::Log(res.code, desc);
     });
+#endif
 
     return res;
 }

@@ -85,9 +85,7 @@ static CbcStatus LoadEngine()
         return CBC_OK;
     }
 
-    RTSupport::Log::rt.Log(Logging::Level::INFO, [](Stream::Output& out) {
-        out << "start engine init" << Stream::endl;
-    });
+    LOG_INFO(RTSupport::Log::rt, "start engine init");
 
     if (!g_HasResolver) {
         LOG_ERROR(RTSupport::Log::rt, "no symbol resolver set: foreign functions and AOT symbols will not resolve");
@@ -104,9 +102,7 @@ static CbcStatus LoadEngine()
         if (file.has_value()) {
             loader.Load(std::move(file.value()), g_mainCbc);
         } else {
-            RTSupport::Log::rt.Log(Logging::Level::ERROR, [](Stream::Output& out) {
-                out.PrintFmtLn("engine load: no such file or directory %s", g_mainCbc.c_str());
-            });
+            LOG_ERROR(RTSupport::Log::rt, "engine load: no such file or directory {}", g_mainCbc.c_str());
             return CBC_FILE_NOT_FOUND;
         }
     }
@@ -118,7 +114,7 @@ static CbcStatus LoadEngine()
         RTSupport::InitBuiltinTypeInfos(session);
     }
 
-    RTSupport::Log::rt.Log(Logging::Level::INFO, [](Stream::Output& out) { out << "end engine init" << Stream::endl; });
+    LOG_INFO(RTSupport::Log::rt, "end engine init");
 
     g_Loaded = true;
     return CBC_OK;
@@ -204,7 +200,7 @@ static void PerformPatching()
         };
     }
 
-    RTSupport::Log::rt.Log(Logging::Level::INFO, [](Stream::Output& out) { out << "end patching" << Stream::endl; });
+    LOG_INFO(RTSupport::Log::rt, "end patching");
 }
 
 extern "C" Interpretation::Ectype* engine_fiber_data_init(DYN_CJThreadSpecificData* data)
@@ -559,9 +555,7 @@ CBC_EXPORT int interpreter_bridge_init(
     }
 
     if (!RTSupport::Initialize(rtInterf)) {
-        RTSupport::Log::rt.Log(Logging::Level::ERROR, [](Stream::Output& out) {
-            out << "failed to initialize runtime symbols" << Stream::endl;
-        });
+        LOG_ERROR(RTSupport::Log::rt, "failed to initialize runtime symbols");
         return 1;
     }
     g_CJNativeInterfaceInstance = *rtInterf;
