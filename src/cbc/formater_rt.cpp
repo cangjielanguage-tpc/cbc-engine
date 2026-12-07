@@ -452,13 +452,6 @@ void Log(Interpretation::LiteralTable* table, Stream::Output& stream, AtomicOp a
     formatter.Format();
 }
 
-void Log(Interpretation::LiteralTable* table, Stream::Output& stream, Offset args)
-{
-    Operand operands[] = { args.rr.x, args.rr.y, args.idx };
-    Formatter formatter(table, stream, format_strings[args.opc], operands);
-    formatter.Format();
-}
-
 void Log(Interpretation::LiteralTable* table, Stream::Output& stream, CopyDerived args)
 {
     Operand operands[] = { args.dst.x, args.dst.y, args.src.x, args.src.y, args.ti.UInt() };
