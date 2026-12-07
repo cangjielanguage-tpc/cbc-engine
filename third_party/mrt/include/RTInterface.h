@@ -243,7 +243,7 @@ typedef uint32_t (*INT_GetFrameSize)(DYN_FramePointer fp);
 // - pos - Internal interpreter bytecode position obtained from `INT_FrameInfoProviderFn`.
 // - ctx - Context passed unchanged to callback.
 // - callback - Called synchronously for each description; copy any data needed after it returns.
-typedef void (*VisitFrameDescriptions)(
+typedef void (*INT_VisitFrameDescriptionsFn)(
     INT_FunctionHandle fuh, void* pos, void* ctx, void (*callback)(void* ctx, INT_InterpretedFrameDesc* desc));
 
 // Provides information related to interpreted frame that can be used later for getting a description of the frame
@@ -780,7 +780,7 @@ struct INT_InterpreterInterface {
     INT_CJThreadOnDestroyFn cjThreadOnDestroy;
 
     INT_GetFrameSize getFrameSize;
-    VisitFrameDescriptions visitFrameDescriptions;
+    INT_VisitFrameDescriptionsFn visitFrameDescriptions;
     INT_FrameInfoProviderFn frameInfoProvider;
     INT_GetLandingPadFn getLandingPad;
 };
