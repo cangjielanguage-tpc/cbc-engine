@@ -16,12 +16,12 @@ namespace Image {
     X(FINAL)                                                                                                           \
     X(ABSTRACT)                                                                                                        \
     X(SEALED)                                                                                                          \
-    X(AOT)                                                                                                             \
+    X(CJN_AOT)                                                                                                         \
     X(PATCH)
 
 #define FIELD_FLAGS(X)                                                                                                 \
     X(STATIC)                                                                                                          \
-    X(AOT)                                                                                                             \
+    X(CJN_AOT)                                                                                                         \
     X(FINAL)
 
 #define METHOD_FLAGS(X)                                                                                                \
@@ -29,7 +29,7 @@ namespace Image {
     X(FOREIGN)                                                                                                         \
     X(ABSTRACT)                                                                                                        \
     X(VIRTUAL)                                                                                                         \
-    X(AOT)                                                                                                             \
+    X(CJN_AOT)                                                                                                         \
     X(PKG_INIT)                                                                                                        \
     X(LIT_INIT)                                                                                                        \
     X(SRET)                                                                                                            \
@@ -39,7 +39,7 @@ namespace Image {
     X(SRET)                                                                                                            \
     X(HAS_OUTER_TI)                                                                                                    \
     X(HAS_FTVARS)                                                                                                      \
-    X(AOT)
+    X(CJN_AOT)
 
 #define FLAG_LIST(flag) flag,
 #define FLAG_C_STR(flag)                                                                                               \

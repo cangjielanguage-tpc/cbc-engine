@@ -609,7 +609,7 @@ struct ResolverProxy {
         }
         auto refType = resolver.Wrap(ref.refType);
 
-        if (ref.flags.Is(Image::MethodRefFlag::AOT)) {
+        if (ref.flags.Is(Image::MethodRefFlag::CJN_AOT)) {
             auto data = Decode::GetAotData<Image::InterfaceCallAotData>(resolver, ref.identifier);
             auto sig  = ConstructSignature(resolver, ref);
             return InterfaceCall::Content { refType, ref.name, std::move(sig), data.inum, ref.flags };
@@ -635,7 +635,7 @@ struct ResolverProxy {
         auto refType = resolver.Wrap(ref.refType);
         auto sret    = ref.flags.Is(Image::MethodRefFlag::SRET);
 
-        if (ref.flags.Is(Image::MethodRefFlag::AOT)) {
+        if (ref.flags.Is(Image::MethodRefFlag::CJN_AOT)) {
             auto data = Decode::GetAotData<Image::VirtualCallAotData>(resolver, ref.identifier);
             auto sig  = ConstructSignature(resolver, ref);
             return VirtualCall::Content { refType, ref.name, std::move(sig), data.methodNum, data.extDefNum, sret };
@@ -703,7 +703,7 @@ struct ResolverProxy {
             return std::nullopt;
         }
 
-        if (ref.flags.Is(Image::MethodRefFlag::AOT)) {
+        if (ref.flags.Is(Image::MethodRefFlag::CJN_AOT)) {
             return ResolveAotDirectCall(resolver, ref);
         }
 

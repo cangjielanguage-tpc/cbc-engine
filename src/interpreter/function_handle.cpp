@@ -170,7 +170,7 @@ TaggedFunctionHandle FunctionHandleManager::AcquireTagged(
         return mem;
     };
 
-    auto fuh = flags.Is(MethodFlag::AOT) ? TaggedFunctionHandle(newStaticFuh()) : TaggedFunctionHandle(newDynFuh());
+    auto fuh = flags.Is(MethodFlag::CJN_AOT) ? TaggedFunctionHandle(newStaticFuh()) : TaggedFunctionHandle(newDynFuh());
 
     impl->fuhMap.insert({ methodDef.Pack(), fuh });
     return fuh;
