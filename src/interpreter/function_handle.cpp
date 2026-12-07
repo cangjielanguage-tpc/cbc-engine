@@ -245,6 +245,16 @@ ExecBytecodeInfo* FunctionHandleManager::Prepare(Session& session, DynamicFuncti
 
 void* FunctionHandleManager::GetFunctionPtrForDirectCall(TaggedFunctionHandle fuh)
 {
+    if (auto* staticFuh = std::get_if<StaticFunctionHandle*>(&fuh)) {
+        return (*staticFuh)->function;
+    } else {
+        auto dynFuh = std::get<DynamicFunctionHandle*>(fuh);
+        return GetDirectCallTrampoline(&dynFuh->base);
+    }
+}
+
+void* FunctionHandleManager::GetTrampolineForDirectCall(TaggedFunctionHandle fuh)
+{
     // Every direct call goes back through the engine, including calls between
     // machine-code methods, so that the engine keeps control of the transfer.
     auto* handle = std::visit([](auto* fuh) -> FunctionHandle* { return &fuh->base; }, fuh);

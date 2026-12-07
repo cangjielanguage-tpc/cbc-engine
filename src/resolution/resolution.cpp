@@ -758,7 +758,7 @@ struct ResolverProxy {
                 auto fuh = fuhs.AcquireTagged(resolver.session, *target);
                 // TODO: give the unit its own trampolines, so that the slot index
                 // identifies the callee and no process-wide pool is needed.
-                *Aot::FuncSlot(*unit, entry.nativeIndex) = fuhs.GetFunctionPtrForDirectCall(fuh);
+                *Aot::FuncSlot(*unit, entry.nativeIndex) = fuhs.GetTrampolineForDirectCall(fuh);
                 *Aot::FuhSlot(*unit, entry.nativeIndex)  = std::visit(
                     [](auto* handle) -> void* { return &handle->base; }, fuh
                 );
