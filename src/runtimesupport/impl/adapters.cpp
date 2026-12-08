@@ -1,6 +1,5 @@
 #include "runtimesupport/adapters.h"
 #include "asm_trampolines.h"
-#include "engine/aot_entry.h"
 #include "interpreter/code.h"
 #include "interpreter/function_handle.h"
 #include "resolution/resolution.h"
@@ -45,7 +44,8 @@ extern "C" Interpretation::DynamicFunctionHandle* engine_prepare_bytecode(
 extern "C" char const* engine_aot_body_entry(Interpretation::DynamicFunctionHandle* fuh)
 {
     Engine::Session session(Engine::GetEngineInstance());
-    return Engine::Aot::PrepareBody(session, fuh->methodDef);
+    auto& fuhs = Interpretation::FunctionHandleManager::Of(session);
+    return fuhs.PrepareAotBody(session, fuh->methodDef);
 }
 
 static void* GetAddressOfDirectCallTrampoline(int i)

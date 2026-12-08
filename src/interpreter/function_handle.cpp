@@ -18,6 +18,7 @@
 #include "interpreter/loggers.h"
 #include "resolution/resolution.h"
 #include "runtimesupport/adapters.h"
+#include "utils/rt_logger.h"
 #include "utils/assertion.h"
 #include "utils/misc.h"
 #include "utils/ostream.h"
@@ -225,6 +226,69 @@ ExecBytecodeInfo* FunctionHandleManager::Prepare(Session& session, DynamicFuncti
     std::atomic_thread_fence(std::memory_order_seq_cst);
     fuh->bytecode.store(bc, std::memory_order_relaxed);
     return bc;
+}
+
+/// The `FunctionHandle` base of a tagged handle: what the tables identify a
+/// handle by, whatever kind it is.
+static void* HandleBase(TaggedFunctionHandle fuh)
+{
+    auto dynFuh = std::get_if<DynamicFunctionHandle*>(&fuh);
+    if (dynFuh != nullptr) {
+        return &(*dynFuh)->base;
+    }
+    return &std::get<StaticFunctionHandle*>(fuh)->base;
+}
+
+/// Writes the slots one machine-code method reads, and returns its body.
+///
+/// A method is resolved the first time one of its slots is entered, and its
+/// body starts right after that, so the slots its own code reaches through
+/// have to be ready by then. Only those are filled: the numbering is shared
+/// by the whole unit, but a method that calls into another one relies on
+/// that callee resolving its own references in turn -- every call goes back
+/// through the engine, which is what makes this safe.
+char const* FunctionHandleManager::PrepareAotBody(
+    Session& session, Image::Identifier<Image::MethodDefinition> methodDef
+)
+{
+    auto unit = Aot::FindUnit(methodDef.GetFileId());
+    if (unit == nullptr || unit->file == nullptr) {
+        return nullptr;
+    }
+
+    auto aot = Decode::Read(session, methodDef).GetAotCode();
+    if (!aot.has_value()) {
+        return nullptr;
+    }
+
+    auto body = Aot::BodyAddress(*unit, aot->defIndex);
+    Resolution::Resolver resolver(session, methodDef);
+
+    for (auto& entry : aot->funcs) {
+        auto target = resolver.ResolveAotTarget(methodDef.GetFileId(), entry.refIndex);
+        if (!target.has_value()) {
+            continue;
+        }
+
+        auto fuh = AcquireTagged(session, *target);
+
+        // TODO: give the unit its own trampolines, so that the slot index
+        // identifies the callee and no process-wide pool is needed.
+        auto trampoline = GetFunctionPtrForDirectCall(fuh);
+        if (!Aot::FillSlot(*unit, entry.nativeIndex, HandleBase(fuh), trampoline)) {
+            continue;
+        }
+
+        LOG_TRACE(
+            RTSupport::Log::rt,
+            "aot: unit \"{}\" slot {} -> reference {}",
+            unit->packageName,
+            entry.nativeIndex,
+            entry.refIndex
+        );
+    }
+
+    return body;
 }
 
 void* FunctionHandleManager::GetFunctionPtrForDirectCall(TaggedFunctionHandle fuh)

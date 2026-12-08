@@ -24,12 +24,13 @@ static RegisteredUnit units[MaxUnits];
 static std::atomic<size_t> unitCount {0};
 static std::mutex registrationLock;
 
-char const* Descriptor::PackageName() const { return reinterpret_cast<char const*>(this) + name; }
+char const* Descriptor::PackageName() const { return Bytes(name); }
+
+char const* Descriptor::Bytes(int32_t offset) const { return reinterpret_cast<char const*>(this) + offset; }
 
 char const* Descriptor::Body(uint32_t defIndex) const
 {
-    auto base = reinterpret_cast<char const*>(this);
-    auto table = base + defTable;
+    auto table = Bytes(defTable);
     int32_t offset = 0;
     std::memcpy(&offset, table + defIndex * sizeof(offset), sizeof(offset));
     return table + offset;
@@ -37,12 +38,12 @@ char const* Descriptor::Body(uint32_t defIndex) const
 
 void** Descriptor::FuncSlot(uint32_t index) const
 {
-    return reinterpret_cast<void**>(const_cast<char*>(reinterpret_cast<char const*>(this) + funcTable)) + index;
+    return reinterpret_cast<void**>(const_cast<char*>(Bytes(funcTable))) + index;
 }
 
 void** Descriptor::FuhSlot(uint32_t index) const
 {
-    return reinterpret_cast<void**>(const_cast<char*>(reinterpret_cast<char const*>(this) + fuhTable)) + index;
+    return reinterpret_cast<void**>(const_cast<char*>(Bytes(fuhTable))) + index;
 }
 
 /// The shared object that carries `address`. The unit hands over a descriptor,
@@ -190,6 +191,8 @@ void** FuncSlot(RegisteredUnit const& unit, uint32_t index) { return unit.descri
 
 void** FuhSlot(RegisteredUnit const& unit, uint32_t index) { return unit.descriptor->FuhSlot(index); }
 
+/// Both tables live in the unit's `.bss`, so they start zeroed and the slot is
+/// claimed with a compare-exchange against zero.
 bool FillSlot(RegisteredUnit const& unit, uint32_t index, void* fuh, void* target)
 {
     auto slot      = reinterpret_cast<std::atomic<void*>*>(FuhSlot(unit, index));

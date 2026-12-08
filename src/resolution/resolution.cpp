@@ -721,69 +721,6 @@ struct ResolverProxy {
         return method;
     }
 
-    /// The `FunctionHandle` base of a tagged handle: what the tables identify a
-    /// handle by, whatever kind it is.
-    static void* HandleBase(Interpretation::TaggedFunctionHandle fuh)
-    {
-        auto dynFuh = std::get_if<Interpretation::DynamicFunctionHandle*>(&fuh);
-        if (dynFuh != nullptr) {
-            return &(*dynFuh)->base;
-        }
-        return &std::get<Interpretation::StaticFunctionHandle*>(fuh)->base;
-    }
-
-    /// Writes the slots one machine-code method reads, and returns its body.
-    ///
-    /// A method is resolved the first time one of its slots is entered, and its
-    /// body starts right after that, so the slots its own code reaches through
-    /// have to be ready by then. Only those are filled: the numbering is shared
-    /// by the whole unit, but a method that calls into another one relies on
-    /// that callee resolving its own references in turn -- every call goes back
-    /// through the engine, which is what makes this safe.
-    static char const* FillAotMethod(Resolver& resolver, Image::Identifier<Image::MethodDefinition> methodId)
-    {
-        auto& session = resolver.session;
-        auto fileId   = methodId.GetFileId();
-        auto unit     = Aot::FindUnit(fileId);
-        if (unit == nullptr || unit->file == nullptr) {
-            return nullptr;
-        }
-
-        auto aot = Decode::Read(session, methodId).GetAotCode();
-        if (!aot.has_value()) {
-            return nullptr;
-        }
-
-        auto body = Aot::BodyAddress(*unit, aot->defIndex);
-        auto& fuhs = Interpretation::FunctionHandleManager::Of(session);
-
-        for (auto& entry : aot->funcs) {
-            auto target = ResolveAotTarget(resolver, fileId, entry.refIndex);
-            if (!target.has_value()) {
-                continue;
-            }
-
-            auto fuh = fuhs.AcquireTagged(session, *target);
-
-            // TODO: give the unit its own trampolines, so that the slot index
-            // identifies the callee and no process-wide pool is needed.
-            auto trampoline = fuhs.GetFunctionPtrForDirectCall(fuh);
-            if (!Aot::FillSlot(*unit, entry.nativeIndex, HandleBase(fuh), trampoline)) {
-                continue;
-            }
-
-            LOG_TRACE(
-                RTSupport::Log::rt,
-                "aot: unit \"{}\" slot {} -> reference {}",
-                unit->packageName,
-                entry.nativeIndex,
-                entry.refIndex
-            );
-        }
-
-        return body;
-    }
-
     static std::optional<DirectCall::Content> ResolveAotDirectCall(Resolver& resolver, ResolvedMethodReference& ref)
     {
         auto fileId = resolver.method.GetFileId();
@@ -837,7 +774,8 @@ struct ResolverProxy {
         // entered directly. Calls the body itself makes go through the
         // trampolines, so they resolve on their own.
         if (defFlags.Is(Image::MethodFlag::AOT)) {
-            auto body = FillAotMethod(resolver, method.value());
+            auto& fuhs = Interpretation::FunctionHandleManager::Of(resolver.session);
+            auto body  = fuhs.PrepareAotBody(resolver.session, method.value());
             if (body == nullptr) {
                 LOGS_ERROR(log, resolver, "failed to locate machine code of {}", method.value());
                 return std::nullopt;
@@ -1106,14 +1044,11 @@ Utils::Span<Term> MethodSignature::Params() const
 
 uint32_t MethodSignature::ParamCount() const { return term.GetLength() - 1; }
 
-} // namespace Resolution
-
-namespace Engine::Aot {
-
-char const* PrepareBody(Session& session, Image::Identifier<Image::MethodDefinition> method)
+std::optional<Image::Identifier<Image::MethodDefinition>> Resolver::ResolveAotTarget(
+    Image::FileId fileId, uint32_t refIndex
+)
 {
-    Resolution::Resolver resolver(session, method);
-    return Resolution::ResolverProxy::FillAotMethod(resolver, method);
+    return ResolverProxy::ResolveAotTarget(*this, fileId, refIndex);
 }
 
-} // namespace Engine::Aot
+} // namespace Resolution

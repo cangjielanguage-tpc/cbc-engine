@@ -120,6 +120,9 @@ public:
     /// Performs lazy initialization of a DynamicFunctionHandle.
     ExecBytecodeInfo* Prepare(Engine::Session& session, DynamicFunctionHandle* fuh);
 
+    /// Fills the slots the machine-code method reads, and returns its body.
+    char const* PrepareAotBody(Engine::Session& session, Image::Identifier<Image::MethodDefinition> methodDef);
+
     DynamicFunctionHandle* GetHelper(Helper helper);
 
     void FindAndPrepareHelpers(Engine::Session& session);

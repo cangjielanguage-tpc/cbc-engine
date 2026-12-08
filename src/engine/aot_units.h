@@ -28,6 +28,9 @@ struct Descriptor {
 
     char const* PackageName() const;
 
+    /// `offset` bytes past the start of the descriptor.
+    char const* Bytes(int32_t offset) const;
+
     /// The body of the `defIndex`-th machine-code method.
     char const* Body(uint32_t defIndex) const;
 
@@ -76,12 +79,8 @@ void** FuncSlot(RegisteredUnit const& unit, uint32_t index);
 void** FuhSlot(RegisteredUnit const& unit, uint32_t index);
 
 /// Fills `func_table[index]` with `target`, and publishes `fuh` into
-/// `fuh_table[index]` as the marker that the slot is done.
-///
-/// Both tables live in the unit's `.bss`, so they start zeroed and the slot is
-/// claimed with a compare-exchange against zero. A method is resolved on first
-/// use, so only the references its own body reaches have to be ready by then;
-/// returning `false` means some other caller got there first.
+/// `fuh_table[index]` as the marker that the slot is done. Returns `false` when
+/// another caller got there first.
 bool FillSlot(RegisteredUnit const& unit, uint32_t index, void* fuh, void* target);
 
 } // namespace Aot
