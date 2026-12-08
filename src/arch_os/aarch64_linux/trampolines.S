@@ -242,12 +242,17 @@ CFI_LABEL .L\@fend
 // `[x9 + FUNCTION_HANDLE_C2CALL_OFFSET]`, so the handle arrives in x9 with the
 // call's arguments still in the ABI registers.
 //
-// The stub resolves the method and hands back the body address, which is where
-// the call has to continue. Arguments are saved around the C++ call because
-// their number and kinds are those of the callee, not of the stub.
+// The body address is published in the handle once the method is resolved, so
+// only the first call has to enter the engine. The arguments are saved around
+// that call because their number and kinds are those of the callee, not of the
+// stub.
 engine_aot_entry:
+  ldr   x10, [x9, #FUNCTION_HANDLE_AOT_BODY_OFFSET]
+  cbnz  x10, .Lhave_aot_body
+
   stp   x29, x30, [sp, #-16]!
   mov   x29, sp
+  stp   x9, xzr, [sp, #-16]! // the handle, so that it outlives the call
   stp   x0, x1, [sp, #-16]!
   stp   x2, x3, [sp, #-16]!
   stp   x4, x5, [sp, #-16]!
@@ -259,7 +264,6 @@ engine_aot_entry:
 
   mov   x0, x9 // the function handle the trampoline looked up
   bl    engine_aot_body_entry
-  mov   x9, x0
 
   ldp   d6, d7, [sp], #16
   ldp   d4, d5, [sp], #16
@@ -269,9 +273,12 @@ engine_aot_entry:
   ldp   x4, x5, [sp], #16
   ldp   x2, x3, [sp], #16
   ldp   x0, x1, [sp], #16
+  ldp   x9, xzr, [sp], #16
   ldp   x29, x30, [sp], #16
+  ldr   x10, [x9, #FUNCTION_HANDLE_AOT_BODY_OFFSET]
 
-  br    x9 // the body is entered as a plain C ABI callee
+.Lhave_aot_body:
+  br    x10 // the body is entered as a plain C ABI callee
 
 .balign 16
 engine_universal_direct_call:

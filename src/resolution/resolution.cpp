@@ -775,7 +775,12 @@ struct ResolverProxy {
         // trampolines, so they resolve on their own.
         if (defFlags.Is(Image::MethodFlag::AOT)) {
             auto& fuhs = Interpretation::FunctionHandleManager::Of(resolver.session);
-            auto body  = fuhs.PrepareAotBody(resolver.session, method.value());
+            auto* fuh  = std::get<Interpretation::DynamicFunctionHandle*>(
+                fuhs.AcquireTagged(resolver.session, method.value())
+            );
+            fuhs.Prepare(resolver.session, fuh);
+
+            auto body = fuh->aotBody.load();
             if (body == nullptr) {
                 LOGS_ERROR(log, resolver, "failed to locate machine code of {}", method.value());
                 return std::nullopt;

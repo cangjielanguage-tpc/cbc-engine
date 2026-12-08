@@ -31,6 +31,7 @@ namespace Interpretation {
 
 static_assert(offsetof(DynamicFunctionHandle, c2call) == FUNCTION_HANDLE_C2CALL_OFFSET);
 static_assert(offsetof(DynamicFunctionHandle, bytecode) == FUNCTION_HANDLE_BYTECODE_OFFSET);
+static_assert(offsetof(DynamicFunctionHandle, aotBody) == FUNCTION_HANDLE_AOT_BODY_OFFSET);
 
 using namespace Engine;
 using namespace Image;
@@ -195,12 +196,12 @@ FunctionHandle* FunctionHandleManager::Acquire(Session& session, Image::Identifi
     }
 }
 
-ExecBytecodeInfo* FunctionHandleManager::Prepare(Session& session, DynamicFunctionHandle* fuh)
+void FunctionHandleManager::Prepare(Session& session, DynamicFunctionHandle* fuh)
 {
     std::lock_guard guard(fuh->lock);
 
-    if (auto bytecode = fuh->bytecode.load(); bytecode != nullptr) {
-        return bytecode;
+    if (fuh->bytecode.load() != nullptr || fuh->aotBody.load() != nullptr) {
+        return;
     }
 
     auto& logger = Interpretation::Log::preparation;
@@ -209,13 +210,18 @@ ExecBytecodeInfo* FunctionHandleManager::Prepare(Session& session, DynamicFuncti
         logger, session, "started preparation of method (fuh={}) {}", Stream::Hex(fuh), Stream::Detailed(fuh->methodDef)
     );
 
+    if (Decode::Read(session, fuh->methodDef).GetFlags().Is(MethodFlag::AOT)) {
+        PrepareAotBody(session, fuh);
+        return;
+    }
+
     Resolution::Resolver resolver(session, fuh->methodDef);
 
     auto& heap    = session.GetEngine().CodeHeap();
     auto bytecode = Cbc::Rewrite(session, fuh->methodDef, heap);
 
     if (!bytecode.has_value()) {
-        return nullptr;
+        return;
     }
 
     auto bc = new (std::nothrow) ExecBytecodeInfo(bytecode.value());
@@ -225,7 +231,6 @@ ExecBytecodeInfo* FunctionHandleManager::Prepare(Session& session, DynamicFuncti
     // ensure `bc` content writes completes before publication.
     std::atomic_thread_fence(std::memory_order_seq_cst);
     fuh->bytecode.store(bc, std::memory_order_relaxed);
-    return bc;
 }
 
 /// The `FunctionHandle` base of a tagged handle: what the tables identify a
@@ -239,7 +244,7 @@ static void* HandleBase(TaggedFunctionHandle fuh)
     return &std::get<StaticFunctionHandle*>(fuh)->base;
 }
 
-/// Writes the slots one machine-code method reads, and returns its body.
+/// Writes the slots one machine-code method reads, and publishes its body.
 ///
 /// A method is resolved the first time one of its slots is entered, and its
 /// body starts right after that, so the slots its own code reaches through
@@ -247,35 +252,33 @@ static void* HandleBase(TaggedFunctionHandle fuh)
 /// by the whole unit, but a method that calls into another one relies on
 /// that callee resolving its own references in turn -- every call goes back
 /// through the engine, which is what makes this safe.
-char const* FunctionHandleManager::PrepareAotBody(
-    Session& session, Image::Identifier<Image::MethodDefinition> methodDef
-)
+void FunctionHandleManager::PrepareAotBody(Session& session, DynamicFunctionHandle* fuh)
 {
-    auto unit = Aot::FindUnit(methodDef.GetFileId());
+    auto unit = Aot::FindUnit(fuh->methodDef.GetFileId());
     if (unit == nullptr || unit->file == nullptr) {
-        return nullptr;
+        return;
     }
 
-    auto aot = Decode::Read(session, methodDef).GetAotCode();
+    auto aot = Decode::Read(session, fuh->methodDef).GetAotCode();
     if (!aot.has_value()) {
-        return nullptr;
+        return;
     }
 
     auto body = Aot::BodyAddress(*unit, aot->defIndex);
-    Resolution::Resolver resolver(session, methodDef);
+    Resolution::Resolver resolver(session, fuh->methodDef);
 
     for (auto& entry : aot->funcs) {
-        auto target = resolver.ResolveAotTarget(methodDef.GetFileId(), entry.refIndex);
+        auto target = resolver.ResolveAotTarget(fuh->methodDef.GetFileId(), entry.refIndex);
         if (!target.has_value()) {
             continue;
         }
 
-        auto fuh = AcquireTagged(session, *target);
+        auto callee = AcquireTagged(session, *target);
 
         // TODO: give the unit its own trampolines, so that the slot index
         // identifies the callee and no process-wide pool is needed.
-        auto trampoline = GetFunctionPtrForDirectCall(fuh);
-        if (!Aot::FillSlot(*unit, entry.nativeIndex, HandleBase(fuh), trampoline)) {
+        auto trampoline = GetFunctionPtrForDirectCall(callee);
+        if (!Aot::FillSlot(*unit, entry.nativeIndex, HandleBase(callee), trampoline)) {
             continue;
         }
 
@@ -288,7 +291,9 @@ char const* FunctionHandleManager::PrepareAotBody(
         );
     }
 
-    return body;
+    // ensure the slots and the body are visible before they are used.
+    std::atomic_thread_fence(std::memory_order_seq_cst);
+    fuh->aotBody.store(body, std::memory_order_relaxed);
 }
 
 void* FunctionHandleManager::GetFunctionPtrForDirectCall(TaggedFunctionHandle fuh)

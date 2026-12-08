@@ -32,8 +32,8 @@ extern "C" Interpretation::DynamicFunctionHandle* engine_prepare_bytecode(
     Engine::Session session(Engine::GetEngineInstance());
     auto& manager = Interpretation::FunctionHandleManager::Of(session);
 
-    auto preparedBcInfo = manager.Prepare(session, fuh);
-    if (preparedBcInfo != nullptr) {
+    manager.Prepare(session, fuh);
+    if (fuh->bytecode.load() != nullptr) {
         return fuh;
     }
     fuh = manager.GetHelper(Interpretation::Helper::ThrowSymbolResolutionError);
@@ -41,11 +41,10 @@ extern "C" Interpretation::DynamicFunctionHandle* engine_prepare_bytecode(
     return fuh;
 }
 
-extern "C" char const* engine_aot_body_entry(Interpretation::DynamicFunctionHandle* fuh)
+extern "C" void engine_aot_body_entry(Interpretation::DynamicFunctionHandle* fuh)
 {
     Engine::Session session(Engine::GetEngineInstance());
-    auto& fuhs = Interpretation::FunctionHandleManager::Of(session);
-    return fuhs.PrepareAotBody(session, fuh->methodDef);
+    Interpretation::FunctionHandleManager::Of(session).Prepare(session, fuh);
 }
 
 static void* GetAddressOfDirectCallTrampoline(int i)

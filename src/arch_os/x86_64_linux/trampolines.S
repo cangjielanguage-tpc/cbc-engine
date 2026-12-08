@@ -233,14 +233,20 @@ engine_newobject_pinned_function:
 // `[fuh + FUNCTION_HANDLE_C2CALL_OFFSET]` and leaves the handle in rax, with the
 // call's arguments still in the ABI registers.
 //
-// The stub resolves the method and hands back the body address, which is where
-// the call has to continue. Arguments are saved around the C++ call because
-// their number and kinds are those of the callee, not of the stub.
+// The body address is published in the handle once the method is resolved, so
+// only the first call has to enter the engine. The arguments are saved around
+// that call because their number and kinds are those of the callee, not of the
+// stub.
 engine_aot_entry:
+  mov   r11, [rax + FUNCTION_HANDLE_AOT_BODY_OFFSET]
+  test  r11, r11
+  jnz   .Lhave_aot_body
+
   push  rbp
   mov   rbp, rsp
   push_lst rdi, rsi, rdx, rcx, r8, r9
-  sub   rsp, 0x40
+  sub   rsp, 0x50
+  mov   qword PTR [rsp + 0x40], rax // the handle, so that it outlives the call
   movsd qword PTR [rsp + 0x00], xmm0
   movsd qword PTR [rsp + 0x08], xmm1
   movsd qword PTR [rsp + 0x10], xmm2
@@ -252,7 +258,6 @@ engine_aot_entry:
 
   mov   rdi, rax
   call  engine_aot_body_entry
-  mov   r11, rax
 
   movsd xmm0, qword PTR [rsp + 0x00]
   movsd xmm1, qword PTR [rsp + 0x08]
@@ -262,10 +267,14 @@ engine_aot_entry:
   movsd xmm5, qword PTR [rsp + 0x28]
   movsd xmm6, qword PTR [rsp + 0x30]
   movsd xmm7, qword PTR [rsp + 0x38]
-  add   rsp, 0x40
+  mov   rax, qword PTR [rsp + 0x40]
+  add   rsp, 0x50
   pop_lst r9, r8, rcx, rdx, rsi, rdi
 
   pop   rbp
+  mov   r11, [rax + FUNCTION_HANDLE_AOT_BODY_OFFSET]
+
+.Lhave_aot_body:
   jmp   r11 // the body is entered as a plain C ABI callee
 
 .balign 16

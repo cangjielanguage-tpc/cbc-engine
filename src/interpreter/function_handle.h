@@ -52,6 +52,7 @@ struct DynamicFunctionHandle {
     DynamicFunctionHandle(C2Call c2call, Image::Identifier<Image::MethodDefinition> methodDef, char* debugName)
         : c2call(c2call),
           bytecode(nullptr),
+          aotBody(nullptr),
           methodDef(methodDef),
           debugName(debugName),
           lock()
@@ -65,6 +66,10 @@ struct DynamicFunctionHandle {
     /// Lazily initialized.
     /// Holds the information about a frame of interpreted method and bytecode itself.
     std::atomic<ExecBytecodeInfo*> bytecode;
+
+    /// Lazily initialized.
+    /// The address of the machine-code body of an AOT method.
+    std::atomic<char const*> aotBody;
 
     Image::Identifier<Image::MethodDefinition> const methodDef;
     char* debugName;
@@ -117,11 +122,9 @@ public:
     FunctionHandle* Acquire(Engine::Session& session, Image::Identifier<Image::MethodDefinition> methodDef);
     TaggedFunctionHandle AcquireTagged(Engine::Session& session, Image::Identifier<Image::MethodDefinition> methodDef);
 
-    /// Performs lazy initialization of a DynamicFunctionHandle.
-    ExecBytecodeInfo* Prepare(Engine::Session& session, DynamicFunctionHandle* fuh);
-
-    /// Fills the slots the machine-code method reads, and returns its body.
-    char const* PrepareAotBody(Engine::Session& session, Image::Identifier<Image::MethodDefinition> methodDef);
+    /// Performs lazy initialization of a DynamicFunctionHandle: a cbc method
+    /// gets its `bytecode`, a machine-code method its `aotBody`.
+    void Prepare(Engine::Session& session, DynamicFunctionHandle* fuh);
 
     DynamicFunctionHandle* GetHelper(Helper helper);
 
@@ -141,6 +144,9 @@ private:
     friend class Impl;
 
     void SetHelper(Helper helper, DynamicFunctionHandle* handle);
+
+    /// Fills the slots the machine-code method reads, and publishes its body.
+    void PrepareAotBody(Engine::Session& session, DynamicFunctionHandle* fuh);
 
     std::unique_ptr<Impl> impl;
 };
