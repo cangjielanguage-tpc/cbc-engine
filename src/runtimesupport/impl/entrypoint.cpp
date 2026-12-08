@@ -327,13 +327,53 @@ std::optional<Image::Identifier<Image::MethodDefinition>> FindMethodByName(
 
 } // namespace
 
+static void N2IGetUnwind(void* fa, void* pc, void** faSaved, void** pcSaved)
+{
+    auto* frame = static_cast<uint8_t*>(fa);
+    *faSaved    = *reinterpret_cast<void**>(frame - N2I_SAVED_FA_OFFSET);
+    *pcSaved    = *reinterpret_cast<void**>(frame - N2I_SAVED_PC_OFFSET);
+}
+
+static INT_FrameKind ClassifyFrame(void* fa, void* pc)
+{
+    static_assert(UNWIND_STATE_NORMAL == DYN_UNWIND_NORMAL);
+    static_assert(UNWIND_STATE_NATIVE == DYN_UNWIND_NATIVE);
+    auto address = reinterpret_cast<uintptr_t>(pc);
+    auto inRange = [address](void (*start)(), void (*end)()) {
+        return reinterpret_cast<uintptr_t>(start) <= address && address < reinterpret_cast<uintptr_t>(end);
+    };
+    INT_FrameKind kind = INT_ILLEGAL;
+    if (inRange(Asm::engine_c2i_call_pc_start, Asm::engine_c2i_call_pc_end)) {
+        kind = INT_C2I;
+    } else if (inRange(Asm::engine_c_abi_adapter_start, Asm::engine_c_abi_adapter_end)) {
+        kind = INT_I2N;
+    } else if (inRange(Asm::engine_interpreted_start, Asm::engine_interpreted_end) ||
+               inRange(Asm::engine_exception_start, Asm::engine_exception_end)) {
+        kind = INT_INTERPRETED;
+    }
+    return kind;
+}
+
+static void* GetLandingPad(void* fa, void* pc)
+{
+    if (fa == nullptr || ClassifyFrame(fa, pc) != INT_INTERPRETED) {
+        return nullptr;
+    }
+    auto* reader = reinterpret_cast<Decoder::ByteReader*>(static_cast<uint8_t*>(fa) - READER_SLOT_OFFSET);
+    auto* fuh = *reinterpret_cast<Interpretation::DynamicFunctionHandle**>(static_cast<uint8_t*>(fa) - FUH_SLOT_OFFSET);
+    if (reader->Cursor() == fuh->bytecode.load()->code.bytecode) {
+        if (pc != reinterpret_cast<void*>(&Asm::engine_after_stack_grow)) {
+            return nullptr;
+        }
+        return reinterpret_cast<void*>(&Asm::engine_soe_landing_pad);
+    }
+    return reinterpret_cast<void*>(&Asm::common_landing_pad);
+}
+
 extern "C" {
 /// This symbol is exported to the runtime, which would initialize engine.
 CBC_EXPORT int interpreter_bridge_init(
-    struct INT_InterpreterInterface* interpInterf,
-    struct DYN_CJNativeInterface* rtInterf,
-    int size,
-    const char** options
+    struct INT_InterpreterInterface* interpInterf, struct DYN_CJNativeInterface* rtInterf
 );
 
 CBC_EXPORT CbcStatus engine_set_cbcpath(char const* cbcPath)
@@ -542,14 +582,9 @@ CBC_EXPORT CbcStatus engine_apply_hotfix_patches()
 }
 
 CBC_EXPORT int interpreter_bridge_init(
-    struct INT_InterpreterInterface* interpInterf,
-    struct DYN_CJNativeInterface* rtInterf,
-    int size,
-    const char** options
+    struct INT_InterpreterInterface* interpInterf, struct DYN_CJNativeInterface* rtInterf
 )
 {
-    (void)size;
-    (void)options; // deprecated: options are set through the configuration stage functions
     static_assert(std::is_same_v<decltype(&interpreter_bridge_init), INT_InitInterpreter>);
     if (rtInterf == nullptr || rtInterf->version != DYN_CJNATIVE_INTERFACE_VERSION) {
         LOG_ERROR(
@@ -569,8 +604,8 @@ CBC_EXPORT int interpreter_bridge_init(
 
     interpInterf->version                  = INT_INTERPRETER_INTERFACE_VERSION;
     interpInterf->cjThreadSpecificDataSize = sizeof(Interpretation::Ectype);
-    interpInterf->c2iStubStartAddr         = reinterpret_cast<uintptr_t>(&Asm::engine_c2i_call_pc_start);
-    interpInterf->c2iStubEndAddr           = reinterpret_cast<uintptr_t>(&Asm::engine_c2i_call_pc_end);
+    interpInterf->classifyFrame            = &ClassifyFrame;
+    interpInterf->n2iGetUnwind             = &N2IGetUnwind;
     interpInterf->cjThreadOnStart          = &FiberStart;
     interpInterf->cjThreadOnDestroy        = &FiberDestroy;
 
@@ -582,9 +617,9 @@ CBC_EXPORT int interpreter_bridge_init(
 
     interpInterf->getFrameSize      = &GetFrameSize;
     interpInterf->frameInfoProvider = &FrameInfoProvider;
-    interpInterf->frameDescProvider = &FrameDescProvider;
+    interpInterf->visitFrameDescriptions = &VisitFrameDescriptionsProvider;
 
-    interpInterf->landingPad = Asm::common_landing_pad;
+    interpInterf->getLandingPad = &GetLandingPad;
 
     Asm::engine_carrier_specific_offset  = g_CJNativeInterfaceInstance.carrierSpecificOffset;
     Asm::engine_cjthread_specific_offset = g_CJNativeInterfaceInstance.cjThreadSpecificOffset;
@@ -595,7 +630,8 @@ CBC_EXPORT int interpreter_bridge_init(
     Asm::engine_newobject_pinned_function = g_CJNativeInterfaceInstance.newPinnedObject;
     Asm::engine_newarray_function         = g_CJNativeInterfaceInstance.arrayAlloc;
     Asm::engine_stack_grow_stub           = g_CJNativeInterfaceInstance.stackGrowStub;
-    Asm::engine_i2n_stub                  = g_CJNativeInterfaceInstance.i2nStub;
+
+    Asm::engine_i2n_stub = g_CJNativeInterfaceInstance.i2nStub;
 
     g_BridgeInitialized = true;
     return 0;

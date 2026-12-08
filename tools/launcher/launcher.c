@@ -14,7 +14,7 @@
 char *g_arg_buffer[MAX_ARGS]; // global args buffer
 
 extern int   InitCJRuntime(struct RuntimeParam *param);
-extern enum RTErrorCode InitCJInterpreter(struct InterpreterParam* param);
+extern enum RTErrorCode InitCJInterpreter(INT_InitInterpreter init);
 extern int   LoadCJLibraryWithInit(const char *libName);
 extern void *FindCJSymbol(const char *libName, const char *symbolName);
 extern void *RunCJTask(const void *func, void *args);
@@ -64,18 +64,25 @@ static void init_cangjie_runtime(int arg_count) {
         },
     };
 
-    struct InterpreterParam interpParams = {
-        .interpreterLibName   = interpreter_lib,
-        .interpreterArgsCount = 0,
-    };
-
     int rtInitCode = InitCJRuntime(&rtParams);
     if (rtInitCode != 0) {
         fprintf(stderr, "Runtime initialization failed with code: %d\n", rtInitCode);
         exit(-1);
     }
 
-    enum RTErrorCode interpInitCode = InitCJInterpreter(&interpParams);
+    void* engine_handle = dlopen(interpreter_lib, RTLD_NOW);
+    if (!engine_handle) {
+        fprintf(stderr, "dlopen(%s) failed: %s\n", interpreter_lib, dlerror());
+        exit(-1);
+    }
+
+    INT_InitInterpreter interpreter_init = (INT_InitInterpreter)dlsym(engine_handle, "interpreter_bridge_init");
+    if (!interpreter_init) {
+        fprintf(stderr, "dlsym(interpreter_bridge_init) failed: %s\n", dlerror());
+        exit(-1);
+    }
+
+    enum RTErrorCode interpInitCode = InitCJInterpreter(interpreter_init);
     if (interpInitCode != E_OK) {
         fprintf(stderr, "Interpreter initialization failed with code: %d\n", interpInitCode);
         exit(-1);

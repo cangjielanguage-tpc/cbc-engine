@@ -58,19 +58,8 @@ struct RuntimeParam {
     struct ConcurrencyParam coParam;
 };
 
-/*
- * @struct InterpreterParam
- * @brief Data structure for interpreter configuration parameters.
- */
-struct InterpreterParam {
-    /* Interpreter dynamic library name. */
-    const char* interpreterLibName;
-    /* Number of startup arguments passed to interpreter. */
-    int interpreterArgsCount;
-    /* Startup argument list passed to interpreter. */
-    const char** interpreterArgs;
-    /* Optional app library handle used by interpreter to resolve application symbols. */
-    void* appLibHandle;
-};
+struct INT_InterpreterInterface;
+struct DYN_CJNativeInterface;
+typedef int (*INT_InitInterpreter)(struct INT_InterpreterInterface*, struct DYN_CJNativeInterface*);
 
 #endif

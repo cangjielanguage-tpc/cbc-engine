@@ -39,9 +39,14 @@
     #define engine_throw_out_of_interpreter _engine_throw_out_of_interpreter
     #define engine_implicit_exception_thrower _engine_implicit_exception_thrower
     #define common_landing_pad _common_landing_pad
+    #define engine_soe_landing_pad _engine_soe_landing_pad
     #define engine_stack_grow_stub _engine_stack_grow_stub
     #define engine_i2n_stub _engine_i2n_stub
     #define engine_after_stack_grow _engine_after_stack_grow
+    #define engine_interpreted_start _engine_interpreted_start
+    #define engine_interpreted_end _engine_interpreted_end
+    #define engine_exception_start _engine_exception_start
+    #define engine_exception_end _engine_exception_end
 #endif
 
 #ifdef __APPLE__
@@ -133,12 +138,17 @@ declare_hidden engine_set_runtime_cjthread_handle_function
 declare_hidden engine_throw_out_of_interpreter
 declare_hidden engine_implicit_exception_thrower
 declare_hidden common_landing_pad
+declare_hidden engine_soe_landing_pad
 declare_hidden engine_stack_grow_stub
 declare_hidden engine_i2n_stub
 declare_hidden engine_c_abi_adapter
 declare_hidden engine_c_abi_adapter_start
 declare_hidden engine_c_abi_adapter_end
 declare_hidden engine_after_stack_grow
+declare_hidden engine_interpreted_start
+declare_hidden engine_interpreted_end
+declare_hidden engine_exception_start
+declare_hidden engine_exception_end
 
 // --- SECTION BSS ---
 #ifdef __APPLE__
@@ -408,6 +418,7 @@ engine_c2i_call_pc_end:
 .balign 16
 // expects: (ECTYPE_REG: ectype, TLS_REG: th, x0: fuh)
 // preserved: TLS_REG, ECTYPE_REG, x29
+engine_interpreted_start:
 perform_2i_call:
 FUNC_START perform_2i_call
 // The final layout of the frame is following:
@@ -833,6 +844,7 @@ CFI_LABEL .Lend_interpretation
   ret
 // TREAT SYMBOLS ABOVE AS PART OF perform_2i_call
 FUNC_END perform_2i_call
+engine_interpreted_end:
 
 // Thunk dispatch table. Entry order must match the C++ ThunkOp enum in int_thunk.h.
 #define THUNK_OP_ENTRY(name) .long .Lthunk_op_##name - .Lthunk_ops_table
@@ -868,9 +880,17 @@ engine_fake_execute_closure:
 // When exception is thrown from CJNative code to interpreter, execution of
 // interpreter exception handling starts here
 // TODO obtain exception using PostThrowException from RT interface
+engine_exception_start:
 common_landing_pad:
   bl engine_get_and_clear_pending_exception
   b .Lengine_handle_exception
+
+engine_soe_landing_pad:
+  bl engine_get_and_clear_pending_exception
+  mov x12, x0
+  restore_all_iregs x1
+  add   sp, sp, STACK_OVERFLOW_REGDUMP_SIZE
+  b     .Lhandle_c2i_or_rethrow
 
 // expects: (ECTYPE_REG: ectype, x0: exception reference)
 // Returns to interpretation loop with exception reference on ACC_REG
@@ -895,12 +915,6 @@ common_landing_pad:
 .Lexception_handlers:
   .long .Lunwind_top_frame - .Lexception_handlers // EXC_HANDLER_NOT_FOUND
   .long .Lcatch_exception  - .Lexception_handlers // EXC_HANDLER_FOUND
-  .long .Lhandle_soe       - .Lexception_handlers // EXC_SOE_THROWN
-
-.Lhandle_soe:
-  restore_all_iregs x1
-  add   sp, sp, STACK_OVERFLOW_REGDUMP_SIZE
-  b     .Lhandle_c2i_or_rethrow
 
 .Lcatch_exception:
   // Handler is found, set exception object to ACC_REG and continue interpretation
@@ -970,6 +984,7 @@ common_landing_pad:
 // (x0: ectype, x1: stack arguments pointer, x2: stack arguments area size, x3: target).
 // Fills C argument registers from ectype, pushes the stack arguments and calls the target.
 // Preserved: callee-saved registers (ECTYPE_REG among them).
+engine_exception_end:
 engine_c_abi_adapter_start:
 engine_c_abi_adapter:
   // TODO: fix I2NStub in runtime and do not construct frame here

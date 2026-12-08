@@ -8,6 +8,7 @@
 #define RT_INTERFACE_H
 
 #include <stddef.h>
+#include <stdbool.h>
 #include <stdint.h>
 
 #include "RuntimeTypes.h"
@@ -80,15 +81,39 @@ typedef struct INT_InterpretedFrameInfo {
     INT_BytecodePos bcPos;
 } INT_InterpretedFrameInfo;
 
-// This struct describes interpreted method. Interpreter would fill this structure in `INT_FrameDescProviderFn` function
-// using `INT_InterpretedFrameInfo`.
+// Interpreted method description. The description and its strings are interpreter-owned
+// and valid only during the visitFrameDescriptions callback.
 typedef struct INT_InterpretedFrameDesc {
     size_t lineNumber;
     char* methodName;
     char* className;
     char* fileName;
-    void (*freeResources)(char* methodName, char* className, char* fileName);
 } INT_InterpretedFrameDesc;
+
+// Published unwind-context state. Values other than NORMAL/NATIVE are runtime-owned
+// and must be saved and restored unchanged by the interpreter.
+typedef uintptr_t DYN_UnwindState;
+enum {
+    DYN_UNWIND_NORMAL = 0,
+    DYN_UNWIND_NATIVE = 1
+};
+
+// Snapshot of the current thread's published unwind context.
+typedef struct DYN_UnwindContext {
+    void* fa;
+    void* pc;
+    DYN_UnwindState state;
+} DYN_UnwindContext;
+
+// Frame kinds returned by the interpreter's frame classifier.
+enum {
+    INT_ILLEGAL = 0,
+    INT_INTERPRETED = 1,
+    INT_C2I = 2,
+    INT_I2N = 3,
+    INT_N2I = 4
+};
+typedef int INT_FrameKind;
 
 // endregion Types
 
@@ -111,21 +136,18 @@ struct INT_InterpreterInterface;
 // Collection of callbacks implemented by CJNative. See detailed description below.
 struct DYN_CJNativeInterface;
 
-#define INT_INTERPRETER_INTERFACE_VERSION 2
-#define DYN_CJNATIVE_INTERFACE_VERSION 4
+#define INT_INTERPRETER_INTERFACE_VERSION 4
+#define DYN_CJNATIVE_INTERFACE_VERSION 6
 
 // region interpreter interface
 
-// Initalize interpreter and fill it`s interface.
+// Initializes the interpreter and fills its interface.
 // params:
-// - interpreterInterface - [OUT] Pointer to `INT_InterpreterInterface` which filled by callee.
-// - cjnativeInterface - Pointer to `DYN_CJNativeInterface`. Pointer owned by caller, callee should copy the content.
-// - interpreterArgsCount - Number of interpreter arguments in `interpreterArgs`.
-// - interpreterArgs - Interpreter arguments array (null-terminated).
-//                     Pointer owned by caller, callee should copy the content.
-// return: 0 on success.
+// - interpreterInterface - [OUT] Interface to be filled by the interpreter.
+// - cjnativeInterface - runtime callbacks owned by the caller; copy before returning.
+// return: 0 on success, non-zero on failure.
 typedef int (*INT_InitInterpreter)(struct INT_InterpreterInterface* interpreterInterface,
-    struct DYN_CJNativeInterface* cjnativeInterface, int interpreterArgsCount, const char** interpreterArgs);
+    struct DYN_CJNativeInterface* cjnativeInterface);
 
 // Prepares state and calls callback with initialized state and provided context. After callback returns, performs
 // necessary cleanup of the state.
@@ -211,17 +233,18 @@ typedef void (*INT_CJThreadOnDestroyFn)(DYN_CJThreadSpecificData*);
 //  this function call.
 typedef uint32_t (*INT_GetFrameSize)(DYN_FramePointer fp);
 
-// Provides description of given frame which could be used for precise stack trace generation.
+// Visits descriptions of a frame, innermost inlined method first and containing method last.
 // This method could be called by any thread (e.g. auxiliary stack dumper thread) to query information about
 // interpreter frames.
 // Important: this function may invoke "long-running" tasks (fseek, pthread_mutex_lock) so CJNative runtime
 //            should treat this method as "foreign" code.
 // params:
 // - fuh - Internal interpreter data pointer that's got by `INT_FrameInfoProviderFn`.
-// - bc - Internal interpreter data pointer that's got by `INT_FrameInfoProviderFn`.
-// - frameDesc - [OUT] Pointer to INT_InterpretedFrameDesc. Fields of this struct will be initialized by interpreter.
-typedef void (*INT_FrameDescProviderFn)(
-    INT_FunctionHandle fuh, INT_BytecodePos pos, INT_InterpretedFrameDesc* frameDesc);
+// - pos - Internal interpreter bytecode position obtained from `INT_FrameInfoProviderFn`.
+// - ctx - Context passed unchanged to callback.
+// - callback - Called synchronously for each description; copy any data needed after it returns.
+typedef void (*INT_VisitFrameDescriptionsFn)(
+    INT_FunctionHandle fuh, void* pos, void* ctx, void (*callback)(void* ctx, INT_InterpretedFrameDesc* desc));
 
 // Provides information related to interpreted frame that can be used later for getting a description of the frame
 // for printable stacktrace collection.
@@ -236,10 +259,37 @@ typedef void (*INT_FrameDescProviderFn)(
 typedef void (*INT_FrameInfoProviderFn)(
     DYN_InstructionPointer ip, DYN_FramePointer fp, INT_InterpretedFrameInfo* frameInfo);
 
-// Landing pad which handles pending exception.
-// If there is suitable catch block in current last interpreted frame, interprets catch block.
-// Otherwise, drops current frame and rethrows exception.
-typedef void (*INT_LandingPadFn)();
+// Retrieves the exception landing pad for an interpreted frame.
+// params:
+// - fa - address of the interpreted frame.
+// - pc - instruction pointer in the frame.
+// return: landing pad address, or NULL on error.
+// Notes:
+// The landing pad handles the pending exception in this frame or drops the frame
+// and rethrows it. The runtime handles a NULL result.
+typedef void* (*INT_GetLandingPadFn)(void* fa, void* pc);
+
+// Classifies a frame during stack walking.
+// params:
+// - fa - frame address being inspected.
+// - pc - instruction pointer in the frame.
+// return: interpreter frame kind, or INT_ILLEGAL if the frame could not be classified
+// as an interpreter frame. The runtime then applies its own frame classification.
+// Notes:
+// This method may be called by another thread while the inspected thread is suspended
+// or in a saferegion. It must not change the inspected frame or runtime context.
+typedef INT_FrameKind (*INT_ClassifyFrameFn)(void* fa, void* pc);
+
+// Retrieves the preceding I2N context saved by an N2I frame, skipping native frames.
+// params:
+// - fa - address of a valid N2I frame.
+// - pc - instruction pointer in the N2I frame.
+// - faSaved - [OUT] Saved I2N frame address, or NULL if there is no preceding context.
+// - pcSaved - [OUT] Saved I2N instruction pointer, or NULL to terminate traversal.
+// Notes:
+// The interpreter owns the N2I frame layout. This method reads its snapshot without
+// changing the published context and may be called by another thread.
+typedef void (*INT_N2I_GetUnwindFn)(void* fa, void* pc, void** faSaved, void** pcSaved);
 
 // endregion interpreter interface
 
@@ -613,6 +663,48 @@ typedef void (*DYN_StackGrowStubFn)();
 // implementation.
 typedef void (*DYN_I2NStubFn)();
 
+// Enters a saferegion in which GC may inspect the current thread's managed roots.
+// params:
+// - updateUnwindContext - capture the caller context before entering, unless a native
+//   boundary context is already published. Pass false after explicitly publishing it.
+// return: true if the thread entered the saferegion, false if already in it or not registered.
+// Notes:
+// Call on the current thread. A saferegion does not stop native execution; native code
+// must not access managed objects without leaving it. Entry does not change unwind state.
+typedef bool (*DYN_EnterSaferegionFn)(bool updateUnwindContext);
+
+// Leaves the current thread's saferegion before resuming access to managed objects.
+// return: true if the thread left the saferegion, false if outside it or not registered.
+// Notes:
+// Call on the current thread. This method may block. Keep the
+// published context valid until it returns; it does not clear or reset that context.
+typedef bool (*DYN_LeaveSaferegionFn)();
+
+// Reads the current thread's published unwind context without capturing the caller.
+// params:
+// - context - [OUT] Non-null destination for the stored frame address, PC and state.
+// Notes:
+// Requires a thread registered for managed execution. Preserve unknown state values when restoring
+// a snapshot.
+typedef void (*DYN_GetPublishedUnwindContextFn)(DYN_UnwindContext* context);
+
+// Sets the current thread's published unwind context.
+// params:
+// - fa - frame address to publish, or NULL when clearing the managed context.
+// - pc - instruction pointer to publish, or NULL when clearing the managed context.
+// - state - NORMAL, NATIVE, or an unchanged state previously returned by the getter.
+// Notes:
+// Requires a thread registered for managed execution outside the saferegion. Publish a valid native boundary
+// before entering a saferegion. This method does not change saferegion state.
+typedef void (*DYN_SetPublishedUnwindContextFn)(void* fa, void* pc, DYN_UnwindState state);
+
+// Controls moving stack expansion for the current Cangjie thread.
+// params:
+// - enable - false adds a restriction; true removes one outstanding restriction.
+// Notes:
+// Restrictions are reentrant.
+typedef void (*DYN_SetStackGrowFn)(bool enable);
+
 // Retrieves the current ExceptionWrapper.
 // return: pointer to ExceptionWrapper
 typedef DYN_ExceptionWrapper (*DYN_GetExceptionWrapperFn)();
@@ -668,17 +760,15 @@ typedef int (*DYN_AtomicCompareAndSwapRef)(DYN_ObjRef oldRef, DYN_ObjRef newRef,
 
 // region Interfaces
 
+// Collection of callbacks implemented by interpreter.
 struct INT_InterpreterInterface {
     // current supported version is INT_INTERPRETER_INTERFACE_VERSION
     int64_t version;
 
     size_t cjThreadSpecificDataSize;
 
-    uintptr_t c2iStubStartAddr;
-    uintptr_t c2iStubEndAddr;
-
-    uintptr_t i2iAdapterStartAddr;
-    uintptr_t i2iAdapterEndAddr;
+    INT_ClassifyFrameFn classifyFrame;
+    INT_N2I_GetUnwindFn n2iGetUnwind;
 
     INT_IterateFramesWithStateFn iterateFramesWithState;
     INT_VisitFrameRootsExpansionFn visitFrameRootsExpansion;
@@ -690,16 +780,15 @@ struct INT_InterpreterInterface {
     INT_CJThreadOnDestroyFn cjThreadOnDestroy;
 
     INT_GetFrameSize getFrameSize;
-    INT_FrameDescProviderFn frameDescProvider;
+    INT_VisitFrameDescriptionsFn visitFrameDescriptions;
     INT_FrameInfoProviderFn frameInfoProvider;
-    INT_LandingPadFn landingPad;
+    INT_GetLandingPadFn getLandingPad;
 };
 
 struct DYN_CJNativeInterface {
     // current supported version is DYN_CJNATIVE_INTERFACE_VERSION
     int64_t version;
 
-    void* appLibHandle;
     size_t carrierSpecificOffset;
     size_t cjThreadSpecificOffset;
     DYN_NewCJThreadFn newCJThread;
@@ -755,6 +844,11 @@ struct DYN_CJNativeInterface {
     DYN_IsActiveGcPhaseFn isActiveGcPhase;
     DYN_StackGrowStubFn stackGrowStub;
     DYN_I2NStubFn i2nStub;
+    DYN_EnterSaferegionFn enterSaferegion;
+    DYN_LeaveSaferegionFn leaveSaferegion;
+    DYN_GetPublishedUnwindContextFn getPublishedUnwindContext;
+    DYN_SetPublishedUnwindContextFn setPublishedUnwindContext;
+    DYN_SetStackGrowFn setStackGrow;
 
     DYN_NativeLoggerFn nativeLogger;
 

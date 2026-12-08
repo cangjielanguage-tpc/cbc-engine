@@ -26,9 +26,7 @@ uint64_t engine_get_exception_handler(Interpretation::DynamicFunctionHandle* han
 
     auto bcPos      = reader.Cursor() - bcStart;
 
-    if (bcPos == 0) {
-        return EXC_SOE_THROWN;
-    }
+    ASSERT(bcPos > 0);
 
     auto exPos      = bcPos - 1;
     auto methodCode = Decode::Read(session, methodDef.MethodCode().value());
@@ -90,10 +88,13 @@ static void FreeStrings(char* methodName, char* className, char* fileName)
     delete[] fileName;
 }
 
-// TODO support getting src line by bytecode posiiton
 // TODO print "<...>" if type or method arity is > 1
-void FrameDescProvider(INT_FunctionHandle fuh, INT_BytecodePos pos, INT_InterpretedFrameDesc* frameDesc)
+void VisitFrameDescriptionsProvider(
+    INT_FunctionHandle fuh, void* pos, void* ctx, void (*callback)(void* ctx, INT_InterpretedFrameDesc* desc)
+)
 {
+    INT_InterpretedFrameDesc description {};
+    auto* frameDesc = &description;
     Engine::Session session(Engine::GetEngineInstance());
     auto dynFuh = static_cast<const Interpretation::DynamicFunctionHandle*>(fuh);
 
@@ -177,7 +178,8 @@ void FrameDescProvider(INT_FunctionHandle fuh, INT_BytecodePos pos, INT_Interpre
         frameDesc->fileName = AllocateString("unknown"); // should it be possible?
     }
 
-    frameDesc->freeResources = FreeStrings;
+    callback(ctx, frameDesc);
+    FreeStrings(frameDesc->methodName, frameDesc->className, frameDesc->fileName);
 }
 
 } // namespace EHSupport
