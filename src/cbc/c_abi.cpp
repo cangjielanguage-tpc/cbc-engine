@@ -184,8 +184,11 @@ bool FlattenCAbiFields(
         return true;
     }
 
-    UNWRAP_OPT_B(layout, resolver.fieldManager->GetLayout(term));
-    for (const auto& entry : layout->fields) {
+    auto* layout = resolver.fieldManager->GetLayout(term);
+    if (!layout) {
+        return false;
+    }
+    for (const auto& entry : layout->Fields()) {
         UNWRAP_OPT_B(offset, entry.offset);
         if (!FlattenCAbiFields(resolver, entry.fieldType, offset + base, fields)) {
             return false;

@@ -235,7 +235,7 @@ struct Resolver {
     Engine::Session& session;
 
     Engine::TypeInfoManager& tiManager;
-    std::unique_ptr<Engine::FieldLayoutManager> fieldManager;
+    Engine::FieldLayoutManager* fieldManager;
     Engine::TermManager& termManager;
 
 private:

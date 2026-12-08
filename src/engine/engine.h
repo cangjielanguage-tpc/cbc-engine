@@ -31,7 +31,7 @@ class Dependencies {
 
 public:
     Dependencies(
-        Utils::Vector<std::shared_ptr<SharedObject>>&& objects,
+        Utils::Vector<SharedObject>&& objects,
         void* resolverCtx = nullptr,
         SymbolResolveFn resolverFn = nullptr
     )
@@ -45,7 +45,7 @@ public:
     void* FindSymbol(char const* linkageName) const;
 
 private:
-    Utils::Vector<std::shared_ptr<SharedObject>> objects;
+    Utils::Vector<SharedObject> objects;
     void* resolverCtx = nullptr;
     SymbolResolveFn resolverFn = nullptr;
 };
@@ -53,6 +53,7 @@ private:
 class Loader;
 class Session;
 class TypeEnvironment;
+class FieldLayoutManager;
 
 /// The main instance of cbc engine.
 /// Mainly the engine is responsible for:
@@ -81,8 +82,8 @@ public:
     std::optional<Identifier<TypeDefinition>> FindType(Session& session, std::string_view typeName);
 
     Utils::Span<Image::CbcFile const> Files() const;
-    Utils::Span<Dependencies const> ForeignLibs() const;
-    Utils::Span<Dependencies const> Dependencies() const;
+    Dependencies const& ForeignLibs() const;
+    Dependencies const& Dependencies() const;
 
 private:
     Engine(std::unique_ptr<Impl>&& impl);
@@ -112,7 +113,9 @@ public:
 
 private:
     friend class TypeEnvironment;
+    friend class FieldLayoutManager;
     std::unique_ptr<TypeEnvironment> typeEnvironment;
+    std::unique_ptr<FieldLayoutManager> fieldLayoutManager;
     Decode::Decoder* decoder;
     Arena arena;
     Engine& engine;

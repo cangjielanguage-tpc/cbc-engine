@@ -461,26 +461,18 @@ struct TypeInfoBuilder {
     void InitFields(bool needGcTib)
     {
         if (errorCode != ERR_OK) return;
-        auto fieldManager = Engine::FieldLayoutManager::New(session, *manager);
-        auto optlayout    = fieldManager->GetLayout(targetTerm);
+        auto& fieldManager = Engine::FieldLayoutManager::Of(session);
+        auto layout     = fieldManager.GetLayout(targetTerm);
 
-        bool hasProperLayout = optlayout.has_value();
-        if (hasProperLayout) {
-            auto layout = *optlayout;
-            if (!layout->desc.size.has_value()) {
-                hasProperLayout = false;
-            }
-        }
-
+        bool hasProperLayout = (layout != nullptr) && layout->desc.size.has_value();
         if (!hasProperLayout) {
             LOGS_ERROR(Log::typeinfo, session, "Failed to build field layout for {}", targetTerm);
             errorCode = ERR_FIELD_LAYOUT_BUILD;
             return;
         }
-        auto layout          = *optlayout;
         align        = layout->desc.alignment;
         instanceSize = layout->desc.size.value();
-        fieldNum     = layout->fields.Size();
+        fieldNum     = layout->Fields().Size();
 
         fields       = Alloc<DYN_TypeInfo*>(fieldNum);
         fieldOffsets = Alloc<uint32_t>(fieldNum);
@@ -515,7 +507,7 @@ struct TypeInfoBuilder {
         };
 
         size_t idx = 0;
-        for (auto& field : layout->fields) {
+        for (auto& field : layout->Fields()) {
             auto fieldType = field.fieldType;
             auto optOffs   = *field.offset; // offset can't be invalid if field layout is proper.
             auto fieldId = idx++;
@@ -526,7 +518,7 @@ struct TypeInfoBuilder {
                 return;
             }
             fieldOffsets[fieldId] = optOffs;
-            fieldManager->FillRefOffsets(fieldType, refFieldOffs, optOffs);
+            fieldManager.FillRefOffsets(fieldType, refFieldOffs, optOffs);
         }
 
         if (needGcTib && !refFieldOffs.Empty()) {
@@ -573,7 +565,7 @@ struct TypeInfoBuilder {
             return;
         }
         fieldNum = static_cast<uint16_t>(length);
-        auto fields      = Engine::FieldLayoutManager::New(session, *manager);
+        auto fields      = &Engine::FieldLayoutManager::Of(session);
         auto size        = fields->GetFlatSize(targetTerm);
         if (!size) {
             errorCode = ERR_FIELD_LAYOUT_BUILD;
@@ -829,14 +821,7 @@ char const* GetAotTypeName(Engine::Session& session, Engine::Term term)
 static void* FindTypeSymbol(Engine::Session& session, char const* typeName, char const* suffix)
 {
     auto typeInfoName = std::string(typeName) + std::string(suffix);
-    for (auto& fileDeps : session.GetEngine().Dependencies()) {
-        auto sym = fileDeps.FindSymbol(typeInfoName.c_str());
-        if (sym != nullptr) {
-            return sym;
-        }
-    }
-
-    return nullptr;
+    return session.GetEngine().Dependencies().FindSymbol(typeInfoName.c_str());
 }
 
 /// Find typeinfos of subterms with `nulls` on place of subterms that are not found.
