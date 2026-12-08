@@ -128,8 +128,8 @@ TaggedFunctionHandle FunctionHandleManager::AcquireTagged(
     ASSERTION(!flags.Is(MethodFlag::ABSTRACT), "Only methods that can be actually called can have FUH");
 
     auto newStaticFuh = [&]() -> StaticFunctionHandle* {
-        auto& deps       = session.GetEngine().Dependencies().At(methodDef.GetFileId());
-        auto& fLibs      = session.GetEngine().ForeignLibs().At(methodDef.GetFileId());
+        auto& deps       = session.GetEngine().Dependencies();
+        auto& fLibs      = session.GetEngine().ForeignLibs();
         auto linkageName = Decode::Read(session, method.LinkageName().value());
         auto target      = flags.Is(MethodFlag::FOREIGN) ? fLibs.FindSymbol(linkageName) : deps.FindSymbol(linkageName);
 
