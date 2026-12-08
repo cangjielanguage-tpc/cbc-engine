@@ -12,8 +12,8 @@ class Session;
 namespace Aot {
 /// The `.cbc_info` block a unit's load-time initialization hands over, as laid
 /// out by `CbcFileObjectWriter`. The offsets are 32-bit and relative to the
-/// descriptor start, written by a PC-relative relocation, so they are signed;
-/// the package name is inlined right behind the fixed part.
+/// descriptor start, so they are signed: a table may sit on either side of the
+/// descriptor. The package name is inlined right after the fixed part.
 struct Descriptor {
     int32_t name;
     int32_t defTable;
