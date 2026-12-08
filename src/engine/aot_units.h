@@ -10,16 +10,41 @@ namespace Engine {
 class Session;
 
 namespace Aot {
-/// One compiler-emitted AOT unit that has announced itself through
-/// `cbc_register`. The descriptor is the `.cbc_info` block the unit's
-/// `.init_array` hands over; `module` is the shared object containing it.
-struct RegisteredUnit {
-    char const* descriptor;
-    char const* packageName;
-    void* module;
+/// The `.cbc_info` block a unit's load-time initialization hands over, as laid
+/// out by `CbcFileObjectWriter`. The offsets are 32-bit and relative to the
+/// descriptor start, written by a PC-relative relocation, so they are signed;
+/// the package name is inlined right behind the fixed part.
+struct Descriptor {
+    int32_t name;
+    int32_t defTable;
+    int32_t funcTable;
+    int32_t fuhTable;
+    int32_t gvTable;
+    int32_t typeTable;
+    uint32_t defCount;
+    uint32_t funcCount;
+    uint32_t gvCount;
+    uint32_t typeCount;
 
-    /// The `.cbc` file compiled from the same unit, once associated. Files are
-    /// stable after loading, so a pointer is enough.
+    char const* PackageName() const;
+
+    /// The body of the `defIndex`-th machine-code method.
+    char const* Body(uint32_t defIndex) const;
+
+    /// Where a machine-code body finds the address of a method it calls.
+    void** FuncSlot(uint32_t index) const;
+
+    /// The handle of the method `func_table[index]` names.
+    void** FuhSlot(uint32_t index) const;
+};
+
+/// One compiler-emitted AOT unit that has been registered through
+/// `cbc_register`. `handle` is the shared object carrying the descriptor.
+struct RegisteredUnit {
+    Descriptor const* descriptor;
+    char const* packageName;
+    void* handle;
+
     Image::CbcFile const* file = nullptr;
 };
 
@@ -28,11 +53,7 @@ struct RegisteredUnit {
 /// allocation, no loading.
 ///
 /// Returns `false` when the fixed-size table is full, which drops the unit.
-bool RegisterUnit(char const* descriptor);
-
-/// Package name of a descriptor, read from its first field. Shared with
-/// `cbc_register`, which logs it.
-char const* ReadPackageName(char const* descriptor);
+bool RegisterUnit(Descriptor const* descriptor);
 
 /// Associates every registered unit with the `.cbc` file compiled from it, and
 /// cross-checks the descriptor's method count against that file. Runs once,
@@ -42,34 +63,26 @@ void BindUnits(Session& session);
 /// The unit associated with `file`, or null.
 RegisteredUnit const* FindUnit(Image::FileId file);
 
-/// The body of the `defIndex`-th machine-code method of `unit`. Entries of
-/// `def_table` are 32-bit offsets from the start of that table, so the whole
-/// path is descriptor-relative and fixed at link time: no relocation, no
-/// symbol lookup by name.
+/// The body of the `defIndex`-th machine-code method of `unit`.
 char const* BodyAddress(RegisteredUnit const& unit, uint32_t defIndex);
 
-/// Every machine-code method the file declares, in `def_table` order. Both
-/// in-line and extension methods can carry machine code, and `def_table` holds
-/// both.
+/// Every machine-code method the file declares, in `def_table` order.
 std::vector<Image::Identifier<Image::MethodDefinition>> CollectAotMethods(
     Session& session, Image::CbcFile const& file
 );
 
-/// `func_table[index]`: where a machine-code body of `unit` finds the address
-/// of a method it calls.
 void** FuncSlot(RegisteredUnit const& unit, uint32_t index);
 
-/// `fuh_table[index]`: the same handle that `dataMT` holds for the method.
 void** FuhSlot(RegisteredUnit const& unit, uint32_t index);
 
-/// Reports whether `func_table[index]` still has to be filled, and marks it as
-/// filling by publishing the caller's handle into `fuh_table[index]` first.
+/// Fills `func_table[index]` with `target`, and publishes `fuh` into
+/// `fuh_table[index]` as the marker that the slot is done.
 ///
-/// Both tables live in the unit's `.bss`, so they start zeroed: the slot is
-/// claimed with a compare-exchange against zero, and the caller of a slot
-/// reads `fuh_table[index]`, which stays null until the fill is done. Filling
-/// is per slot, because a machine-code method is resolved on first use and
-/// only the references its own body reaches have to be ready by then.
-bool BeginFill(RegisteredUnit const& unit, uint32_t index, void* fuh);
+/// Both tables live in the unit's `.bss`, so they start zeroed and the slot is
+/// claimed with a compare-exchange against zero. A method is resolved on first
+/// use, so only the references its own body reaches have to be ready by then;
+/// returning `false` means some other caller got there first.
+bool FillSlot(RegisteredUnit const& unit, uint32_t index, void* fuh, void* target);
+
 } // namespace Aot
 } // namespace Engine

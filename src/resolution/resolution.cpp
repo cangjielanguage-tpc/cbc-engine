@@ -672,12 +672,11 @@ struct ResolverProxy {
     }
     /// The definition a method reference names: looked up among the type's own
     /// methods, then among the methods it inherits.
-    ///
-    /// FIXME: search in hierarchy.
     static std::optional<Image::Identifier<Image::MethodDefinition>> FindTargetMethod(
         Resolver& resolver, ResolvedMethodReference& ref, MethodSignature const& methodSig
     )
     {
+        // FIXME: search in hierarchy.
         auto type = Decode::Read(resolver, ExtractTypeDefIdentifier(ref.refType));
 
         for (auto m : Decode::FindBucket(resolver, type.GetMethods(), ref.name)) {
@@ -705,12 +704,6 @@ struct ResolverProxy {
         return std::nullopt;
     }
 
-    /// Turns one entry of a machine-code method's reference list into the method
-    /// it denotes.
-    ///
-    /// A machine-code method has no body, so its references are not reachable by
-    /// walking the unit: they are listed in its `AotCode` metadata, and this is
-    /// how one of them is read back.
     static std::optional<Image::Identifier<Image::MethodDefinition>> ResolveAotTarget(
         Resolver& resolver, Image::FileId fileId, uint32_t refIndex
     )
@@ -728,6 +721,17 @@ struct ResolverProxy {
         return method;
     }
 
+    /// The `FunctionHandle` base of a tagged handle: what the tables identify a
+    /// handle by, whatever kind it is.
+    static void* HandleBase(Interpretation::TaggedFunctionHandle fuh)
+    {
+        auto dynFuh = std::get_if<Interpretation::DynamicFunctionHandle*>(&fuh);
+        if (dynFuh != nullptr) {
+            return &(*dynFuh)->base;
+        }
+        return &std::get<Interpretation::StaticFunctionHandle*>(fuh)->base;
+    }
+
     /// Writes the slots one machine-code method reads, and returns its body.
     ///
     /// A method is resolved the first time one of its slots is entered, and its
@@ -736,9 +740,6 @@ struct ResolverProxy {
     /// by the whole unit, but a method that calls into another one relies on
     /// that callee resolving its own references in turn -- every call goes back
     /// through the engine, which is what makes this safe.
-    ///
-    /// Slots are claimed against zero, so a method whose slots are already
-    /// filled, or being filled, does not repeat the work.
     static char const* FillAotMethod(Resolver& resolver, Image::Identifier<Image::MethodDefinition> methodId)
     {
         auto& session = resolver.session;
@@ -763,16 +764,14 @@ struct ResolverProxy {
             }
 
             auto fuh = fuhs.AcquireTagged(session, *target);
-            auto base = std::visit([](auto* handle) -> void* { return &handle->base; }, fuh);
-            if (!Aot::BeginFill(*unit, entry.nativeIndex, base)) {
-                continue;
-            }
 
             // TODO: give the unit its own trampolines, so that the slot index
             // identifies the callee and no process-wide pool is needed.
             auto trampoline = fuhs.GetFunctionPtrForDirectCall(fuh);
-            reinterpret_cast<std::atomic<void*>*>(Aot::FuncSlot(*unit, entry.nativeIndex))
-                ->store(trampoline, std::memory_order_release);
+            if (!Aot::FillSlot(*unit, entry.nativeIndex, HandleBase(fuh), trampoline)) {
+                continue;
+            }
+
             LOG_TRACE(
                 RTSupport::Log::rt,
                 "aot: unit \"{}\" slot {} -> reference {}",
@@ -925,11 +924,6 @@ struct ResolverProxy {
         }
     }
 };
-
-char const* PrepareAotBody(Resolver& resolver, Image::Identifier<Image::MethodDefinition> method)
-{
-    return ResolverProxy::FillAotMethod(resolver, method);
-}
 
 std::optional<VirtualCall> Resolver::Query(Index<VirtualCall> id)
 {
@@ -1113,3 +1107,13 @@ Utils::Span<Term> MethodSignature::Params() const
 uint32_t MethodSignature::ParamCount() const { return term.GetLength() - 1; }
 
 } // namespace Resolution
+
+namespace Engine::Aot {
+
+char const* PrepareBody(Session& session, Image::Identifier<Image::MethodDefinition> method)
+{
+    Resolution::Resolver resolver(session, method);
+    return Resolution::ResolverProxy::FillAotMethod(resolver, method);
+}
+
+} // namespace Engine::Aot

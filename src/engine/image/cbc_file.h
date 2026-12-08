@@ -389,9 +389,6 @@ using StaticFieldAotTable   = MemberIndex<StaticFieldAotData>;
 
 // -------------------------------- end of aot tables --------------------------------
 
-/// One entry of a machine-code method's reference list: the `.cbc` pool index of
-/// the reference and the index the compiler minted for it in the corresponding
-/// native table. The two numberings are independent, so the pair is explicit.
 struct AotCodeRef {
     uint32_t refIndex;
     uint32_t nativeIndex;
@@ -400,10 +397,8 @@ struct AotCodeRef {
 /// The native side of a self-AOT method: where its body lives and which
 /// references its code reaches through the tables.
 ///
-/// `defIndex` indexes the unit's `def_table`, whose entries are 32-bit offsets
-/// from the start of that table to the body. Each list runs parallel to the
-/// native table it names; lists are decoded eagerly because a method definition
-/// is read whole, and only machine-code methods carry any.
+/// `defIndex` indexes the unit's `def_table`. Each list runs parallel to the
+/// native table it names.
 struct AotCode {
     uint32_t defIndex;
     Utils::Vector<AotCodeRef> funcs;

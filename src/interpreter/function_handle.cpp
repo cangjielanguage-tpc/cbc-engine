@@ -29,7 +29,6 @@ bool engine_store_debug_names;
 namespace Interpretation {
 
 static_assert(offsetof(DynamicFunctionHandle, c2call) == FUNCTION_HANDLE_C2CALL_OFFSET);
-static_assert(offsetof(StaticFunctionHandle, function) == FUNCTION_HANDLE_C2CALL_OFFSET);
 static_assert(offsetof(DynamicFunctionHandle, bytecode) == FUNCTION_HANDLE_BYTECODE_OFFSET);
 
 using namespace Engine;
@@ -129,19 +128,6 @@ TaggedFunctionHandle FunctionHandleManager::AcquireTagged(
     auto flags = method.GetFlags();
     ASSERTION(!flags.Is(MethodFlag::ABSTRACT), "Only methods that can be actually called can have FUH");
 
-    auto makeStaticFuh = [](void* target) -> StaticFunctionHandle* {
-        StaticFunctionHandle fuh {
-            .function = target,
-        };
-        auto mem = new (std::nothrow) StaticFunctionHandle(fuh);
-        if (mem == nullptr) {
-            FATAL("out of memory");
-        }
-        // public content of `mem`.
-        std::atomic_thread_fence(std::memory_order_seq_cst);
-        return mem;
-    };
-
     auto newStaticFuh = [&]() -> StaticFunctionHandle* {
         auto& deps       = session.GetEngine().Dependencies().At(methodDef.GetFileId());
         auto& fLibs      = session.GetEngine().ForeignLibs().At(methodDef.GetFileId());
@@ -156,7 +142,16 @@ TaggedFunctionHandle FunctionHandleManager::AcquireTagged(
             target = reinterpret_cast<void*>(&UnresolvedAotMethodCalled);
         }
 
-        return makeStaticFuh(target);
+        StaticFunctionHandle fuh {
+            .function = target,
+        };
+        auto mem = new (std::nothrow) StaticFunctionHandle(fuh);
+        if (mem == nullptr) {
+            FATAL("out of memory");
+        }
+        // public content of `mem`.
+        std::atomic_thread_fence(std::memory_order_seq_cst);
+        return mem;
     };
 
     auto newDynFuhWith = [&](Interpretation::C2Call c2Call) -> DynamicFunctionHandle* {
@@ -178,15 +173,12 @@ TaggedFunctionHandle FunctionHandleManager::AcquireTagged(
         return newDynFuhWith(PrepareC2Call(session, methodDef));
     };
 
-    // A self-AOT body has no bytecode to prepare, so it cannot travel the usual
-    // interpreted path: `engine_aot_entry` resolves the method on first call and
-    // continues into the body itself. Reaching it through `c2call` is what lets
-    // machine code call machine code while the engine stays in control.
     auto newAotFuh = [&]() -> DynamicFunctionHandle* { return newDynFuhWith(AotEntryC2Call()); };
 
-    auto fuh = flags.Is(MethodFlag::AOT)      ? TaggedFunctionHandle(newAotFuh())
-               : flags.Is(MethodFlag::CJN_AOT) ? TaggedFunctionHandle(newStaticFuh())
-                                               : TaggedFunctionHandle(newDynFuh());
+    auto fuh = flags.Is(MethodFlag::AOT)
+                   ? TaggedFunctionHandle(newAotFuh())
+                   : flags.Is(MethodFlag::CJN_AOT) ? TaggedFunctionHandle(newStaticFuh())
+                                                   : TaggedFunctionHandle(newDynFuh());
 
     impl->fuhMap.insert({ methodDef.Pack(), fuh });
     return fuh;
@@ -241,7 +233,7 @@ void* FunctionHandleManager::GetFunctionPtrForDirectCall(TaggedFunctionHandle fu
         return (*staticFuh)->function;
     } else {
         auto dynFuh = std::get<DynamicFunctionHandle*>(fuh);
-        return GetDirectCallTrampoline(&dynFuh->base);
+        return GetDirectCallTrampoline(dynFuh);
     }
 }
 

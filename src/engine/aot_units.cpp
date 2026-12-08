@@ -12,11 +12,7 @@
 #include <mutex>
 #include <string_view>
 
-#if defined(_WIN32) || defined(_WIN64)
-#include <windows.h>
-#else
 #include <dlfcn.h>
-#endif
 
 namespace Engine::Aot {
 
@@ -28,54 +24,39 @@ static RegisteredUnit units[MaxUnits];
 static std::atomic<size_t> unitCount {0};
 static std::mutex registrationLock;
 
-/// Descriptor field offsets. Every field is 32-bit and relative to the
-/// descriptor start; tables are read as `descriptor + offset`.
-enum Field : size_t {
-    Name      = 0,
-    DefTable  = 4,
-    FuncTable = 8,
-    FuhTable  = 12,
-    GvTable   = 16,
-    TypeTable = 20,
-    DefCount  = 24,
-    FuncCount = 28,
-    GvCount   = 32,
-    TypeCount = 36,
-};
+char const* Descriptor::PackageName() const { return reinterpret_cast<char const*>(this) + name; }
 
-int32_t ReadW32(char const* descriptor, size_t field)
+char const* Descriptor::Body(uint32_t defIndex) const
 {
-    int32_t value = 0;
-    std::memcpy(&value, descriptor + field, sizeof(value));
-    return value;
+    auto base = reinterpret_cast<char const*>(this);
+    auto table = base + defTable;
+    int32_t offset = 0;
+    std::memcpy(&offset, table + defIndex * sizeof(offset), sizeof(offset));
+    return table + offset;
 }
 
-char const* ReadPackageName(char const* descriptor) { return descriptor + ReadW32(descriptor, Name); }
+void** Descriptor::FuncSlot(uint32_t index) const
+{
+    return reinterpret_cast<void**>(const_cast<char*>(reinterpret_cast<char const*>(this) + funcTable)) + index;
+}
+
+void** Descriptor::FuhSlot(uint32_t index) const
+{
+    return reinterpret_cast<void**>(const_cast<char*>(reinterpret_cast<char const*>(this) + fuhTable)) + index;
+}
 
 /// The shared object that carries `address`. The unit hands over a descriptor,
 /// not a handle, and by the time anyone asks, loading is already over.
-static void* FindModule(char const* address)
+static void* FindHandle(char const* address)
 {
-#if defined(_WIN32) || defined(_WIN64)
-    HMODULE module = nullptr;
-    if (GetModuleHandleExA(
-            GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-            address,
-            &module
-        )) {
-        return module;
-    }
-    return nullptr;
-#else
     Dl_info info {};
     if (dladdr(address, &info) == 0) {
         return nullptr;
     }
     return info.dli_fbase;
-#endif
 }
 
-bool RegisterUnit(char const* descriptor)
+bool RegisterUnit(Descriptor const* descriptor)
 {
     if (descriptor == nullptr) {
         return false;
@@ -90,8 +71,8 @@ bool RegisterUnit(char const* descriptor)
 
     auto& entry       = units[slot];
     entry.descriptor  = descriptor;
-    entry.packageName = ReadPackageName(descriptor);
-    entry.module      = FindModule(descriptor);
+    entry.packageName = descriptor->PackageName();
+    entry.handle      = FindHandle(reinterpret_cast<char const*>(descriptor));
     entry.file        = nullptr;
 
     unitCount.store(slot + 1, std::memory_order_release);
@@ -165,7 +146,7 @@ void BindUnits(Session& session)
             continue;
         }
 
-        auto declared = static_cast<size_t>(ReadW32(unit.descriptor, DefCount));
+        auto declared = static_cast<size_t>(unit.descriptor->defCount);
         auto actual   = CollectAotMethods(session, *match).size();
         if (declared != actual) {
             LOG_WARN(
@@ -202,27 +183,22 @@ RegisteredUnit const* FindUnit(Image::FileId file)
 
 char const* BodyAddress(RegisteredUnit const& unit, uint32_t defIndex)
 {
-    auto defTable = unit.descriptor + ReadW32(unit.descriptor, DefTable);
-    return defTable + ReadW32(defTable, defIndex * sizeof(int32_t));
+    return unit.descriptor->Body(defIndex);
 }
 
-/// Table `field` of the descriptor, as the address of its first entry.
-template <Field field> static void** TableOf(RegisteredUnit const& unit)
-{
-    return reinterpret_cast<void**>(
-        const_cast<char*>(unit.descriptor) + ReadW32(unit.descriptor, field)
-    );
-}
+void** FuncSlot(RegisteredUnit const& unit, uint32_t index) { return unit.descriptor->FuncSlot(index); }
 
-void** FuncSlot(RegisteredUnit const& unit, uint32_t index) { return TableOf<FuncTable>(unit) + index; }
+void** FuhSlot(RegisteredUnit const& unit, uint32_t index) { return unit.descriptor->FuhSlot(index); }
 
-void** FuhSlot(RegisteredUnit const& unit, uint32_t index) { return TableOf<FuhTable>(unit) + index; }
-
-bool BeginFill(RegisteredUnit const& unit, uint32_t index, void* fuh)
+bool FillSlot(RegisteredUnit const& unit, uint32_t index, void* fuh, void* target)
 {
     auto slot      = reinterpret_cast<std::atomic<void*>*>(FuhSlot(unit, index));
     void* expected = nullptr;
-    return slot->compare_exchange_strong(expected, fuh, std::memory_order_acq_rel);
+    if (!slot->compare_exchange_strong(expected, fuh, std::memory_order_acq_rel)) {
+        return false;
+    }
+    reinterpret_cast<std::atomic<void*>*>(FuncSlot(unit, index))->store(target, std::memory_order_release);
+    return true;
 }
 
 } // namespace Engine::Aot

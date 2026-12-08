@@ -159,7 +159,7 @@ void* Adapters::GenericC2ICallInstance() { FATAL("Should not reach here"); }
 
 void* Adapters::IregOnlyC2ICallInstance() { FATAL("Should not reach here."); }
 
-void* Adapters::GetDirectCallTrampoline(Interpretation::FunctionHandle* fuh) { FATAL("Should not reach here."); }
+void* Adapters::GetDirectCallTrampoline(Interpretation::DynamicFunctionHandle* fuh) { FATAL("Should not reach here."); }
 
 const char* MetaInfo::GetName(TypeInfo ti) { return nullptr; }
 

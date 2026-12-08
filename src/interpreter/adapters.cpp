@@ -8,7 +8,7 @@
 
 namespace Interpretation {
 
-void* GetDirectCallTrampoline(FunctionHandle* fuh) { return RTSupport::Adapters::GetDirectCallTrampoline(fuh); }
+void* GetDirectCallTrampoline(DynamicFunctionHandle* fuh) { return RTSupport::Adapters::GetDirectCallTrampoline(fuh); }
 
 C2Call PrepareC2Call(Engine::Session& session, Image::Identifier<Image::MethodDefinition> methodDef)
 {

@@ -112,10 +112,10 @@ static CbcStatus LoadEngine()
         }
     }
 
-    auto& engine = loader.Build();
+    loader.Build();
 
     {
-        Engine::Session session(engine);
+        Engine::Session session(Engine::GetEngineInstance());
         Engine::Aot::BindUnits(session);
     }
 
@@ -284,7 +284,7 @@ CbcStatus FillQueryResult(
     rloc->fuh    = reinterpret_cast<struct FunctionHandle*>(&dynFuh->base);
 
     if (needTrampoline) {
-        auto trampoline = RTSupport::Adapters::TryGetDirectCallTrampoline(&dynFuh->base);
+        auto trampoline = RTSupport::Adapters::TryGetDirectCallTrampoline(dynFuh);
         if (trampoline == nullptr) {
             LOG_ERROR(RTSupport::Log::rt, "trampoline pool exhausted for query {}", methodDef.Pack());
             return CBC_TRAMPOLINES_EXHAUSTED;
@@ -346,28 +346,24 @@ CBC_EXPORT int interpreter_bridge_init(
     const char** options
 );
 
-/// Entry point of a compiler-emitted AOT unit: its `.init_array` calls this
-/// with a pointer to the unit descriptor, whose first field is a 32-bit
-/// offset of the package name from the descriptor start.
+/// Entry point of a compiler-emitted AOT unit: its load-time initialization
+/// calls this with the unit descriptor.
 ///
 /// Only records the unit. The call arrives from inside `dlopen`, or before
 /// `main`, i.e. while `GetEngineInstance()` is still unset, so resolving
 /// anything here is not possible; the tables are filled lazily, per unit,
 /// when a reference into that unit is first resolved.
-CBC_EXPORT void cbc_register(void const* descriptor)
+CBC_EXPORT void cbc_register(Engine::Aot::Descriptor const* descriptor)
 {
     if (descriptor == nullptr) {
         LOG_WARN(RTSupport::Log::rt, "cbc_register: null descriptor");
         return;
     }
-    auto base = static_cast<char const*>(descriptor);
-    if (!Engine::Aot::RegisterUnit(base)) {
-        LOG_WARN(RTSupport::Log::rt, "cbc_register: too many AOT units, dropping {}", descriptor);
+    if (!Engine::Aot::RegisterUnit(descriptor)) {
+        LOG_WARN(RTSupport::Log::rt, "cbc_register: too many AOT units, dropping {}", descriptor->PackageName());
         return;
     }
-    LOG_TRACE(
-        RTSupport::Log::rt, "cbc_register: unit \"{}\" at {}", Engine::Aot::ReadPackageName(base), descriptor
-    );
+    LOG_TRACE(RTSupport::Log::rt, "cbc_register: unit \"{}\" at {}", descriptor->PackageName(), descriptor);
 }
 
 CBC_EXPORT CbcStatus engine_set_cbcpath(char const* cbcPath)
