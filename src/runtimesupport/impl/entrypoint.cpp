@@ -493,7 +493,14 @@ CBC_EXPORT CbcStatus engine_initialize_rt_staging(CbcStagingSym* symbols, int co
             if (sym.symbol == nullptr) {
                 return CBC_INVALID_ARGUMENT;
             }
-            RTSupport::InitializeStaging(sym.symbol);
+            RTSupport::InstallReadWeakRef(sym.symbol);
+            continue;
+        }
+        if (std::strcmp(sym.token, IS_TUPLE_TYPE_OF_TOKEN) == 0) {
+            if (sym.symbol == nullptr) {
+                return CBC_INVALID_ARGUMENT;
+            }
+            RTSupport::InstallIsTupleTypeOf(sym.symbol);
             continue;
         }
         LOG_ERROR(RTSupport::Log::rt, "unknown staging symbol token {}", sym.token);
