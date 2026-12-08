@@ -159,25 +159,7 @@ TaggedFunctionHandle FunctionHandleManager::AcquireTagged(
         return makeStaticFuh(target);
     };
 
-    // A self-AOT body has no symbol to find: it lives in the shared object that
-    // registered the unit, at an offset fixed at link time, so the address comes
-    // from `def_table`.
-    auto newAotFuh = [&]() -> StaticFunctionHandle* {
-        auto unit = Aot::FindUnit(methodDef.GetFileId());
-        auto aot  = method.GetAotCode();
-
-        if (unit == nullptr || !aot.has_value()) {
-            LOGS_ERROR(Log::preparation, session, "failed to locate machine code of method {}", method);
-            // TODO: put stub trampoline that throws exception
-            return makeStaticFuh(reinterpret_cast<void*>(&UnresolvedAotMethodCalled));
-        }
-
-        return makeStaticFuh(const_cast<char*>(Aot::BodyAddress(*unit, aot->defIndex)));
-    };
-
-    auto newDynFuh = [&]() -> DynamicFunctionHandle* {
-        auto c2Call = PrepareC2Call(session, methodDef);
-
+    auto newDynFuhWith = [&](Interpretation::C2Call c2Call) -> DynamicFunctionHandle* {
         char* name = nullptr;
         if (engine_store_debug_names) {
             name = MethodName(session, method);
@@ -191,6 +173,16 @@ TaggedFunctionHandle FunctionHandleManager::AcquireTagged(
         std::atomic_thread_fence(std::memory_order_seq_cst);
         return mem;
     };
+
+    auto newDynFuh = [&]() -> DynamicFunctionHandle* {
+        return newDynFuhWith(PrepareC2Call(session, methodDef));
+    };
+
+    // A self-AOT body has no bytecode to prepare, so it cannot travel the usual
+    // interpreted path: `engine_aot_entry` resolves the method on first call and
+    // continues into the body itself. Reaching it through `c2call` is what lets
+    // machine code call machine code while the engine stays in control.
+    auto newAotFuh = [&]() -> DynamicFunctionHandle* { return newDynFuhWith(AotEntryC2Call()); };
 
     auto fuh = flags.Is(MethodFlag::AOT)      ? TaggedFunctionHandle(newAotFuh())
                : flags.Is(MethodFlag::CJN_AOT) ? TaggedFunctionHandle(newStaticFuh())
@@ -251,14 +243,6 @@ void* FunctionHandleManager::GetFunctionPtrForDirectCall(TaggedFunctionHandle fu
         auto dynFuh = std::get<DynamicFunctionHandle*>(fuh);
         return GetDirectCallTrampoline(&dynFuh->base);
     }
-}
-
-void* FunctionHandleManager::GetTrampolineForDirectCall(TaggedFunctionHandle fuh)
-{
-    // Every direct call goes back through the engine, including calls between
-    // machine-code methods, so that the engine keeps control of the transfer.
-    auto* handle = std::visit([](auto* fuh) -> FunctionHandle* { return &fuh->base; }, fuh);
-    return GetDirectCallTrampoline(handle);
 }
 
 } // namespace Interpretation

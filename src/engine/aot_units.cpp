@@ -218,10 +218,11 @@ void** FuncSlot(RegisteredUnit const& unit, uint32_t index) { return TableOf<Fun
 
 void** FuhSlot(RegisteredUnit const& unit, uint32_t index) { return TableOf<FuhTable>(unit) + index; }
 
-bool BeginFill(RegisteredUnit const& unit)
+bool BeginFill(RegisteredUnit const& unit, uint32_t index, void* fuh)
 {
-    bool expected = false;
-    return unit.filling.compare_exchange_strong(expected, true, std::memory_order_acq_rel);
+    auto slot      = reinterpret_cast<std::atomic<void*>*>(FuhSlot(unit, index));
+    void* expected = nullptr;
+    return slot->compare_exchange_strong(expected, fuh, std::memory_order_acq_rel);
 }
 
 } // namespace Engine::Aot

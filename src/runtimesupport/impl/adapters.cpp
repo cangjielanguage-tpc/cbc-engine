@@ -2,6 +2,7 @@
 #include "asm_trampolines.h"
 #include "interpreter/code.h"
 #include "interpreter/function_handle.h"
+#include "resolution/resolution.h"
 #include "runtimesupport/impl/typeinfo_ext.h"
 #include "utils/assertion.h"
 
@@ -10,6 +11,8 @@ namespace RTSupport {
 void* Adapters::GenericC2ICallInstance() { return reinterpret_cast<void*>(&Asm::engine_all_regs_c2i_call); }
 
 void* Adapters::IregOnlyC2ICallInstance() { return reinterpret_cast<void*>(&Asm::engine_iregs_only_c2i_call); }
+
+void* Adapters::AotEntry() { return reinterpret_cast<void*>(&Asm::engine_aot_entry); }
 
 void* Adapters::C2ICall(Interpretation::AbiInfo info)
 {
@@ -24,8 +27,7 @@ static size_t directCallFuhsCount;
 
 extern "C" Interpretation::DynamicFunctionHandle* engine_prepare_bytecode(
     Interpretation::DynamicFunctionHandle* fuh
-)
-{
+){
     Engine::Session session(Engine::GetEngineInstance());
     auto& manager = Interpretation::FunctionHandleManager::Of(session);
 
@@ -36,6 +38,19 @@ extern "C" Interpretation::DynamicFunctionHandle* engine_prepare_bytecode(
     fuh = manager.GetHelper(Interpretation::Helper::ThrowSymbolResolutionError);
     manager.Prepare(session, fuh);
     return fuh;
+}
+
+/// Resolves a compiler-emitted method and returns the body to continue into.
+///
+/// Called from `engine_aot_entry` with the call's arguments still in the ABI
+/// registers. Every entry comes here, because machine code calls machine code
+/// only through the engine; resolving again is cheap since the slots are
+/// claimed against zero, so only the first entry does the work.
+extern "C" char const* engine_aot_body_entry(Interpretation::DynamicFunctionHandle* fuh)
+{
+    Engine::Session session(Engine::GetEngineInstance());
+    Resolution::Resolver resolver(session, fuh->methodDef);
+    return Resolution::PrepareAotBody(resolver, fuh->methodDef);
 }
 
 static void* GetAddressOfDirectCallTrampoline(int i)

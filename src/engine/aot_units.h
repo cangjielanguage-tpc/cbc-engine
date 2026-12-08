@@ -21,10 +21,6 @@ struct RegisteredUnit {
     /// The `.cbc` file compiled from the same unit, once associated. Files are
     /// stable after loading, so a pointer is enough.
     Image::CbcFile const* file = nullptr;
-
-    /// Set when the tables below have been, or are being, filled. Filling is
-    /// per unit and runs once; a unit is never entered twice.
-    mutable std::atomic<bool> filling {false};
 };
 
 /// Records a unit. Called from `.init_array`, that is, from inside `dlopen`
@@ -64,13 +60,16 @@ std::vector<Image::Identifier<Image::MethodDefinition>> CollectAotMethods(
 void** FuncSlot(RegisteredUnit const& unit, uint32_t index);
 
 /// `fuh_table[index]`: the same handle that `dataMT` holds for the method.
-/// Filled for the contract, not for the current trampolines.
 void** FuhSlot(RegisteredUnit const& unit, uint32_t index);
 
-/// Reports whether the unit's tables still have to be filled, and marks them
-/// as filling. Filling runs once per unit and only covers that unit: a method
-/// that calls into another unit relies on that unit being filled when its own
-/// first call is resolved.
-bool BeginFill(RegisteredUnit const& unit);
+/// Reports whether `func_table[index]` still has to be filled, and marks it as
+/// filling by publishing the caller's handle into `fuh_table[index]` first.
+///
+/// Both tables live in the unit's `.bss`, so they start zeroed: the slot is
+/// claimed with a compare-exchange against zero, and the caller of a slot
+/// reads `fuh_table[index]`, which stays null until the fill is done. Filling
+/// is per slot, because a machine-code method is resolved on first use and
+/// only the references its own body reaches have to be ready by then.
+bool BeginFill(RegisteredUnit const& unit, uint32_t index, void* fuh);
 } // namespace Aot
 } // namespace Engine

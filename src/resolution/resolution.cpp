@@ -728,49 +728,61 @@ struct ResolverProxy {
         return method;
     }
 
-    /// Writes every slot the machine-code methods of `unit` read.
+    /// Writes the slots one machine-code method reads, and returns its body.
     ///
-    /// A machine-code body runs only after a reference to a method of its unit
-    /// was resolved, so filling at first resolution is early enough: the slots
-    /// are written before the first body that reads them can start. Filling is
-    /// per unit, not per method, because the table is shared by every body of
-    /// the unit, and one body may call another.
-    static void FillAotTables(Resolver& resolver, Image::FileId fileId)
+    /// A method is resolved the first time one of its slots is entered, and its
+    /// body starts right after that, so the slots its own code reaches through
+    /// have to be ready by then. Only those are filled: the numbering is shared
+    /// by the whole unit, but a method that calls into another one relies on
+    /// that callee resolving its own references in turn -- every call goes back
+    /// through the engine, which is what makes this safe.
+    ///
+    /// Slots are claimed against zero, so a method whose slots are already
+    /// filled, or being filled, does not repeat the work.
+    static char const* FillAotMethod(Resolver& resolver, Image::Identifier<Image::MethodDefinition> methodId)
     {
-        auto unit = Aot::FindUnit(fileId);
-        if (unit == nullptr || unit->file == nullptr || !Aot::BeginFill(*unit)) {
-            return;
+        auto& session = resolver.session;
+        auto fileId   = methodId.GetFileId();
+        auto unit     = Aot::FindUnit(fileId);
+        if (unit == nullptr || unit->file == nullptr) {
+            return nullptr;
         }
 
-        auto& fuhs = Interpretation::FunctionHandleManager::Of(resolver.session);
+        auto aot = Decode::Read(session, methodId).GetAotCode();
+        if (!aot.has_value()) {
+            return nullptr;
+        }
 
-        for (auto methodId : Aot::CollectAotMethods(resolver.session, *unit->file)) {
-            auto aot = Decode::Read(resolver.session, methodId).GetAotCode();
-            if (!aot.has_value()) {
+        auto body = Aot::BodyAddress(*unit, aot->defIndex);
+        auto& fuhs = Interpretation::FunctionHandleManager::Of(session);
+
+        for (auto& entry : aot->funcs) {
+            auto target = ResolveAotTarget(resolver, fileId, entry.refIndex);
+            if (!target.has_value()) {
                 continue;
             }
 
-            for (auto& entry : aot->funcs) {
-                auto target = ResolveAotTarget(resolver, fileId, entry.refIndex);
-                if (!target.has_value()) {
-                    continue;
-                }
-                auto fuh = fuhs.AcquireTagged(resolver.session, *target);
-                // TODO: give the unit its own trampolines, so that the slot index
-                // identifies the callee and no process-wide pool is needed.
-                *Aot::FuncSlot(*unit, entry.nativeIndex) = fuhs.GetTrampolineForDirectCall(fuh);
-                *Aot::FuhSlot(*unit, entry.nativeIndex)  = std::visit(
-                    [](auto* handle) -> void* { return &handle->base; }, fuh
-                );
-                LOG_TRACE(
-                    RTSupport::Log::rt,
-                    "aot: unit \"{}\" slot {} -> reference {}",
-                    unit->packageName,
-                    entry.nativeIndex,
-                    entry.refIndex
-                );
+            auto fuh = fuhs.AcquireTagged(session, *target);
+            auto base = std::visit([](auto* handle) -> void* { return &handle->base; }, fuh);
+            if (!Aot::BeginFill(*unit, entry.nativeIndex, base)) {
+                continue;
             }
+
+            // TODO: give the unit its own trampolines, so that the slot index
+            // identifies the callee and no process-wide pool is needed.
+            auto trampoline = fuhs.GetFunctionPtrForDirectCall(fuh);
+            reinterpret_cast<std::atomic<void*>*>(Aot::FuncSlot(*unit, entry.nativeIndex))
+                ->store(trampoline, std::memory_order_release);
+            LOG_TRACE(
+                RTSupport::Log::rt,
+                "aot: unit \"{}\" slot {} -> reference {}",
+                unit->packageName,
+                entry.nativeIndex,
+                entry.refIndex
+            );
         }
+
+        return body;
     }
 
     static std::optional<DirectCall::Content> ResolveAotDirectCall(Resolver& resolver, ResolvedMethodReference& ref)
@@ -797,7 +809,6 @@ struct ResolverProxy {
         };
 
         auto refType = resolver.Wrap(ref.refType);
-        FillAotTables(resolver, ref.identifier.GetFileId());
         return DirectCall::Content { refType, ref.name, std::move(sig), callData };
     }
 
@@ -819,11 +830,27 @@ struct ResolverProxy {
             return std::nullopt;
         }
 
-        FillAotTables(resolver, method.value().GetFileId());
-
         auto defFlags = Decode::Read(resolver, method.value()).GetFlags();
+        auto refType  = resolver.Wrap(ref.refType);
+
+        // A self-AOT method has no bytecode to interpret: its slots are filled
+        // here, at the one point that knows the call site, and the body is
+        // entered directly. Calls the body itself makes go through the
+        // trampolines, so they resolve on their own.
+        if (defFlags.Is(Image::MethodFlag::AOT)) {
+            auto body = FillAotMethod(resolver, method.value());
+            if (body == nullptr) {
+                LOGS_ERROR(log, resolver, "failed to locate machine code of {}", method.value());
+                return std::nullopt;
+            }
+            DirectCall::CallData data = DirectCall::Compiled {
+                .funcPtr   = reinterpret_cast<uintptr_t>(body),
+                .isForeign = false,
+            };
+            return DirectCall::Content { refType, ref.name, std::move(methodSig), data };
+        }
+
         auto fuh = Interpretation::FunctionHandleManager::Of(resolver.session).AcquireTagged(resolver, method.value());
-        auto refType = resolver.Wrap(ref.refType);
         // TODO: simplify
         if (auto* staticFuh = std::get_if<Interpretation::StaticFunctionHandle*>(&fuh)) {
             auto fuh                  = *staticFuh;
@@ -898,6 +925,11 @@ struct ResolverProxy {
         }
     }
 };
+
+char const* PrepareAotBody(Resolver& resolver, Image::Identifier<Image::MethodDefinition> method)
+{
+    return ResolverProxy::FillAotMethod(resolver, method);
+}
 
 std::optional<VirtualCall> Resolver::Query(Index<VirtualCall> id)
 {

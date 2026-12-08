@@ -470,6 +470,8 @@ void* Adapters::IregOnlyC2ICallInstance() { return reinterpret_cast<void*>(&C2IC
 
 void* Adapters::C2ICall(Interpretation::AbiInfo info) { return reinterpret_cast<void*>(&C2ICall); }
 
+void* Adapters::AotEntry() { return reinterpret_cast<void*>(&C2ICall); }
+
 void* Adapters::GetDirectCallTrampoline(Interpretation::FunctionHandle* fuh) { FATAL("Should not reach here."); }
 
 const char* MetaInfo::GetName(TypeInfo ti) { return "<unknown>"; }

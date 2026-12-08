@@ -101,6 +101,7 @@ UNWIND_HINT_PROLOGUE_OFFS 16
 
 .extern engine_unsupported_c2i_static_virtual_call
 .extern engine_prepare_bytecode
+.extern engine_aot_body_entry
 .extern engine_interpretation_loop
 .extern engine_fiber_data_init
 .extern engine_get_exception_handler
@@ -120,6 +121,7 @@ declare_hidden engine_trampolines_direct_start
 declare_hidden engine_all_regs_c2i_call
 declare_hidden engine_iregs_only_c2i_call
 declare_hidden engine_universal_direct_function_handles
+declare_hidden engine_aot_entry
 declare_hidden engine_tls_function
 declare_hidden engine_read_generic
 declare_hidden engine_newobject_function
@@ -234,6 +236,42 @@ CFI_LABEL .L\@fcopy
     cbnz  \list_reg, .L\@fcopy
 CFI_LABEL .L\@fend
 .endm
+
+.balign 16
+// Entry into a compiler-emitted AOT body. The trampoline reaches it through
+// `[x9 + FUNCTION_HANDLE_C2CALL_OFFSET]`, so the handle arrives in x9 with the
+// call's arguments still in the ABI registers.
+//
+// The stub resolves the method and hands back the body address, which is where
+// the call has to continue. Arguments are saved around the C++ call because
+// their number and kinds are those of the callee, not of the stub.
+engine_aot_entry:
+  stp   x29, x30, [sp, #-16]!
+  mov   x29, sp
+  stp   x0, x1, [sp, #-16]!
+  stp   x2, x3, [sp, #-16]!
+  stp   x4, x5, [sp, #-16]!
+  stp   x6, x7, [sp, #-16]!
+  stp   d0, d1, [sp, #-16]!
+  stp   d2, d3, [sp, #-16]!
+  stp   d4, d5, [sp, #-16]!
+  stp   d6, d7, [sp, #-16]!
+
+  mov   x0, x9 // the function handle the trampoline looked up
+  bl    engine_aot_body_entry
+  mov   x9, x0
+
+  ldp   d6, d7, [sp], #16
+  ldp   d4, d5, [sp], #16
+  ldp   d2, d3, [sp], #16
+  ldp   d0, d1, [sp], #16
+  ldp   x6, x7, [sp], #16
+  ldp   x4, x5, [sp], #16
+  ldp   x2, x3, [sp], #16
+  ldp   x0, x1, [sp], #16
+  ldp   x29, x30, [sp], #16
+
+  br    x9 // the body is entered as a plain C ABI callee
 
 .balign 16
 engine_universal_direct_call:

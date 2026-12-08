@@ -15,5 +15,8 @@ struct Adapters {
     static void* TryGetDirectCallTrampoline(Interpretation::FunctionHandle* fuh);
     static void* GetDynCallTrampoline(int fuhIdx, bool sret, bool isStatic = false);
     static void* C2ICall(Interpretation::AbiInfo info);
+    /// Entry into a compiler-emitted AOT body, used as the `c2call` of such a
+    /// method's handle. Resolves the method and continues into the body.
+    static void* AotEntry();
 };
 } // namespace RTSupport

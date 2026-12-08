@@ -69,6 +69,7 @@
 
 .extern engine_unsupported_c2i_static_virtual_call
 .extern engine_prepare_bytecode
+.extern engine_aot_body_entry
 .extern engine_interpretation_loop
 .extern engine_fiber_data_init
 .extern engine_get_exception_handler
@@ -91,6 +92,7 @@ declare_hidden engine_c_abi_adapter
 declare_hidden engine_c_abi_adapter_start
 declare_hidden engine_c_abi_adapter_end
 declare_hidden engine_universal_direct_function_handles
+declare_hidden engine_aot_entry
 declare_hidden engine_tls_function
 declare_hidden engine_read_generic
 declare_hidden engine_throw_out_of_interpreter
@@ -225,6 +227,46 @@ engine_newobject_pinned_function:
     jne   .L\@fcopy
 .L\@fend:
 .endm
+
+.balign 16
+// Entry into a compiler-emitted AOT body. The trampoline reaches it through
+// `[fuh + FUNCTION_HANDLE_C2CALL_OFFSET]` and leaves the handle in rax, with the
+// call's arguments still in the ABI registers.
+//
+// The stub resolves the method and hands back the body address, which is where
+// the call has to continue. Arguments are saved around the C++ call because
+// their number and kinds are those of the callee, not of the stub.
+engine_aot_entry:
+  push  rbp
+  mov   rbp, rsp
+  push_lst rdi, rsi, rdx, rcx, r8, r9
+  sub   rsp, 0x40
+  movsd qword PTR [rsp + 0x00], xmm0
+  movsd qword PTR [rsp + 0x08], xmm1
+  movsd qword PTR [rsp + 0x10], xmm2
+  movsd qword PTR [rsp + 0x18], xmm3
+  movsd qword PTR [rsp + 0x20], xmm4
+  movsd qword PTR [rsp + 0x28], xmm5
+  movsd qword PTR [rsp + 0x30], xmm6
+  movsd qword PTR [rsp + 0x38], xmm7
+
+  mov   rdi, rax
+  call  engine_aot_body_entry
+  mov   r11, rax
+
+  movsd xmm0, qword PTR [rsp + 0x00]
+  movsd xmm1, qword PTR [rsp + 0x08]
+  movsd xmm2, qword PTR [rsp + 0x10]
+  movsd xmm3, qword PTR [rsp + 0x18]
+  movsd xmm4, qword PTR [rsp + 0x20]
+  movsd xmm5, qword PTR [rsp + 0x28]
+  movsd xmm6, qword PTR [rsp + 0x30]
+  movsd xmm7, qword PTR [rsp + 0x38]
+  add   rsp, 0x40
+  pop_lst r9, r8, rcx, rdx, rsi, rdi
+
+  pop   rbp
+  jmp   r11 // the body is entered as a plain C ABI callee
 
 .balign 16
 engine_universal_direct_call:

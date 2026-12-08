@@ -133,12 +133,6 @@ public:
     // This function returns trampoline that is needed for direct call, usually for main method.
     void* GetFunctionPtrForDirectCall(TaggedFunctionHandle fuh);
 
-    // Same as `GetFunctionPtrForDirectCall`, but always returns a trampoline:
-    // even a target that has a fixed address of its own is entered through the
-    // engine. Used when filling the call tables of a compiler-emitted unit, so
-    // that calls between machine-code methods also go back through the engine.
-    void* GetTrampolineForDirectCall(TaggedFunctionHandle fuh);
-
 private:
     class Impl;
     friend class Impl;
