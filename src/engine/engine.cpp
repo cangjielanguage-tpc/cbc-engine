@@ -13,12 +13,14 @@
 #include "utils/assertion.h"
 #include "utils/heap.h"
 #include "utils/options.h"
+#include "utils/sharedobj.h"
 #include "utils/vector.h"
 #include <cstdint>
 #include <cstring>
 #include <memory>
 #include <optional>
 #include <string_view>
+#include <unordered_set>
 
 namespace Engine {
 
@@ -34,8 +36,8 @@ public:
     Impl(
         Utils::Vector<CbcFile>&& files,
         Utils::Vector<std::unique_ptr<IO::RandomAccessFile>>&& rafs,
-        Utils::Vector<class Dependencies>&& deps,
-        Utils::Vector<class Dependencies>&& foreignLibs
+        class Dependencies&& deps,
+        class Dependencies&& foreignLibs
     )
         : files(std::move(files)),
           rafs(std::move(rafs)),
@@ -56,8 +58,8 @@ public:
     TermManager termManager;
     StaticsManager staticsManager;
     std::unique_ptr<TypeInfoManager> typeInfoManager;
-    Utils::Vector<class Dependencies> dependencies;
-    Utils::Vector<class Dependencies> foreignLibs;
+    class Dependencies dependencies;
+    class Dependencies foreignLibs;
 };
 
 class Loader::Impl {
@@ -221,46 +223,35 @@ static std::string UpdateSharedObjName(std::string_view name)
 
 // TODO: shared object opening would be removed together with
 //       cbc_deps/aot_deps entries in `.cbc` (see TryReadCbcFile).
-static Utils::Vector<Dependencies> ReadDependencies(
+static Dependencies ReadDependencies(
     Loader::Impl* loader,
     std::optional<Offset<String>> (CbcFile::*offsetOf)() const,
-    Utils::Vector<std::shared_ptr<Utils::SharedObject>>& base
+    Utils::Vector<Utils::SharedObject>& base
 )
 {
     static constexpr char delim = ':';
-    Utils::Vector<std::shared_ptr<Utils::SharedObject>> objects;
-
-    auto addObject = [&objects](std::string_view name) {
-        auto soName = UpdateSharedObjName(name);
-        // Avoid duplicate dlopen calls
-        for (auto& obj : objects) {
-            if (soName.compare(obj->Name()) == 0) {
-                return obj;
-            }
-        }
-        auto ptr = std::make_shared<Utils::SharedObject>(Utils::SharedObject::Open(std::move(soName)));
-        objects.EmplaceBack(ptr);
-        return ptr;
-    };
-
+    std::unordered_set<std::string_view> names;
+    Utils::Vector<Utils::SharedObject> objects;
     Utils::Vector<char> nameBuffer;
+
+    auto addObject = [&](std::string_view name) {
+        if (names.find(name) != names.end()) {
+            return;
+        }
+        auto obj = Utils::SharedObject::Open(name);
+        if (obj.IsOpened()) {
+            objects.EmplaceBack(std::move(obj));
+        }
+    };
 
     ASSERT(loader->files.Size() == loader->rafs.Size());
     auto sz = loader->files.Size();
-    Utils::Vector<Dependencies> allDeps;
-    allDeps.Reserve(sz);
 
     for (size_t i = 0; i < sz; i++) {
         auto raf   = loader->rafs[i].get();
         auto& file = loader->files[i];
 
         auto deps = (file.*offsetOf)();
-
-        auto ptrs = base;
-        if (!deps) {
-            allDeps.EmplaceBack(std::move(ptrs), loader->resolverCtx, loader->resolverFn);
-            continue;
-        }
 
         IO::StreamFileReader reader(raf, *deps + POOL_OFFSET_ADJUSTMENT);
 
@@ -272,19 +263,15 @@ static Utils::Vector<Dependencies> ReadDependencies(
         std::string_view depsStr(nameBuffer.Data(), size);
         while (!depsStr.empty()) {
             auto pos = depsStr.find(delim);
+            addObject(depsStr.substr(0, pos));
             if (pos == std::string_view::npos) {
-                ptrs.EmplaceBack(addObject(depsStr));
                 break;
-            } else {
-                auto token = depsStr.substr(0, pos);
-                ptrs.EmplaceBack(addObject(token));
-                depsStr = depsStr.substr(pos + 1);
             }
+            depsStr = depsStr.substr(pos + 1);
         }
-        allDeps.EmplaceBack(std::move(ptrs), loader->resolverCtx, loader->resolverFn);
     }
 
-    return allDeps;
+    return Dependencies(std::move(objects), loader->resolverCtx, loader->resolverFn);
 }
 
 bool cbc_only = false;
@@ -299,21 +286,20 @@ OPTIONS_CONSTRUCTOR void Init() { Options::AddTable(&g_tables, &optTable); }
 
 Engine& Loader::Build()
 {
-    Utils::Vector<Dependencies> deps;
-    Utils::Vector<Dependencies> foreignLibs;
+    Dependencies deps;
+    Dependencies foreignLibs;
 
     if (!cbc_only) {
-        Utils::Vector<std::shared_ptr<Utils::SharedObject>> aotBase;
-        Utils::Vector<std::shared_ptr<Utils::SharedObject>> foreignBase;
+        // FIXME: remove aot/foreign libs handling entirely with .cbc format changes.
+        Utils::Vector<Utils::SharedObject> aotBase;
+        Utils::Vector<Utils::SharedObject> foreignBase;
 
         // FIXME: Do not inject `executable` as dependency unconditionally.
         //        Use special name for such dependencies as `aot deps` field in cbc file.
-        auto executable = std::make_shared<Utils::SharedObject>(Utils::SharedObject::OpenCurrentExecutable());
-        aotBase.EmplaceBack(executable);
+        aotBase.EmplaceBack(Utils::SharedObject::OpenCurrentExecutable());
 
-        auto libc = std::make_shared<Utils::SharedObject>(Utils::SharedObject::OpenLibc());
-        foreignBase.EmplaceBack(libc);
-        foreignBase.EmplaceBack(executable);
+        foreignBase.EmplaceBack(Utils::SharedObject::OpenLibc());
+        foreignBase.EmplaceBack(Utils::SharedObject::OpenCurrentExecutable());
 
         deps        = ReadDependencies(loader.get(), &CbcFile::AotDependencies, aotBase);
         foreignLibs = ReadDependencies(loader.get(), &CbcFile::ForeignLibs, foreignBase);
@@ -365,9 +351,9 @@ std::optional<Identifier<Image::TypeDefinition>> Engine::FindType(Session& sessi
 
 Utils::Span<Image::CbcFile const> Engine::Files() const { return impl->files; }
 
-Utils::Span<Dependencies const> Engine::ForeignLibs() const { return impl->foreignLibs; }
+Dependencies const& Engine::ForeignLibs() const { return impl->foreignLibs; }
 
-Utils::Span<Dependencies const> Engine::Dependencies() const { return impl->dependencies; }
+Dependencies const& Engine::Dependencies() const { return impl->dependencies; }
 
 std::optional<Identifier<MethodDefinition>> Engine::FindMethodInType(
     Session& session, Identifier<TypeDefinition> typeId, std::string_view methodName

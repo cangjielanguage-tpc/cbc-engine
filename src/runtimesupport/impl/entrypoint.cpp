@@ -193,7 +193,7 @@ static void PerformPatching()
             };
 
             // Set patched flag
-            auto& deps = engine.Dependencies().At(file.Id());
+            auto& deps = engine.Dependencies();
             auto flag  = deps.FindSymbol(patchFlagName);
             if (flag == nullptr) {
                 LOG_ERROR(RTSupport::Log::rt, "patching flag field not found {}", patchFlagName);

@@ -178,7 +178,7 @@ struct ResolverProxy {
         auto fieldType   = resolver.Wrap(ref.fieldType);
         auto data        = Decode::GetAotData<Image::StaticFieldAotData>(resolver, ref.ident);
         auto linkageName = Decode::Read(resolver, data.linkangeName);
-        auto location    = resolver.session.GetEngine().Dependencies().At(fileId).FindSymbol(linkageName);
+        auto location    = resolver.session.GetEngine().Dependencies().FindSymbol(linkageName);
         if (!location) {
             log.Log(Logging::Level::FATAL, [linkageName](Stream::Output& stream) {
                 stream << "not found location of static field: " << linkageName << Stream::endl;
@@ -675,7 +675,7 @@ struct ResolverProxy {
         auto data   = Decode::GetAotData<Image::DirectCallAotData>(resolver, ref.identifier);
 
         auto linkageName = Decode::Read(resolver, data.linkangeName);
-        auto funcPtr     = resolver.session.GetEngine().Dependencies().At(fileId).FindSymbol(linkageName);
+        auto funcPtr     = resolver.session.GetEngine().Dependencies().FindSymbol(linkageName);
 
         if (!funcPtr) {
             log.Log(Logging::Level::FATAL, [linkageName](Stream::Output& stream) {

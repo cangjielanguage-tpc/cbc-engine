@@ -838,14 +838,7 @@ char const* GetAotTypeName(Engine::Session& session, Engine::Term term)
 static void* FindTypeSymbol(Engine::Session& session, char const* typeName, char const* suffix)
 {
     auto typeInfoName = std::string(typeName) + std::string(suffix);
-    for (auto& fileDeps : session.GetEngine().Dependencies()) {
-        auto sym = fileDeps.FindSymbol(typeInfoName.c_str());
-        if (sym != nullptr) {
-            return sym;
-        }
-    }
-
-    return nullptr;
+    return session.GetEngine().Dependencies().FindSymbol(typeInfoName.c_str());
 }
 
 /// Find typeinfos of subterms with `nulls` on place of subterms that are not found.
