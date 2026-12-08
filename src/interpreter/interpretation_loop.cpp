@@ -177,14 +177,14 @@ Interpretation::Thunk engine_interpretation_loop(
 #if defined(INT_SYMS) && defined(__APPLE__)
     #define LABEL_SYMBOL_IMPL(symbol_name)                                                                             \
     symbol_name:                                                                                                       \
-        __asm__ volatile(".globl _" #symbol_name "\n"                                                                  \
-                         "_" #symbol_name ":\n" ::                                                                     \
+        __asm__ volatile(".globl _engine_" #symbol_name "\n"                                                                  \
+                         "_engine_" #symbol_name ":\n" ::                                                                     \
                              :);
 #elif defined(INT_SYMS)
     #define LABEL_SYMBOL_IMPL(symbol_name)                                                                             \
     symbol_name:                                                                                                       \
-        __asm__ volatile(".globl " #symbol_name "\n"                                                                   \
-                         ".type " #symbol_name ", @function\n" #symbol_name ":\n" ::                                   \
+        __asm__ volatile(".globl engine_" #symbol_name "\n"                                                                   \
+                         ".type engine_" #symbol_name ", @function\n" "engine_" #symbol_name ":\n" ::                                   \
                              :);
 #else
     #define LABEL_SYMBOL_IMPL(symbol_name)                                                                             \

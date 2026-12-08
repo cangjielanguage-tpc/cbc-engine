@@ -2,6 +2,7 @@
 from pathlib import Path
 import argparse
 import os
+import shlex
 import shutil
 import subprocess
 import multiprocessing
@@ -116,16 +117,17 @@ class CmakeOptions:
     def toolchain_options(self) -> list[str]:
         args = self.args
         if args.target_os == "android":
-            android_ndk_home = os.environ.get("ANDROID_NDK_HOME")
+            android_ndk_home = args.android_ndk or os.environ.get("ANDROID_NDK_HOME")
             if android_ndk_home is None:
-                return fail(f"ANDROID_NDK_HOME must be set for {target_name(args.target_os, args.target_arch)} builds")
-            toolchain_path = Path(android_ndk_home) / "build/cmake/android.toolchain.cmake"
+                return fail(f"Set ANDROID_NDK_HOME or --android-ndk for {target_name(args.target_os, args.target_arch)} builds")
+            toolchain_path = Path(android_ndk_home).expanduser().resolve() / "build/cmake/android.toolchain.cmake"
             if not toolchain_path.is_file():
                 fail(f"Android NDK toolchain file does not exist: {toolchain_path}")
             return [
-                f"-DCMAKE_TOOLCHAIN_FILE={toolchain_path}",
+                f"-DCMAKE_TOOLCHAIN_FILE={shlex.quote(str(toolchain_path))}",
                 f"-DANDROID_PLATFORM={ANDROID_PLATFORM}",
                 f"-DANDROID_ABI={ANDROID_ABI}",
+                f"-DANDROID_STL={args.android_stl}",
             ]
         elif args.target_os in ["ios", "ios-sim", "macos"]:
             if detect_host_os() != "macos":
@@ -153,6 +155,7 @@ class CmakeOptions:
         return [
             f"-DBUILD_TESTING={build_testing}",
             f"-DINT_SYMS={build_int_syms}",
+            f"-DCBC_ENGINE_STRIP={'ON' if getattr(self.args, 'strip', False) else 'OFF'}",
             f"-DSTATIC_HELPER={build_static_helper}",
             f"-DENABLE_SANITIZERS={build_sanitizers}",
             f"-DENABLE_COVERAGE={build_coverage}",
@@ -242,6 +245,11 @@ def build(args, project_dir: Path, build_dir: Path, generate_coverage_report=Tru
 
     print(f"--- Building with {args.jobs} jobs ---")
     run_command(make_cmd, cwd=build_dir)
+
+    if getattr(args, "strip", False):
+        for name in (cbcengine_lib_name(args.target_os), "libcbcengine.a"):
+            artifact = build_dir / name
+            print(f"Package library: {artifact} ({artifact.stat().st_size:,} bytes)")
 
     if args.run_tests:
         print("------------------------------------------------")
@@ -460,6 +468,9 @@ def main():
                                choices=TARGET_ARCHES,
                                default=host_arch,
                                help=f"Target architecture (default: {host_arch})")
+    common_parser.add_argument("--android-ndk", metavar="PATH", help="Android NDK path (overrides ANDROID_NDK_HOME)")
+    common_parser.add_argument("--android-stl", choices=["c++_static", "c++_shared"], default="c++_static",
+                               help="Android libc++ linkage (default: c++_static)")
     common_parser.add_argument("-j", "--jobs",
                                type=int,
                                default=multiprocessing.cpu_count(),
@@ -481,6 +492,8 @@ def main():
                               default="TRACE", help="Maximum compiled logging level (default: TRACE)")
     build_parser.add_argument("--no-isa-formatting", action="store_true",
                               help="Omit ISA disassembly and runtime instruction formatting")
+    build_parser.add_argument("--strip", action="store_true",
+                              help="Build stripped ELF shared and static engine libraries")
     build_parser.add_argument("--run-tests",
                               action="store_true",
                               help="Run CTest after successful build")

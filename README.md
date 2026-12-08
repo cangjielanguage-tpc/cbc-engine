@@ -68,12 +68,13 @@ executable.
 ## Lean build
 
 ```bash
-python3 build.py build --build-type=release --log-level=WARN --no-isa-formatting
+python3 build.py build --build-type=release --log-level=WARN --no-isa-formatting --strip
 ```
 
 - `--build-type=release`: enable release optimizations and disable debug assertions.
 - `--log-level=WARN`: retain warning, error, and fatal logs; compile out info, debug, and trace logs.
 - `--no-isa-formatting`: omit bytecode disassembly and runtime instruction formatting from the engine.
+- `--strip`: build an ELF shared library without debug info or a full symbol table, plus a static archive for linking.
 
 ## How to run tests
 
