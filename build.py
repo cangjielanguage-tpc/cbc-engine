@@ -161,6 +161,7 @@ class CmakeOptions:
             f"-DENABLE_COVERAGE={build_coverage}",
             f"-DCOMPILER_WARNINGS={build_compiler_warnings}",
             f"-DCBC_ENGINE_LOG_LEVEL={getattr(self.args, 'log_level', 'TRACE')}",
+            f"-DCBC_ENGINE_OPTIMIZE_SIZE={'ON' if getattr(self.args, 'optimize_size', False) else 'OFF'}",
             f"-DCBC_ENGINE_ENABLE_ISA_FORMATTING={'OFF' if getattr(self.args, 'no_isa_formatting', False) else 'ON'}",
         ]
 
@@ -490,6 +491,8 @@ def main():
                               help="Build configuration (default: debug)")
     build_parser.add_argument("--log-level", choices=["OFF", "FATAL", "ERROR", "WARN", "INFO", "DEBUG", "TRACE"],
                               default="TRACE", help="Maximum compiled logging level (default: TRACE)")
+    build_parser.add_argument("--optimize-size", action="store_true",
+                              help="Compile Release C++ sources except the interpreter loop with -Os")
     build_parser.add_argument("--no-isa-formatting", action="store_true",
                               help="Omit ISA disassembly and runtime instruction formatting")
     build_parser.add_argument("--strip", action="store_true",

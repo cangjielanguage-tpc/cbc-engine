@@ -75,6 +75,7 @@ python3 build.py build --build-type=release --log-level=WARN --no-isa-formatting
 - `--log-level=WARN`: retain warning, error, and fatal logs; compile out info, debug, and trace logs.
 - `--no-isa-formatting`: omit bytecode disassembly and runtime instruction formatting from the engine.
 - `--strip`: build an ELF shared library without debug info or a full symbol table, plus a static archive for linking.
+- `--optimize-size`: use `-Os` for Release C++ sources except `interpretation_loop.cpp`, which retains `-O2`; default is `-O2` everywhere.
 
 ## How to run tests
 
