@@ -652,7 +652,6 @@ public:
         std::optional<Identifier<String>> sourceFullName = std::nullopt;
         std::optional<Identifier<String>> linkageName    = std::nullopt;
 
-        /// The method's body is machine code in the object file corresponding to CBC.
         std::optional<AotCode> aotCode = std::nullopt;
     };
 
