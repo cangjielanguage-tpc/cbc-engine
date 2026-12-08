@@ -45,10 +45,7 @@ struct FLManager : public FieldLayoutManager {
 
     std::optional<FieldLayout> GetLayout(Term term) override
     {
-        Log::fields.Log(Logging::Level::INFO, [&](Stream::Output& out_) {
-            Stream::ResolvingOutput out(session, out_);
-            out << "requested field layout for " << term << Stream::endl;
-        });
+        LOGS_INFO(Log::fields, session, "requested field layout for {}", term);
 
         if (term.GetKind() == TermKind::BOX) {
             term = term.Subterm(0);
@@ -330,10 +327,7 @@ private:
 
     std::optional<FieldLayout> BuildLayout(Term term)
     {
-        Log::fields.Log(Logging::Level::INFO, [&](Stream::Output& out_) {
-            Stream::ResolvingOutput out(session, out_);
-            out << "starting to build layout for " << term << Stream::endl;
-        });
+        LOGS_INFO(Log::fields, session, "starting to build layout for {}", term);
 
         auto kind = term.GetKind();
 
@@ -441,14 +435,11 @@ private:
             FATAL("Unreachable");
         }
 
-        Log::fields.Log(Logging::Level::DEBUG, [&](Stream::Output& out_) {
-            Stream::ResolvingOutput out(session, out_);
-            if (layout.has_value()) {
-                out << term << " " << *layout << Stream::endl;
-            } else {
-                out << "failed to build layout for " << term << Stream::endl;
-            }
-        });
+        if (layout.has_value()) {
+            LOGS_DEBUG(Log::fields, session, "{} {}", term, *layout);
+        } else {
+            LOGS_DEBUG(Log::fields, session, "failed to build layout for {}", term);
+        }
         return layout;
     }
 

@@ -22,7 +22,7 @@ set(TEST_AUTOGEN_DIR "${CMAKE_CURRENT_SOURCE_DIR}/auto-generated")
 
 add_executable(cbc_test "${TEST_SOURCES}")
 
-target_link_libraries(cbc_test PRIVATE cbc_lib GTest::gtest_main ${CMAKE_DL_LIBS})
+target_link_libraries(cbc_test PRIVATE cbc_test_lib GTest::gtest_main ${CMAKE_DL_LIBS})
 target_compile_definitions(
   cbc_test PRIVATE TEST_RESOURCE_DIR="${TEST_RESOURCE_DIR}" TEST_AUTOGEN_DIR="${TEST_AUTOGEN_DIR}"
 )

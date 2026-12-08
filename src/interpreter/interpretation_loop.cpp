@@ -139,16 +139,9 @@ Interpretation::Thunk engine_interpretation_loop(
 #define NEXT_COND(successful) goto* MAIN_TABLE[(successful) ? reader.PeekOpcode() : 0]
     Interpretation::Interpreter interpreter(ectype, frame, handle, literals);
     Decoder::ByteReader reader = reader0;
-#ifdef NDEBUG
-    #define JUMP                                                                                                       \
-        reader.Advance(delta);                                                                                         \
-        NEXT;
-#else
-    #define JUMP                                                                                                       \
-        reader.Advance(delta);                                                                                         \
-        pos = reader.Cursor();                                                                                         \
-        NEXT;
-#endif
+#define JUMP                                                                                                           \
+    reader.Advance(delta);                                                                                             \
+    NEXT;
 
 #define NEXT_OR_THROW(successful, type)                                                                                \
     do {                                                                                                               \
@@ -182,45 +175,40 @@ Interpretation::Thunk engine_interpretation_loop(
     } while (0)
 
 #if defined(INT_SYMS) && defined(__APPLE__)
-    #define LABEL(symbol_name)                                                                                         \
+    #define LABEL_SYMBOL_IMPL(symbol_name)                                                                             \
     symbol_name:                                                                                                       \
-        __asm__ volatile(".globl _" #symbol_name "\n"                                                                  \
-                         "_" #symbol_name ":\n" ::                                                                     \
+        __asm__ volatile(".globl _engine_" #symbol_name "\n"                                                                  \
+                         "_engine_" #symbol_name ":\n" ::                                                                     \
                              :);
 #elif defined(INT_SYMS)
-    #define LABEL(symbol_name)                                                                                         \
+    #define LABEL_SYMBOL_IMPL(symbol_name)                                                                             \
     symbol_name:                                                                                                       \
-        __asm__ volatile(".globl " #symbol_name "\n"                                                                   \
-                         ".type " #symbol_name ", @function\n" #symbol_name ":\n" ::                                   \
+        __asm__ volatile(".globl engine_" #symbol_name "\n"                                                                   \
+                         ".type engine_" #symbol_name ", @function\n" "engine_" #symbol_name ":\n" ::                                   \
                              :);
 #else
-    #define LABEL(symbol_name)                                                                                         \
+    #define LABEL_SYMBOL_IMPL(symbol_name)                                                                             \
     symbol_name:
 #endif
+
+#define LABEL(symbol_name)                                                                                             \
+    LABEL_SYMBOL_IMPL(symbol_name)                                                                                     \
+    LOG_INSTR;
 
 #define CBC_RT_LABEL(opc, encoding, fmt) &&opc,
     static void* MAIN_TABLE[] = { CBC_RT_OPCODES(CBC_RT_LABEL) };
 
-#ifdef NDEBUG
-    // Fake use keeps decode-only locals (e.g. `args`) from tripping -Wunused-variable.
-    #define LOG_INSTR (void)args;
+#if defined(NDEBUG) || !CBC_ENGINE_ENABLE_ISA_FORMATTING || CBC_ENGINE_LOG_LEVEL < 6
+    #define LOG_INSTR
     #define SET_LABEL(instr_name) (void)(instr_name)
     #define DEBUG_INFO(instr_name) LABEL_SYMBOL(instr_name)
 #else
-    // Logging format is
-    // [int] (stack depth) < (bc pos): instruction
     #define LOG_INSTR                                                                                                  \
-        if (ectype->funcCtr > Log::skipThreshold) {                                                                    \
-            Log::interpretation.Log(Logging::TRACE, [&](Stream::Output& logger) {                                      \
-                logger.PrintFmt("#0x%lx < 0x%03lx: ", frame.start, pos - start);                                       \
-                pos = reader.Cursor();                                                                                 \
-                Cbc::RT::Log(literals, logger, args);                                                                  \
-            });                                                                                                        \
-        };
+        LOG_TRACE(Log::interpretation, [&](Stream::Output& logger) {                                                   \
+            Cbc::RT::Log(literals, logger, reader.Cursor(), start, ectype->funcCtr);                                   \
+        });
     // TODO: add ectype ptr as ID of thread.
-    auto start   = reader.Start();
-    auto pos     = reader.Cursor();
-    auto& logger = Log::interpretation.Stream(Logging::Level::TRACE);
+    auto start = reader.Start();
     __attribute__((used)) static volatile const char* label;
 #endif
 
@@ -240,78 +228,65 @@ LABEL(LOG) {
     NEXT;
 }
 LABEL(RET) {
-    auto args = B1::Decode(reader);
-    LOG_INSTR;
+    B1::Decode(reader);
     return {};
 }
 LABEL(NOP) {
-    auto args = B1::Decode(reader);
-    LOG_INSTR;
+    B1::Decode(reader);
     NEXT;
 }
 LABEL(STK_PARAM) {
     auto args = RT::StackParam::Decode(reader);
-    LOG_INSTR;
     MemoryLocation(frameBot, args.dst).StorePrim(args.stk, args.src, ectype);
     NEXT;
 }
 LABEL(STK_PARAM_F) {
     auto args = RT::StackParamF::Decode(reader);
-    LOG_INSTR;
     MemoryLocation(frameBot, args.dst).StorePrim(args.stk, args.src, ectype);
     NEXT;
 }
 LABEL(STK_PARAM_S16) {
     auto args = RT::StackParamS16::Decode(reader);
-    LOG_INSTR;
     MemoryLocation(frameBot, args.dst).Copy(args.stk, MemoryLocation(frame.start, args.src));
     NEXT;
 }
 LABEL(STK_PARAM_S32) {
     auto args = RT::StackParamS32::Decode(reader);
-    LOG_INSTR;
     MemoryLocation(frameBot, args.dst).Copy(args.stk, MemoryLocation(frame.start, args.src));
     NEXT;
 }
 LABEL(LEA_STACK_PARAM) {
     auto args = RT::LeaStackParam::Decode(reader);
-    LOG_INSTR;
     interpreter.MovI(args.dst, frameBot + args.offset);
     NEXT;
 }
 LABEL(MOV) {
     auto args = B2rr::Decode(reader);
-    LOG_INSTR;
     interpreter.Mov(args.rr.x.IR(), args.rr.y.IR());
     NEXT;
 }
 LABEL(MOVI) {
     auto args = B2xr::Decode(reader);
-    LOG_INSTR;
     interpreter.MovI(args.xr.r.IR(), MathUtils::SignExtend(static_cast<uint64_t>(args.xr.imm), 4));
     NEXT;
 }
 LABEL(FMOV) {
     auto args = B2rr::Decode(reader);
-    LOG_INSTR;
     interpreter.Mov(args.rr.x.FR(), args.rr.y.FR());
     NEXT;
 }
 LABEL(MOVI2F) {
     auto args = B2rr::Decode(reader);
-    LOG_INSTR;
     interpreter.Mov(args.rr.x.FR(), args.rr.y.IR());
     NEXT;
 }
 LABEL(MOVF2I) {
     auto args = B2rr::Decode(reader);
-    LOG_INSTR;
     interpreter.Mov(args.rr.x.IR(), args.rr.y.FR());
     NEXT;
 }
 LABEL(GC_POINT) {
-    auto args = B1::Decode(reader);
-    LOG_INSTR;
+    B1::Decode(reader);
     bool is_sp = RTSupport::Execution::IsPendingSafePoint();
     if (!is_sp) {
         NEXT;
@@ -323,25 +298,21 @@ LABEL(GC_POINT) {
 }
 LABEL(FMOVI16) {
     auto args = B4xri16::Decode(reader);
-    LOG_INSTR;
     interpreter.MovI(args.xr.r.FR(), args.imm16.fimm);
     NEXT;
 }
 LABEL(FMOVI32) {
     auto args = B6xri32::Decode(reader);
-    LOG_INSTR;
     interpreter.MovI(args.xr.r.FR(), args.imm32.fimm);
     NEXT;
 }
 LABEL(FMOVI64) {
     auto args = B10xri64::Decode(reader);
-    LOG_INSTR;
     interpreter.MovI(args.xr.r.FR(), args.imm64.dimm);
     NEXT;
 }
 LABEL(BCC16I) {
     auto args = B4xi12rr::Decode(reader);
-    LOG_INSTR;
     int64_t delta = interpreter.template Bcc<ImmKind::VALUE, Width::W16>(
         args.xi12.imm4.CC(), args.rr.x.FR(), args.rr.y.FR(), args.xi12.imm12
     );
@@ -349,7 +320,6 @@ LABEL(BCC16I) {
 }
 LABEL(BCC32I) {
     auto args = B4xi12rr::Decode(reader);
-    LOG_INSTR;
     int64_t delta = interpreter.template Bcc<ImmKind::VALUE, Width::W32>(
         args.xi12.imm4.CC(), args.rr.x, args.rr.y, args.xi12.imm12
     );
@@ -357,7 +327,6 @@ LABEL(BCC32I) {
 }
 LABEL(BCC16L) {
     auto args = B4xi12rr::Decode(reader);
-    LOG_INSTR;
     int64_t delta = interpreter.template Bcc<ImmKind::LITERAL, Width::W16>(
         args.xi12.imm4.CC(), args.rr.x.FR(), args.rr.y.FR(), args.xi12.imm12
     );
@@ -365,7 +334,6 @@ LABEL(BCC16L) {
 }
 LABEL(BCC32L) {
     auto args = B4xi12rr::Decode(reader);
-    LOG_INSTR;
     int64_t delta = interpreter.template Bcc<ImmKind::LITERAL, Width::W32>(
         args.xi12.imm4.CC(), args.rr.x, args.rr.y, args.xi12.imm12
     );
@@ -373,7 +341,6 @@ LABEL(BCC32L) {
 }
 LABEL(BCC64I) {
     auto args = B4xi12rr::Decode(reader);
-    LOG_INSTR;
     int64_t delta = interpreter.template Bcc<ImmKind::VALUE, Width::W64>(
         args.xi12.imm4.CC(), args.rr.x, args.rr.y, args.xi12.imm12
     );
@@ -381,7 +348,6 @@ LABEL(BCC64I) {
 }
 LABEL(BCC64L) {
     auto args = B4xi12rr::Decode(reader);
-    LOG_INSTR;
     int64_t delta = interpreter.template Bcc<ImmKind::LITERAL, Width::W64>(
         args.xi12.imm4.CC(), args.rr.x, args.rr.y, args.xi12.imm12
     );
@@ -389,7 +355,6 @@ LABEL(BCC64L) {
 }
 LABEL(BCCI32I) {
     auto args = B5xi12ri12::Decode(reader);
-    LOG_INSTR;
     int64_t delta = interpreter.template BccImm<ImmKind::VALUE, ImmKind::VALUE, Width::W32>(
         args.xi12.imm4.CC(), args.ri12.r.IR(), args.ri12.imm12, args.xi12.imm12
     );
@@ -397,7 +362,6 @@ LABEL(BCCI32I) {
 }
 LABEL(BCCI64I) {
     auto args = B5xi12ri12::Decode(reader);
-    LOG_INSTR;
     int64_t delta = interpreter.template BccImm<ImmKind::VALUE, ImmKind::VALUE, Width::W64>(
         args.xi12.imm4.CC(), args.ri12.r.IR(), args.ri12.imm12, args.xi12.imm12
     );
@@ -405,7 +369,6 @@ LABEL(BCCI64I) {
 }
 LABEL(BCCI32L) {
     auto args = B5xi12ri12::Decode(reader);
-    LOG_INSTR;
     int64_t delta = interpreter.template BccImm<ImmKind::VALUE, ImmKind::LITERAL, Width::W32>(
         args.xi12.imm4.CC(), args.ri12.r.IR(), args.ri12.imm12, args.xi12.imm12
     );
@@ -413,7 +376,6 @@ LABEL(BCCI32L) {
 }
 LABEL(BCCI64L) {
     auto args = B5xi12ri12::Decode(reader);
-    LOG_INSTR;
     int64_t delta = interpreter.template BccImm<ImmKind::VALUE, ImmKind::LITERAL, Width::W64>(
         args.xi12.imm4.CC(), args.ri12.r.IR(), args.ri12.imm12, args.xi12.imm12
     );
@@ -421,7 +383,6 @@ LABEL(BCCI64L) {
 }
 LABEL(BCCL32I) {
     auto args = B5xi12ri12::Decode(reader);
-    LOG_INSTR;
     int64_t delta = interpreter.template BccImm<ImmKind::LITERAL, ImmKind::VALUE, Width::W32>(
         args.xi12.imm4.CC(), args.ri12.r.IR(), args.ri12.imm12, args.xi12.imm12
     );
@@ -429,7 +390,6 @@ LABEL(BCCL32I) {
 }
 LABEL(BCCL64I) {
     auto args = B5xi12ri12::Decode(reader);
-    LOG_INSTR;
     int64_t delta = interpreter.template BccImm<ImmKind::LITERAL, ImmKind::VALUE, Width::W64>(
         args.xi12.imm4.CC(), args.ri12.r.IR(), args.ri12.imm12, args.xi12.imm12
     );
@@ -437,7 +397,6 @@ LABEL(BCCL64I) {
 }
 LABEL(BCCL32L) {
     auto args = B5xi12ri12::Decode(reader);
-    LOG_INSTR;
     int64_t delta = interpreter.template BccImm<ImmKind::LITERAL, ImmKind::LITERAL, Width::W32>(
         args.xi12.imm4.CC(), args.ri12.r.IR(), args.ri12.imm12, args.xi12.imm12
     );
@@ -445,7 +404,6 @@ LABEL(BCCL32L) {
 }
 LABEL(BCCL64L) {
     auto args = B5xi12ri12::Decode(reader);
-    LOG_INSTR;
     int64_t delta = interpreter.template BccImm<ImmKind::LITERAL, ImmKind::LITERAL, Width::W64>(
         args.xi12.imm4.CC(), args.ri12.r.IR(), args.ri12.imm12, args.xi12.imm12
     );
@@ -453,7 +411,6 @@ LABEL(BCCL64L) {
 }
 LABEL(BRANCH_IS_REF) {
     auto args = B3xi12::Decode(reader);
-    LOG_INSTR;
     auto tiReg    = IReg::From(args.xi12.imm4);
     auto ti       = TypeInfo(ectype->GetPrimitive(tiReg).u64);
     int64_t delta = 0;
@@ -465,27 +422,23 @@ LABEL(BRANCH_IS_REF) {
 }
 LABEL(JMP32) {
     auto args = B5i32::Decode(reader);
-    LOG_INSTR;
     int64_t delta = interpreter.Jmp(args.imm32.imm);
     JUMP;
 }
 LABEL(BIN32) {
     auto args = B3xrrr::Decode(reader);
-    LOG_INSTR;
     bool successful =
         interpreter.template Binary<Width::W32>(args.xr.imm.Common(), args.xr.r.IR(), args.rr.x.IR(), args.rr.y.IR());
     NEXT_COND(successful);
 }
 LABEL(BIN64) {
     auto args = B3xrrr::Decode(reader);
-    LOG_INSTR;
     bool successful =
         interpreter.template Binary<Width::W64>(args.xr.imm.Common(), args.xr.r.IR(), args.rr.x.IR(), args.rr.y.IR());
     NEXT_COND(successful);
 }
 LABEL(BINI32I) {
     auto args = B4xi12rr::Decode(reader);
-    LOG_INSTR;
     bool successful = interpreter.template BinaryImm<ImmKind::VALUE, Width::W32>(
         args.xi12.imm4.Common(), args.rr.x.IR(), args.rr.y.IR(), args.xi12.imm12
     );
@@ -493,7 +446,6 @@ LABEL(BINI32I) {
 }
 LABEL(BINI64I) {
     auto args = B4xi12rr::Decode(reader);
-    LOG_INSTR;
     bool successful = interpreter.template BinaryImm<ImmKind::VALUE, Width::W64>(
         args.xi12.imm4.Common(), args.rr.x.IR(), args.rr.y.IR(), args.xi12.imm12
     );
@@ -501,7 +453,6 @@ LABEL(BINI64I) {
 }
 LABEL(BINI32L) {
     auto args = B4xi12rr::Decode(reader);
-    LOG_INSTR;
     bool successful = interpreter.template BinaryImm<ImmKind::LITERAL, Width::W32>(
         args.xi12.imm4.Common(), args.rr.x.IR(), args.rr.y.IR(), args.xi12.imm12
     );
@@ -509,7 +460,6 @@ LABEL(BINI32L) {
 }
 LABEL(BINI64L) {
     auto args = B4xi12rr::Decode(reader);
-    LOG_INSTR;
     bool successful = interpreter.template BinaryImm<ImmKind::LITERAL, Width::W64>(
         args.xi12.imm4.Common(), args.rr.x.IR(), args.rr.y.IR(), args.xi12.imm12
     );
@@ -517,63 +467,54 @@ LABEL(BINI64L) {
 }
 LABEL(CBIN8) {
     auto args = B3xrrr::Decode(reader);
-    LOG_INSTR;
     Type type =
         interpreter.template Binary<Width::W8>(args.xr.imm.Checked(), args.xr.r.IR(), args.rr.x.IR(), args.rr.y.IR());
     NEXT_OR_THROW_CHECKED_BINARY(type);
 }
 LABEL(CBIN16) {
     auto args = B3xrrr::Decode(reader);
-    LOG_INSTR;
     Type type =
         interpreter.template Binary<Width::W16>(args.xr.imm.Checked(), args.xr.r.IR(), args.rr.x.IR(), args.rr.y.IR());
     NEXT_OR_THROW_CHECKED_BINARY(type);
 }
 LABEL(CBIN32) {
     auto args = B3xrrr::Decode(reader);
-    LOG_INSTR;
     Type type =
         interpreter.template Binary<Width::W32>(args.xr.imm.Checked(), args.xr.r.IR(), args.rr.x.IR(), args.rr.y.IR());
     NEXT_OR_THROW_CHECKED_BINARY(type);
 }
 LABEL(CBIN64) {
     auto args = B3xrrr::Decode(reader);
-    LOG_INSTR;
     Type type =
         interpreter.template Binary<Width::W64>(args.xr.imm.Checked(), args.xr.r.IR(), args.rr.x.IR(), args.rr.y.IR());
     NEXT_OR_THROW_CHECKED_BINARY(type);
 }
 LABEL(SBIN8) {
     auto args = B3xrrr::Decode(reader);
-    LOG_INSTR;
     bool successful =
         interpreter.template Binary<Width::W8>(args.xr.imm.Saturating(), args.xr.r.IR(), args.rr.x.IR(), args.rr.y.IR());
     NEXT_COND(successful);
 }
 LABEL(SBIN16) {
     auto args = B3xrrr::Decode(reader);
-    LOG_INSTR;
     bool successful =
         interpreter.template Binary<Width::W16>(args.xr.imm.Saturating(), args.xr.r.IR(), args.rr.x.IR(), args.rr.y.IR());
     NEXT_COND(successful);
 }
 LABEL(SBIN32) {
     auto args = B3xrrr::Decode(reader);
-    LOG_INSTR;
     bool successful =
         interpreter.template Binary<Width::W32>(args.xr.imm.Saturating(), args.xr.r.IR(), args.rr.x.IR(), args.rr.y.IR());
     NEXT_COND(successful);
 }
 LABEL(SBIN64) {
     auto args = B3xrrr::Decode(reader);
-    LOG_INSTR;
     bool successful =
         interpreter.template Binary<Width::W64>(args.xr.imm.Saturating(), args.xr.r.IR(), args.rr.x.IR(), args.rr.y.IR());
     NEXT_COND(successful);
 }
 LABEL(SBINIMM8) {
     auto args = B4xi12rr::Decode(reader);
-    LOG_INSTR;
     bool successful =
         interpreter.template BinaryImm<Width::W8>(
         args.xi12.imm4.Saturating(), args.rr.x.IR(), args.rr.y.IR(), MathUtils::SignExtend(static_cast<uint64_t>(args.xi12.imm12), 12)
@@ -582,7 +523,6 @@ LABEL(SBINIMM8) {
 }
 LABEL(SBINIMM16) {
     auto args = B4xi12rr::Decode(reader);
-    LOG_INSTR;
     bool successful =
         interpreter.template BinaryImm<Width::W16>(
         args.xi12.imm4.Saturating(), args.rr.x.IR(), args.rr.y.IR(), MathUtils::SignExtend(static_cast<uint64_t>(args.xi12.imm12), 12)
@@ -591,7 +531,6 @@ LABEL(SBINIMM16) {
 }
 LABEL(SBINIMM32) {
     auto args = B4xi12rr::Decode(reader);
-    LOG_INSTR;
     bool successful =
         interpreter.template BinaryImm<Width::W32>(
         args.xi12.imm4.Saturating(), args.rr.x.IR(), args.rr.y.IR(), MathUtils::SignExtend(static_cast<uint64_t>(args.xi12.imm12), 12)
@@ -600,7 +539,6 @@ LABEL(SBINIMM32) {
 }
 LABEL(SBINIMM64) {
     auto args = B4xi12rr::Decode(reader);
-    LOG_INSTR;
     bool successful =
         interpreter.template BinaryImm<Width::W64>(
         args.xi12.imm4.Saturating(), args.rr.x.IR(), args.rr.y.IR(), MathUtils::SignExtend(static_cast<uint64_t>(args.xi12.imm12), 12)
@@ -609,35 +547,30 @@ LABEL(SBINIMM64) {
 }
 LABEL(SBINIMM8W) {
     auto args = BinarySaturating::Decode(reader);
-    LOG_INSTR;
     bool successful =
         interpreter.template BinaryImm<Width::W8>(args.op, args.rr.x.IR(), args.rr.y.IR(), args.imm.imm);
     NEXT_COND(successful);
 }
 LABEL(SBINIMM16W) {
     auto args = BinarySaturating::Decode(reader);
-    LOG_INSTR;
     bool successful =
         interpreter.template BinaryImm<Width::W16>(args.op, args.rr.x.IR(), args.rr.y.IR(), args.imm.imm);
     NEXT_COND(successful);
 }
 LABEL(SBINIMM32W) {
     auto args = BinarySaturating::Decode(reader);
-    LOG_INSTR;
     bool successful =
         interpreter.template BinaryImm<Width::W32>(args.op, args.rr.x.IR(), args.rr.y.IR(), args.imm.imm);
     NEXT_COND(successful);
 }
 LABEL(SBINIMM64W) {
     auto args = BinarySaturating::Decode(reader);
-    LOG_INSTR;
     bool successful =
         interpreter.template BinaryImm<Width::W64>(args.op, args.rr.x.IR(), args.rr.y.IR(), args.imm.imm);
     NEXT_COND(successful);
 }
 LABEL(CBINI8I) {
     auto args = B4xi12rr::Decode(reader);
-    LOG_INSTR;
     Type type = interpreter.template BinaryImm<Width::W8>(
         args.xi12.imm4.Checked(), args.rr.x.IR(), args.rr.y.IR(), MathUtils::SignExtend(static_cast<uint64_t>(args.xi12.imm12), 12)
     );
@@ -645,7 +578,6 @@ LABEL(CBINI8I) {
 }
 LABEL(CBINI16I) {
     auto args = B4xi12rr::Decode(reader);
-    LOG_INSTR;
     Type type = interpreter.template BinaryImm<Width::W16>(
         args.xi12.imm4.Checked(), args.rr.x.IR(), args.rr.y.IR(), MathUtils::SignExtend(static_cast<uint64_t>(args.xi12.imm12), 12)
     );
@@ -653,7 +585,6 @@ LABEL(CBINI16I) {
 }
 LABEL(CBINI32I) {
     auto args = B4xi12rr::Decode(reader);
-    LOG_INSTR;
     Type type = interpreter.template BinaryImm<Width::W32>(
         args.xi12.imm4.Checked(), args.rr.x.IR(), args.rr.y.IR(), MathUtils::SignExtend(static_cast<uint64_t>(args.xi12.imm12), 12)
     );
@@ -661,7 +592,6 @@ LABEL(CBINI32I) {
 }
 LABEL(CBINI64I) {
     auto args = B4xi12rr::Decode(reader);
-    LOG_INSTR;
     Type type = interpreter.template BinaryImm<Width::W64>(
         args.xi12.imm4.Checked(), args.rr.x.IR(), args.rr.y.IR(), MathUtils::SignExtend(static_cast<uint64_t>(args.xi12.imm12), 12)
     );
@@ -669,31 +599,26 @@ LABEL(CBINI64I) {
 }
 LABEL(CBINI8W) {
     auto args = BinaryChecked::Decode(reader);
-    LOG_INSTR;
     Type type = interpreter.template BinaryImm<Width::W8>(args.op, args.rr.x.IR(), args.rr.y.IR(), args.imm.imm);
     NEXT_OR_THROW_CHECKED_BINARY(type);
 }
 LABEL(CBINI16W) {
     auto args = BinaryChecked::Decode(reader);
-    LOG_INSTR;
     Type type = interpreter.template BinaryImm<Width::W16>(args.op, args.rr.x.IR(), args.rr.y.IR(), args.imm.imm);
     NEXT_OR_THROW_CHECKED_BINARY(type);
 }
 LABEL(CBINI32W) {
     auto args = BinaryChecked::Decode(reader);
-    LOG_INSTR;
     Type type = interpreter.template BinaryImm<Width::W32>(args.op, args.rr.x.IR(), args.rr.y.IR(), args.imm.imm);
     NEXT_OR_THROW_CHECKED_BINARY(type);
 }
 LABEL(CBINI64W) {
     auto args = BinaryChecked::Decode(reader);
-    LOG_INSTR;
     Type type = interpreter.template BinaryImm<Width::W64>(args.op, args.rr.x.IR(), args.rr.y.IR(), args.imm.imm);
     NEXT_OR_THROW_CHECKED_BINARY(type);
 }
 LABEL(FBIN16) {
     auto args = B3xrrr::Decode(reader);
-    LOG_INSTR;
     bool successful = interpreter.template Binary<Width::W16>(
         args.xr.imm.FloatOperations(), args.xr.r.FR(), args.rr.x.FR(), args.rr.y.FR()
     );
@@ -701,7 +626,6 @@ LABEL(FBIN16) {
 }
 LABEL(FBIN32) {
     auto args = B3xrrr::Decode(reader);
-    LOG_INSTR;
     bool successful = interpreter.template Binary<Width::W32>(
         args.xr.imm.FloatOperations(), args.xr.r.FR(), args.rr.x.FR(), args.rr.y.FR()
     );
@@ -709,7 +633,6 @@ LABEL(FBIN32) {
 }
 LABEL(FBIN64) {
     auto args = B3xrrr::Decode(reader);
-    LOG_INSTR;
     bool successful = interpreter.template Binary<Width::W64>(
         args.xr.imm.FloatOperations(), args.xr.r.FR(), args.rr.x.FR(), args.rr.y.FR()
     );
@@ -717,61 +640,52 @@ LABEL(FBIN64) {
 }
 LABEL(FUN16) {
     auto args = B3xrrr::Decode(reader);
-    LOG_INSTR;
     bool successful =
         interpreter.template Unary<Width::W16>(args.xr.imm.FloatOperations(), args.xr.r.FR(), args.rr.y.FR());
     NEXT_COND(successful);
 }
 LABEL(FUN32) {
     auto args = B3xrrr::Decode(reader);
-    LOG_INSTR;
     bool successful =
         interpreter.template Unary<Width::W32>(args.xr.imm.FloatOperations(), args.xr.r.FR(), args.rr.y.FR());
     NEXT_COND(successful);
 }
 LABEL(FUN64) {
     auto args = B3xrrr::Decode(reader);
-    LOG_INSTR;
     bool successful =
         interpreter.template Unary<Width::W64>(args.xr.imm.FloatOperations(), args.xr.r.FR(), args.rr.y.FR());
     NEXT_COND(successful);
 }
 LABEL(FMATHUN16) {
     auto args = B3xrrr::Decode(reader);
-    LOG_INSTR;
     bool successful =
         interpreter.template FMathUnary<Width::W16>(args.xr.imm.FloatMathOp(), args.xr.r.FR(), args.rr.y.FR());
     NEXT_COND(successful);
 }
 LABEL(FMATHUN32) {
     auto args = B3xrrr::Decode(reader);
-    LOG_INSTR;
     bool successful =
         interpreter.template FMathUnary<Width::W32>(args.xr.imm.FloatMathOp(), args.xr.r.FR(), args.rr.y.FR());
     NEXT_COND(successful);
 }
 LABEL(FMATHUN64) {
     auto args = B3xrrr::Decode(reader);
-    LOG_INSTR;
     bool successful =
         interpreter.template FMathUnary<Width::W64>(args.xr.imm.FloatMathOp(), args.xr.r.FR(), args.rr.y.FR());
     NEXT_COND(successful);
 }
 LABEL(FPOWI32) {
     auto args = B3xrrr::Decode(reader);
-    LOG_INSTR;
     bool successful = interpreter.template FPowi<Width::W32>(args.xr.r.FR(), args.rr.x.FR(), args.rr.y.IR());
     NEXT_COND(successful);
 }
 LABEL(FPOWI64) {
     auto args = B3xrrr::Decode(reader);
-    LOG_INSTR;
     bool successful = interpreter.template FPowi<Width::W64>(args.xr.r.FR(), args.rr.x.FR(), args.rr.y.IR());
     NEXT_COND(successful);
 }
 LABEL(NEWOBJ_ACC_G) {
     auto args = B2rr::Decode(reader);
-    LOG_INSTR;
     auto tiReg = args.rr.x;
     auto type  = TypeInfo(ectype->GetPrimitive(tiReg.IR()).u64);
 
@@ -782,7 +696,6 @@ LABEL(NEWOBJ_ACC_G) {
 }
 LABEL(NEWOBJ_G) {
     auto args = B2rr::Decode(reader);
-    LOG_INSTR;
     auto tiReg = args.rr.x;
     auto type  = TypeInfo(ectype->GetPrimitive(tiReg.IR()).u64);
 
@@ -793,7 +706,6 @@ LABEL(NEWOBJ_G) {
 }
 LABEL(NEWOBJ_PINNED_G) {
     auto args = B2rr::Decode(reader);
-    LOG_INSTR;
     auto tiReg = args.rr.x;
     auto type  = TypeInfo(ectype->GetPrimitive(tiReg.IR()).u64);
 
@@ -804,7 +716,6 @@ LABEL(NEWOBJ_PINNED_G) {
 }
 LABEL(NEWOBJ) {
     auto args = B9i64::Decode(reader);
-    LOG_INSTR;
     auto type = TypeInfo(static_cast<uintptr_t>(args.imm64.imm));
 
     // Puts result to `IR1`.
@@ -814,7 +725,6 @@ LABEL(NEWOBJ) {
 }
 LABEL(NEWOBJ_PINNED) {
     auto args = B9i64::Decode(reader);
-    LOG_INSTR;
     auto type = TypeInfo(static_cast<uintptr_t>(args.imm64.imm));
 
     // Puts result to `IR1`.
@@ -824,7 +734,6 @@ LABEL(NEWOBJ_PINNED) {
 }
 LABEL(NEWBOX) {
     auto args = B2xr::Decode(reader);
-    LOG_INSTR;
     auto btype = builtinTypeInfos[args.xr.imm];
 
     // Puts result to `IR1`.
@@ -834,7 +743,6 @@ LABEL(NEWBOX) {
 }
 LABEL(NEWBOX2) {
     auto args = B9i64::Decode(reader);
-    LOG_INSTR;
     auto type = TypeInfo(static_cast<uintptr_t>(args.imm64.imm));
 
     // Puts result to `IR1`.
@@ -844,7 +752,6 @@ LABEL(NEWBOX2) {
 }
 LABEL(UNBOX_T) {
     auto args = B6xri32::Decode(reader);
-    LOG_INSTR;
 
     auto offs  = static_cast<int32_t>(args.imm32.imm);
     auto dst   = frame.start + offs;
@@ -858,7 +765,6 @@ LABEL(UNBOX_T) {
 }
 LABEL(READ_STRUCT_FIELD) {
     auto args = StructFieldOp::Decode(reader);
-    LOG_INSTR;
     auto dst  = ectype->GetPrimitive(args.rr.x.IR()).u64;
     auto base = ectype->GetReference(args.rr.y.IR());
     auto field = base.value + args.offset;
@@ -867,7 +773,6 @@ LABEL(READ_STRUCT_FIELD) {
 }
 LABEL(WRITE_STRUCT_FIELD) {
     auto args = StructFieldOp::Decode(reader);
-    LOG_INSTR;
     auto src  = ectype->GetPrimitive(args.rr.x.IR()).u64;
     auto base = ectype->GetReference(args.rr.y.IR());
     auto field = base.value + args.offset;
@@ -875,20 +780,17 @@ LABEL(WRITE_STRUCT_FIELD) {
     NEXT;
 }
 LABEL(INITCLOSURE) {
-    auto args = B1::Decode(reader);
-    LOG_INSTR;
+    B1::Decode(reader);
     Execution::InitializeClosure(ectype->GetReference(IReg::IR1), false);
     NEXT;
 }
 LABEL(INITCLOSURE_SRET) {
-    auto args = B1::Decode(reader);
-    LOG_INSTR;
+    B1::Decode(reader);
     Execution::InitializeClosure(ectype->GetReference(IReg::IR1), true);
     NEXT;
 }
 LABEL(SPAWN_FUTURE) {
-    auto args = B1::Decode(reader);
-    LOG_INSTR;
+    B1::Decode(reader);
 
     reader0 = reader; // save current pc
 
@@ -896,7 +798,6 @@ LABEL(SPAWN_FUTURE) {
 }
 LABEL(SPAWN) {
     auto args = B9i64::Decode(reader);
-    LOG_INSTR;
     auto type = TypeInfo(static_cast<uintptr_t>(args.imm64.imm));
 
     // TODO: it seems that spawn could be called directly
@@ -906,7 +807,6 @@ LABEL(SPAWN) {
 }
 LABEL(NEWARR) {
     auto args = B9i64::Decode(reader);
-    LOG_INSTR;
     auto type = TypeInfo(static_cast<uintptr_t>(args.imm64.imm));
 
     // Puts result to `IR1`, expects length to be passed on `IR2`.
@@ -916,7 +816,6 @@ LABEL(NEWARR) {
 }
 LABEL(NEWARR_G) {
     auto args = B2rr::Decode(reader);
-    LOG_INSTR;
     auto type = TypeInfo(ectype->GetPrimitive(args.rr.x.IR()).u64);
 
     // Puts result to `IR1`, expects length to be passed on `IR2`.
@@ -926,83 +825,71 @@ LABEL(NEWARR_G) {
 }
 LABEL(LOAD_ADDR) {
     auto args = B4xri16::Decode(reader);
-    LOG_INSTR;
     auto location   = literals->at(args.imm16.imm).u64;
     bool successful = interpreter.LoadAddr(args.xr.imm.LDK(), args.xr.r, location);
     NEXT_COND(successful);
 }
 LABEL(STORE_ADDR) {
     auto args = B4xri16::Decode(reader);
-    LOG_INSTR;
     auto location   = literals->at(args.imm16.imm).u64;
     bool successful = interpreter.StoreAddr(args.xr.imm.STK(), args.xr.r, location);
     NEXT_COND(successful);
 }
-LABEL(LOAD_OBJ_F)
+LOAD_OBJ_F:
 LABEL(LOAD_OBJ) {
     auto args = B4xi12rr::Decode(reader);
-    LOG_INSTR;
     bool successful = interpreter.LoadObj(args.xi12.imm4.LDK(), args.rr.x, args.rr.y.IR(), args.xi12.imm12);
     NEXT_COND(successful);
 }
-LABEL(STORE_OBJ_F)
+STORE_OBJ_F:
 LABEL(STORE_OBJ) {
     auto args = B4xi12rr::Decode(reader);
-    LOG_INSTR;
     bool successful = interpreter.StoreObj(args.xi12.imm4.STK(), args.rr.x, args.rr.y.IR(), args.xi12.imm12);
     NEXT_COND(successful);
 }
-LABEL(LOAD_ARR_F)
+LOAD_ARR_F:
 LABEL(LOAD_ARR) {
     auto args = B3xrrr::Decode(reader);
-    LOG_INSTR;
     bool successful = interpreter.LoadArray(args.xr.imm.LDK(), args.xr.r, args.rr.x.IR(), args.rr.y.IR());
     NEXT_COND(successful);
 }
-LABEL(STORE_ARR_F)
+STORE_ARR_F:
 LABEL(STORE_ARR) {
     auto args = B3xrrr::Decode(reader);
-    LOG_INSTR;
     bool successful = interpreter.StoreArray(args.xr.imm.STK(), args.xr.r, args.rr.x.IR(), args.rr.y.IR());
     NEXT_COND(successful);
 }
 LABEL(TYPESIZE) {
     auto args = B2rr::Decode(reader);
-    LOG_INSTR;
     interpreter.TypeSize(args.rr.x.IR(), args.rr.y.IR());
     NEXT;
 }
 LABEL(TYPEALIGN) {
     auto args = B2rr::Decode(reader);
-    LOG_INSTR;
     interpreter.TypeAlign(args.rr.x.IR(), args.rr.y.IR());
     NEXT;
 }
-LABEL(LOAD_REC_F)
+LOAD_REC_F:
 LABEL(LOAD_REC) {
     auto args = B4xi12rr::Decode(reader);
-    LOG_INSTR;
     bool successful = interpreter.LoadRec(args.xi12.imm4.LDK(), args.rr.x, args.rr.y.IR(), args.xi12.imm12);
     NEXT_COND(successful);
 }
-LABEL(STORE_REC_F)
+STORE_REC_F:
 LABEL(STORE_REC) {
     auto args = B4xi12rr::Decode(reader);
-    LOG_INSTR;
     bool successful = interpreter.StoreRec(args.xi12.imm4.STK(), args.rr.x, args.rr.y.IR(), args.xi12.imm12);
     NEXT_COND(successful);
 }
 
 LABEL(COPY_DERIVED) {
     auto args = CopyDerived::Decode(reader);
-    LOG_INSTR;
     interpreter.CopyDerived(args.dst.x.IR(), args.dst.y.IR(), args.src.x.IR(), args.src.y.IR(), args.ti);
     NEXT;
 }
 
 LABEL(COPY_DERIVED_GENERIC) {
     auto args = CopyDerivedGeneric::Decode(reader);
-    LOG_INSTR;
     auto tiReg = args.ti.x;
     auto ti = TypeInfo(ectype->GetPrimitive(tiReg.IR()).u64);
     interpreter.CopyDerived(args.dst.x.IR(), args.dst.y.IR(), args.src.x.IR(), args.src.y.IR(), ti);
@@ -1011,28 +898,24 @@ LABEL(COPY_DERIVED_GENERIC) {
 
 LABEL(COPY_LOCAL) {
     auto args = CopyLocal::Decode(reader);
-    LOG_INSTR;
     interpreter.CopyLocal(args.records.x.IR(), args.records.y.IR(), args.ti);
     NEXT;
 }
 
 LABEL(COPY_TO_LOCAL) {
     auto args = CopyDerived::Decode(reader);
-    LOG_INSTR;
     interpreter.CopyToLocal(args.dst.y.IR(), args.src.x.IR(), args.src.y.IR(), args.ti);
     NEXT;
 }
 
 LABEL(COPY_FROM_LOCAL) {
     auto args = CopyDerived::Decode(reader);
-    LOG_INSTR;
     interpreter.CopyFromLocal(args.dst.x.IR(), args.dst.y.IR(), args.src.y.IR(), args.ti);
     NEXT;
 }
 
 LABEL(COPY_LOCAL_GENERIC) {
     auto args = CopyLocalGeneric::Decode(reader);
-    LOG_INSTR;
     auto ti = TypeInfo(ectype->GetPrimitive(args.second.x.IR()).u64);
     interpreter.CopyLocal(args.first.x.IR(), args.first.y.IR(), ti);
     NEXT;
@@ -1040,7 +923,6 @@ LABEL(COPY_LOCAL_GENERIC) {
 
 LABEL(COPY_TO_LOCAL_GENERIC) {
     auto args = CopyLocalGeneric::Decode(reader);
-    LOG_INSTR;
     auto ti = TypeInfo(ectype->GetPrimitive(args.second.y.IR()).u64);
     interpreter.CopyToLocal(args.first.x.IR(), args.first.y.IR(), args.second.x.IR(), ti);
     NEXT;
@@ -1048,7 +930,6 @@ LABEL(COPY_TO_LOCAL_GENERIC) {
 
 LABEL(COPY_FROM_LOCAL_GENERIC) {
     auto args = CopyLocalGeneric::Decode(reader);
-    LOG_INSTR;
     auto ti = TypeInfo(ectype->GetPrimitive(args.second.y.IR()).u64);
     interpreter.CopyFromLocal(args.first.x.IR(), args.first.y.IR(), args.second.x.IR(), ti);
     NEXT;
@@ -1056,28 +937,24 @@ LABEL(COPY_FROM_LOCAL_GENERIC) {
 
 LABEL(COPY_TYPESLOT) {
     auto args = CopyTypeSlot::Decode(reader);
-    LOG_INSTR;
     interpreter.CopyTypeSlot(static_cast<int32_t>(args.dstOffset.imm), static_cast<int32_t>(args.srcOffset.imm), args.ti);
     NEXT;
 }
 
 LABEL(COPY_TO_TYPESLOT) {
     auto args = CopyToTypeSlot::Decode(reader);
-    LOG_INSTR;
     interpreter.CopyToTypeSlot(static_cast<int32_t>(args.dstOffset.imm), args.src.x.IR(), args.src.y.IR(), args.ti);
     NEXT;
 }
 
 LABEL(COPY_FROM_TYPESLOT) {
     auto args = CopyFromTypeSlot::Decode(reader);
-    LOG_INSTR;
     interpreter.CopyFromTypeSlot(args.dst.x.IR(), args.dst.y.IR(), static_cast<int32_t>(args.srcOffset.imm), args.ti);
     NEXT;
 }
 
 LABEL(COPY_TYPESLOT_GENERIC) {
     auto args = CopyTypeSlotGeneric::Decode(reader);
-    LOG_INSTR;
     auto ti = TypeInfo(ectype->GetPrimitive(args.ti.x.IR()).u64);
     interpreter.CopyTypeSlot(static_cast<int32_t>(args.dstOffset.imm), static_cast<int32_t>(args.srcOffset.imm), ti);
     NEXT;
@@ -1085,7 +962,6 @@ LABEL(COPY_TYPESLOT_GENERIC) {
 
 LABEL(COPY_TO_TYPESLOT_GENERIC) {
     auto args = CopyToTypeSlotGeneric::Decode(reader);
-    LOG_INSTR;
     auto ti = TypeInfo(ectype->GetPrimitive(args.ti.x.IR()).u64);
     interpreter.CopyToTypeSlot(static_cast<int32_t>(args.dstOffset.imm), args.src.x.IR(), args.src.y.IR(), ti);
     NEXT;
@@ -1093,7 +969,6 @@ LABEL(COPY_TO_TYPESLOT_GENERIC) {
 
 LABEL(COPY_FROM_TYPESLOT_GENERIC) {
     auto args = CopyFromTypeSlotGeneric::Decode(reader);
-    LOG_INSTR;
     auto ti = TypeInfo(ectype->GetPrimitive(args.ti.x.IR()).u64);
     interpreter.CopyFromTypeSlot(args.dst.x.IR(), args.dst.y.IR(), static_cast<int32_t>(args.srcOffset.imm), ti);
     NEXT;
@@ -1101,7 +976,6 @@ LABEL(COPY_FROM_TYPESLOT_GENERIC) {
 
 LABEL(INDEX) {
     auto args = Index::Decode(reader);
-    LOG_INSTR;
     interpreter.LeaIndex(args.rr.x.IR(), args.rr.y.IR(), args.idx.r.IR(), args.ti, args.idx.imm);
     NEXT;
 }
@@ -1109,7 +983,6 @@ LABEL(INDEX) {
 LABEL(INDEX_GENERIC) {
     // This instruction is used only for CangjieArray and can't be used for VArray and Tuple.
     auto args = IndexGeneric::Decode(reader);
-    LOG_INSTR;
     auto tiReg = args.idx.y;
     auto arrayTI = TypeInfo(ectype->GetPrimitive(tiReg.IR()).u64);
     auto ti = RTSupport::MetaInfo::GetElementTypeInfo(arrayTI);
@@ -1120,7 +993,6 @@ LABEL(INDEX_GENERIC) {
 LABEL(CONST_INDEX_GENERIC) {
     // This instruction is used only for CangjieArray and can't be used for VArray and Tuple.
     auto args = ConstIndexGeneric::Decode(reader);
-    LOG_INSTR;
     auto tiReg = args.ti.x;
     auto arrayTI = TypeInfo(ectype->GetPrimitive(tiReg.IR()).u64);
     auto ti = RTSupport::MetaInfo::GetElementTypeInfo(arrayTI);
@@ -1128,95 +1000,82 @@ LABEL(CONST_INDEX_GENERIC) {
     NEXT;
 }
 
-LABEL(LOAD_FRAME_F)
+LOAD_FRAME_F:
 LABEL(LOAD_FRAME) {
     auto args = B4xi12rr::Decode(reader);
-    LOG_INSTR;
     auto offset = MathUtils::SignExtend(static_cast<int32_t>(args.xi12.imm12), 12);
     bool successful = interpreter.LoadFrame(args.xi12.imm4.LDK(), args.rr.x, offset);
     NEXT_COND(successful);
 }
-LABEL(STORE_FRAME_F)
+STORE_FRAME_F:
 LABEL(STORE_FRAME) {
     auto args = B4xi12rr::Decode(reader);
-    LOG_INSTR;
     auto offset = MathUtils::SignExtend(static_cast<int32_t>(args.xi12.imm12), 12);
     bool successful = interpreter.StoreFrame(args.xi12.imm4.STK(), args.rr.x, offset);
     NEXT_COND(successful);
 }
-LABEL(LOAD_LONG_FRAME_F)
+LOAD_LONG_FRAME_F:
 LABEL(LOAD_LONG_FRAME) {
     auto args = B7xrrri32::Decode(reader);
-    LOG_INSTR;
     auto offset = static_cast<int32_t>(args.imm32.imm);
     bool successful = interpreter.LoadFrame(args.xr.imm.LDK(), args.xr.r, offset);
     NEXT_COND(successful);
 }
-LABEL(STORE_LONG_FRAME_F)
+STORE_LONG_FRAME_F:
 LABEL(STORE_LONG_FRAME) {
     auto args = B7xrrri32::Decode(reader);
-    LOG_INSTR;
     auto offset = static_cast<int32_t>(args.imm32.imm);
     bool successful = interpreter.StoreFrame(args.xr.imm.STK(), args.xr.r, offset);
     NEXT_COND(successful);
 }
 LABEL(STORE_FRAME_IMM_1) {
     auto args = RT::StoreFrameImm::Decode1(reader);
-    LOG_INSTR;
     bool successful = interpreter.StoreFrameImm(args.stk, args.imm, args.offs);
     NEXT_COND(successful);
 }
 LABEL(STORE_FRAME_IMM_2) {
     auto args = RT::StoreFrameImm::Decode2(reader);
-    LOG_INSTR;
     bool successful = interpreter.StoreFrameImm(args.stk, args.imm, args.offs);
     NEXT_COND(successful);
 }
 LABEL(STORE_FRAME_IMM_4) {
     auto args = RT::StoreFrameImm::Decode4(reader);
-    LOG_INSTR;
     bool successful = interpreter.StoreFrameImm(args.stk, args.imm, args.offs);
     NEXT_COND(successful);
 }
 LABEL(STORE_FRAME_IMM_8) {
     auto args = RT::StoreFrameImm::Decode8(reader);
-    LOG_INSTR;
     bool successful = interpreter.StoreFrameImm(args.stk, args.imm, args.offs);
     NEXT_COND(successful);
 }
-LABEL(LOAD_LONG_REC_F)
+LOAD_LONG_REC_F:
 LABEL(LOAD_LONG_REC) {
     auto args = B7xrrri32::Decode(reader);
-    LOG_INSTR;
     bool successful = interpreter.LoadRec(args.xr.imm.LDK(), args.xr.r, args.rr.y.IR(), args.imm32.imm);
     NEXT_COND(successful);
 }
-LABEL(STORE_LONG_REC_F)
+STORE_LONG_REC_F:
 LABEL(STORE_LONG_REC) {
     auto args = B7xrrri32::Decode(reader);
-    LOG_INSTR;
     bool successful = interpreter.StoreRec(args.xr.imm.STK(), args.xr.r, args.rr.y.IR(), args.imm32.imm);
     NEXT_COND(successful);
 }
-LABEL(LOAD_LONG_DERIVED_F)
+LOAD_LONG_DERIVED_F:
 LABEL(LOAD_LONG_DERIVED) {
     auto args = B7xrrri32::Decode(reader);
-    LOG_INSTR;
     bool successful = interpreter.LoadDerived(
         args.xr.imm.LDK(), args.xr.r, args.rr.x.IR(), args.rr.y.IR(), args.imm32.imm);
     NEXT_COND(successful);
 }
-LABEL(STORE_LONG_DERIVED_F)
+STORE_LONG_DERIVED_F:
 LABEL(STORE_LONG_DERIVED) {
     auto args = B7xrrri32::Decode(reader);
-    LOG_INSTR;
     bool successful = interpreter.StoreDerived(
         args.xr.imm.STK(), args.xr.r, args.rr.x.IR(), args.rr.y.IR(), args.imm32.imm);
     NEXT_COND(successful);
 }
 LABEL(LOAD_GENERIC) {
     auto args = B3rrrr::Decode(reader);
-    LOG_INSTR;
     // TODO: reorder args, so it would require less bit-shifting
     auto dstReg     = args.rr1.x.IR();
     auto baseReg    = args.rr1.y.IR();
@@ -1244,25 +1103,21 @@ LABEL(LOAD_GENERIC) {
 }
 LABEL(STORE_GENERIC) {
     auto args = StoreGenericOp::Decode0(reader);
-    LOG_INSTR;
     StoreGeneric(args, ectype, handle);
     NEXT;
 }
 LABEL(STORE_GENERIC_1) {
     auto args = StoreGenericOp::Decode1(reader);
-    LOG_INSTR;
     StoreGeneric(args, ectype, handle);
     NEXT;
 }
 LABEL(STORE_GENERIC_4) {
     auto args = StoreGenericOp::Decode4(reader);
-    LOG_INSTR;
     StoreGeneric(args, ectype, handle);
     NEXT;
 }
 LABEL(LEA_GENERIC) {
     auto args = B7xrrri32::Decode(reader);
-    LOG_INSTR;
     auto dst           = args.xr.r.IR();
     auto base          = ectype->GetReference(args.rr.x.IR()).value;
     auto ti            = TypeInfo(ectype->GetPrimitive(args.rr.y.IR()).u64);
@@ -1272,7 +1127,6 @@ LABEL(LEA_GENERIC) {
 }
 LABEL(INIT_NONE_GENERIC_OPT0) {
     auto args = InitOption::Decode(reader);
-    LOG_INSTR;
     auto rti = args.underlyingTi;
     auto ti  = TypeInfo(ectype->GetPrimitive(rti).u64);
     if (!RTSupport::Execution::IsReference(ti)) {
@@ -1283,49 +1137,41 @@ LABEL(INIT_NONE_GENERIC_OPT0) {
 }
 LABEL(INIT_SOME_GENERIC_OPT0) {
     auto args = InitOption::Decode(reader);
-    LOG_INSTR;
     InitSomeGeneric<false>(ectype, handle, args);
     NEXT;
 }
 LABEL(INIT_SOME_GENERIC_OPT1) {
     auto args = InitOption::Decode(reader);
-    LOG_INSTR;
     InitSomeGeneric<true>(ectype, handle, args);
     NEXT;
 }
 LABEL(SCC32) {
     auto args = B3xrrr::Decode(reader);
-    LOG_INSTR;
     interpreter.template SCC<Width::W32>(args.xr.imm.CC(), args.xr.r.IR(), args.rr.x.IR(), args.rr.y.IR());
     NEXT;
 }
 LABEL(SCC64) {
     auto args = B3xrrr::Decode(reader);
-    LOG_INSTR;
     interpreter.template SCC<Width::W64>(args.xr.imm.CC(), args.xr.r.IR(), args.rr.x.IR(), args.rr.y.IR());
     NEXT;
 }
 LABEL(FSCC16) {
     auto args = B3xrrr::Decode(reader);
-    LOG_INSTR;
     interpreter.template SCC<Width::W16>(args.xr.imm.CC(), args.xr.r.IR(), args.rr.x.FR(), args.rr.y.FR());
     NEXT;
 }
 LABEL(FSCC32) {
     auto args = B3xrrr::Decode(reader);
-    LOG_INSTR;
     interpreter.template SCC<Width::W32>(args.xr.imm.CC(), args.xr.r.IR(), args.rr.x.FR(), args.rr.y.FR());
     NEXT;
 }
 LABEL(FSCC64) {
     auto args = B3xrrr::Decode(reader);
-    LOG_INSTR;
     interpreter.template SCC<Width::W64>(args.xr.imm.CC(), args.xr.r.IR(), args.rr.x.FR(), args.rr.y.FR());
     NEXT;
 }
 LABEL(SCCI32I) {
     auto args = B4xi12rr::Decode(reader);
-    LOG_INSTR;
     interpreter.template SCCImm<ImmKind::VALUE, Width::W32>(
         args.xi12.imm4.CC(), args.rr.x.IR(), args.rr.y.IR(), args.xi12.imm12
     );
@@ -1333,7 +1179,6 @@ LABEL(SCCI32I) {
 }
 LABEL(SCCI64I) {
     auto args = B4xi12rr::Decode(reader);
-    LOG_INSTR;
     interpreter.template SCCImm<ImmKind::VALUE, Width::W64>(
         args.xi12.imm4.CC(), args.rr.x.IR(), args.rr.y.IR(), args.xi12.imm12
     );
@@ -1341,7 +1186,6 @@ LABEL(SCCI64I) {
 }
 LABEL(SCCI32L) {
     auto args = B4xi12rr::Decode(reader);
-    LOG_INSTR;
     interpreter.template SCCImm<ImmKind::LITERAL, Width::W32>(
         args.xi12.imm4.CC(), args.rr.x.IR(), args.rr.y.IR(), args.xi12.imm12
     );
@@ -1349,7 +1193,6 @@ LABEL(SCCI32L) {
 }
 LABEL(SCCI64L) {
     auto args = B4xi12rr::Decode(reader);
-    LOG_INSTR;
     interpreter.template SCCImm<ImmKind::LITERAL, Width::W64>(
         args.xi12.imm4.CC(), args.rr.x.IR(), args.rr.y.IR(), args.xi12.imm12
     );
@@ -1357,7 +1200,6 @@ LABEL(SCCI64L) {
 }
 LABEL(OFFSET) {
     auto args = Offset::Decode(reader);
-    LOG_INSTR;
     auto dst  = args.rr.x.IR();
     auto ti   = TypeInfo(ectype->GetPrimitive(args.rr.y.IR()).u64);
     auto offs = RTSupport::Execution::GetFieldOffset(ti, args.idx, false);
@@ -1366,7 +1208,6 @@ LABEL(OFFSET) {
 }
 LABEL(TYPE_ARG) {
     auto args = B4xi12rr::Decode(reader);
-    LOG_INSTR;
     auto dst = args.rr.x.IR();
     auto ti  = args.rr.y.IR();
     auto idx = args.xi12.imm12;
@@ -1379,31 +1220,26 @@ LABEL(TYPE_ARG) {
 }
 LABEL(CAST) {
     auto args = UncheckedCastInstruction::Decode(reader);
-    LOG_INSTR;
     interpreter.Cast(args.cast, args.rr.x, args.rr.y);
     NEXT;
 }
 LABEL(CHECKED_CAST) {
     auto args = CheckedCastInstruction::Decode(reader);
-    LOG_INSTR;
     Type exception = interpreter.CheckedCast(args.cast, args.rr.x, args.rr.y);
     NEXT_OR_THROW(exception == Type::Successful, exception);
 }
 LABEL(BFXS) {
     auto args = BFX::Decode(reader);
-    LOG_INSTR;
     interpreter.BitFieldExtract(args.rr.x, args.rr.y, args.offs, args.size, true);
     NEXT;
 }
 LABEL(BFXZ) {
     auto args = BFX::Decode(reader);
-    LOG_INSTR;
     interpreter.BitFieldExtract(args.rr.x, args.rr.y, args.offs, args.size, false);
     NEXT;
 }
 LABEL(DIRECT_CALL_2I) {
     auto args = B3xi12::Decode(reader);
-    LOG_INSTR;
     uint16_t imm = args.xi12.imm12;
     auto fuh     = reinterpret_cast<FunctionHandle*>(literals->at(imm).uintptr);
     // For proper support of fibers, the following call MUST drop the current frame.
@@ -1420,7 +1256,6 @@ LABEL(DIRECT_CALL_2I) {
 }
 LABEL(DIRECT_CALL_2C) {
     auto args = B3xi12::Decode(reader);
-    LOG_INSTR;
     uint16_t imm = args.xi12.imm12;
     auto target  = literals->at(imm).uintptr;
     // For proper support of fibers, the following call MUST drop the current frame.
@@ -1437,7 +1272,6 @@ LABEL(DIRECT_CALL_2C) {
 }
 LABEL(DIRECT_CALL_2N) {
     auto args = B4xi12i8::Decode(reader);
-    LOG_INSTR;
     auto target  = literals->at(args.xi12.imm12).uintptr;
     auto packed = target
         | (static_cast<uint64_t>(args.xi12.imm4) << I2N_VEC_COUNT_SHIFT)
@@ -1449,7 +1283,6 @@ LABEL(DIRECT_CALL_2N) {
 }
 LABEL(CALL_CFUNC) {
     auto args = B3xri8::Decode(reader);
-    LOG_INSTR;
     auto target = ectype->GetPrimitive(IReg::From(args.xr.r)).u64;
     auto packed = target
         | (static_cast<uint64_t>(args.xr.imm) << I2N_VEC_COUNT_SHIFT)
@@ -1461,8 +1294,7 @@ LABEL(CALL_CFUNC) {
 }
 LABEL(CALL_CLOSURE_SRET) {
     if constexpr (HAS_SRET_SHIFT) {
-        auto args = B1::Decode(reader);
-        LOG_INSTR;
+        B1::Decode(reader);
         auto reference = ectype->GetReference(IReg::IR2);
         reader0        = reader;
         return Execution::GetClosureThunk(reference, true);
@@ -1470,15 +1302,13 @@ LABEL(CALL_CLOSURE_SRET) {
     // fallthrough
 }
 LABEL(CALL_CLOSURE) {
-    auto args = B1::Decode(reader);
-    LOG_INSTR;
+    B1::Decode(reader);
     auto reference = ectype->GetReference(IReg::IR1);
     reader0        = reader;
     return Execution::GetClosureThunk(reference, true);
 }
 LABEL(CALL_CLOSURE_GENERIC) {
-    auto args = B1::Decode(reader);
-    LOG_INSTR;
+    B1::Decode(reader);
     auto receiver = IReg::IR1;
     if (HAS_SRET_SHIFT) { // generic closure calls are always considered as `sret`
         receiver = Cbc::IReg::IR2;
@@ -1489,7 +1319,6 @@ LABEL(CALL_CLOSURE_GENERIC) {
 }
 LABEL(VIRTUAL_CALL) {
     auto args = VirtualCall::Decode(reader);
-    LOG_INSTR;
     auto vnum      = args.vnum;
     auto extDefNum = args.edef;
 
@@ -1514,7 +1343,6 @@ LABEL(VIRTUAL_CALL) {
 
 LABEL(INTERFACE_CALL) {
     auto args = InterfaceCall::Decode(reader);
-    LOG_INSTR;
     auto num       = args.vnum;
     auto interf    = TypeInfo(static_cast<uintptr_t>(args.ti));
 
@@ -1537,7 +1365,6 @@ LABEL(INTERFACE_CALL) {
 }
 LABEL(INTERFACE_CALL_GENERIC) {
     auto args = InterfaceCallGeneric::Decode(reader);
-    LOG_INSTR;
     auto num    = args.vnum;
     auto sret   = args.sret;
     auto interf = TypeInfo(ectype->GetPrimitive(IReg::IR_ACC).u64);
@@ -1589,7 +1416,6 @@ LABEL(IOF_GENERIC) {
 
 LABEL(STRING_INIT) {
     auto args = B13i64i32::Decode(reader);
-    LOG_INSTR;
     auto ref  = reinterpret_cast<StringStorage*>(args.imm64.imm);
     auto offs = (int32_t)args.imm32.imm;
 
@@ -1609,21 +1435,18 @@ LABEL(STRING_INIT) {
 
 LABEL(NULLCHECK) {
     auto args = B2xr::Decode(reader);
-    LOG_INSTR;
     auto ref = ectype->GetReference(args.xr.r.IR());
     NEXT_OR_THROW(ref.value != 0, Type::NoneValueException);
 }
 
 LABEL(DIVCHECK) {
     auto args = B2xr::Decode(reader);
-    LOG_INSTR;
     auto div = ectype->GetPrimitive(args.xr.r.IR());
     NEXT_OR_THROW(div.u64 != 0, Type::ArithmeticException);
 }
 
 LABEL(ARRAY_INDEX_CHECK) {
     auto args = B2rr::Decode(reader);
-    LOG_INSTR;
     auto length = ectype->GetPrimitive(args.rr.x.IR());
     auto index  = ectype->GetPrimitive(args.rr.y.IR());
     NEXT_OR_THROW(index.u64 < length.u64, Type::IndexOutOfBoundsException);
@@ -1631,7 +1454,6 @@ LABEL(ARRAY_INDEX_CHECK) {
 
 LABEL(LOAD_GENERIC_TI) {
     auto args = B9i64::Decode(reader);
-    LOG_INSTR;
     auto termValue = args.imm64.imm;
 
     // Raw reinterpetation of 64 bit value.
@@ -1645,7 +1467,6 @@ LABEL(LOAD_GENERIC_TI) {
 
 LABEL(IOF) {
     auto args = IOF::Decode(reader);
-    LOG_INSTR;
     auto dst      = args.rr.x.IR();
     auto ref      = ectype->GetReference(args.rr.y.IR());
     auto typeInfo = TypeInfo(static_cast<uintptr_t>(args.imm64));
@@ -1655,7 +1476,6 @@ LABEL(IOF) {
 
 LABEL(CATCH) {
     auto args = B2xr::Decode(reader);
-    LOG_INSTR;
     auto exceptionObj = ectype->GetReference(IReg::IR_ACC);
     bool successful   = exceptionObj.value != 0;
     ectype->Put(args.xr.r.IR(), Value::Reference { .value = exceptionObj.value });
@@ -1664,7 +1484,6 @@ LABEL(CATCH) {
 
 LABEL(THROW) {
     auto args = B2xr::Decode(reader);
-    LOG_INSTR;
     auto ref = ectype->GetReference(args.xr.r.IR());
     if (ref.value == 0) {
         FATAL("unexpected null in THROW");
@@ -1673,9 +1492,8 @@ LABEL(THROW) {
 }
 
 #define ATOMIC_FETCH_CASE(OP, op, size)                                                                                \
-    ATOMIC_FETCH_##OP##_##size: {                                                                                      \
+    LABEL(ATOMIC_FETCH_##OP##_##size) {                                                                                      \
         auto args = AtomicOp::Decode(reader);                                                                          \
-        LOG_INSTR;                                                                                                     \
         interpreter.AtomicFetch<uint##size##_t>(                                                                       \
             args.rr1.x.IR(), args.rr1.y.IR(), args.rr2.x.IR(), args.offset,                                            \
             [](auto* atomicVal, auto val) { return atomicVal->fetch_##op(val, std::memory_order_seq_cst); }            \
@@ -1706,9 +1524,8 @@ LABEL(THROW) {
 #undef ATOMIC_FETCH_CASE
 
 #define CAS_CASE(size)                                                                                                 \
-    CAS_##size: {                                                                                                      \
+    LABEL(CAS_##size) {                                                                                                      \
         auto args = AtomicOp::Decode(reader);                                                                          \
-        LOG_INSTR;                                                                                                     \
         interpreter.CASPrim<uint##size##_t>(                                                                           \
             args.rr1.x.IR(), args.rr1.y.IR(), args.rr2.x.IR(), args.rr2.y.IR(), args.offset                            \
         );                                                                                                             \
@@ -1721,17 +1538,15 @@ LABEL(THROW) {
     CAS_CASE(64)
 #undef CAS_CASE
 
-CAS_REF: {
+LABEL(CAS_REF) {
     auto args = AtomicOp::Decode(reader);
-    LOG_INSTR;
     interpreter.CASRef(args.rr1.x.IR(), args.rr1.y.IR(), args.rr2.x.IR(), args.rr2.y.IR(), args.offset);
     NEXT;
 }
 
 #define SWAP_CASE(size)                                                                                               \
-    ATOMIC_SWAP_##size: {                                                                                             \
+    LABEL(ATOMIC_SWAP_##size) {                                                                                             \
         auto args = AtomicOp::Decode(reader);                                                                         \
-        LOG_INSTR;                                                                                                    \
         interpreter.AtomicSwapPrim<uint##size##_t>(                                                                   \
             args.rr1.x.IR(), args.rr1.y.IR(), args.rr2.x.IR(), args.offset                                            \
         );                                                                                                            \
@@ -1744,52 +1559,44 @@ CAS_REF: {
     SWAP_CASE(64)
 #undef SWAP_CASE
 
-ATOMIC_SWAP_REF: {
+LABEL(ATOMIC_SWAP_REF) {
     auto args = AtomicOp::Decode(reader);
-    LOG_INSTR;
     interpreter.AtomicSwapRef(args.rr1.x.IR(), args.rr1.y.IR(), args.rr2.x.IR(), args.offset);
     NEXT;
 }
 
-ATOMIC_LOAD: {
+LABEL(ATOMIC_LOAD) {
     auto args = B4xi12rr::Decode(reader);
-    LOG_INSTR;
     interpreter.AtomicLoad(args.xi12.imm4.LDK(), args.rr.x.IR(), args.rr.y.IR(), args.xi12.imm12);
     NEXT;
 }
 
-ATOMIC_STORE: {
+LABEL(ATOMIC_STORE) {
     auto args = B4xi12rr::Decode(reader);
-    LOG_INSTR;
     interpreter.AtomicStore(args.xi12.imm4.STK(), args.rr.x.IR(), args.rr.y.IR(), args.xi12.imm12);
     NEXT;
 }
 
 #undef NEXT
 #undef NEXT_COND
+#undef LABEL
+#undef LABEL_SYMBOL_IMPL
 }
 
 // clang-format on
 
 void engine_log_int_start(DynamicFunctionHandle* handle, Ectype* ectype)
 {
-    auto& logger = Log::interpretation.Stream(Logging::Level::DEBUG);
-    auto id      = handle->methodDef.GetFileId().id;
-    auto offs    = handle->methodDef.GetOffset().value;
-    logger.PrintFmt("Started interpretation of %p (%u,%u) %ld", handle, id, offs, ectype->funcCtr);
-    logger.NewLine();
+    LOG_DEBUG(Log::interpretation, "Started interpretation of {} <{},{}> {}",
+            Stream::Hex(handle), handle->methodDef.GetFileId().id, handle->methodDef.GetOffset().value, ectype->funcCtr);
 }
 
 void engine_log_int_end(DynamicFunctionHandle* handle, Ectype* ectype)
 {
-    auto& logger = Log::interpretation.Stream(Logging::Level::DEBUG);
-    auto id      = handle->methodDef.GetFileId().id;
-    auto offs    = handle->methodDef.GetOffset().value;
-    logger.PrintFmt("Stopped interpretation of %p (%u,%u)", handle, id, offs);
-    logger.NewLine();
-    logger.Flush();
+    LOG_DEBUG(Log::interpretation, "Stopped interpretation of {} <{},{}>",
+            Stream::Hex(handle), handle->methodDef.GetFileId().id, handle->methodDef.GetOffset().value);
 }
-}
+} // extern "C"
 
 Thunk Interpretation::InterpretationLoop(
     Ectype* ectype,

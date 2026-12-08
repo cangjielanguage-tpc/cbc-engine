@@ -65,6 +65,18 @@ Applications using a `cbcengine` built with `--static-helper` must link the
 matching static helper archive and retain and export its symbols from the
 executable.
 
+## Lean build
+
+```bash
+python3 build.py build --build-type=release --log-level=WARN --no-isa-formatting --strip
+```
+
+- `--build-type=release`: enable release optimizations and disable debug assertions.
+- `--log-level=WARN`: retain warning, error, and fatal logs; compile out info, debug, and trace logs.
+- `--no-isa-formatting`: omit bytecode disassembly and runtime instruction formatting from the engine.
+- `--strip`: build an ELF shared library without debug info or a full symbol table, plus a static archive for linking.
+- `--optimize-size`: use `-Os` for Release C++ sources except `interpretation_loop.cpp`, which retains `-O2`; default is `-O2` everywhere.
+
 ## How to run tests
 
 Build project for the native target with additional `--run-tests` option:

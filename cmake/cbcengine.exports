@@ -1,0 +1,7 @@
+{
+  global:
+    engine_*;
+    interpreter_bridge_init;
+  local:
+    *;
+};

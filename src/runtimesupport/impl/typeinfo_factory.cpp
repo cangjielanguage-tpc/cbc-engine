@@ -210,7 +210,7 @@ static std::optional<DYN_GCTib> ConstructGCTib(TypeInfoBuilder& builder, Utils::
 
 static void LogTypeInfo(Engine::Session& session, Engine::Term targetTerm, DYN_TypeInfo* result, char const* flavor = "(cbc)")
 {
-    Log::typeinfo.Log(Logging::Level::INFO, [&](Stream::Output& out) {
+    LOG_INFO(Log::typeinfo, [&](Stream::Output& out) {
         Stream::ResolvingOutput stream(session, out);
         stream << "TypeInfo " << flavor << " for " << targetTerm << " @ " << Stream::Hex(result) << ":\n"
                << "\t typeInfoName: " << result->typeInfoName << "\n"
@@ -317,10 +317,7 @@ struct TypeInfoBuilder {
         auto* mt = Engine::TypeEnvironment::Of(session).GetMethodTable(targetTerm);
 
         if (!mt) {
-            Log::typeinfo.Log(Logging::Level::ERROR, [&](Stream::Output& out) {
-                Stream::ResolvingOutput stream(session, out);
-                stream << "Failed to build method table for " << targetTerm << Stream::endl;
-            });
+            LOGS_ERROR(Log::typeinfo, session, "Failed to build method table for {}", targetTerm);
             errorCode = ERR_METHOD_TABLE_FAILURE;
             return;
         }
@@ -430,10 +427,7 @@ struct TypeInfoBuilder {
         auto* mt = Engine::TypeEnvironment::Of(session).GetMethodTable(targetTerm);
 
         if (!mt) {
-            Log::typeinfo.Log(Logging::Level::ERROR, [&](Stream::Output& out) {
-                Stream::ResolvingOutput stream(session, out);
-                stream << "Failed to build method table for " << targetTerm << Stream::endl;
-            });
+            LOGS_ERROR(Log::typeinfo, session, "Failed to build method table for {}", targetTerm);
             errorCode = ERR_METHOD_TABLE_FAILURE;
             return;
         }
@@ -479,10 +473,7 @@ struct TypeInfoBuilder {
         }
 
         if (!hasProperLayout) {
-            Log::typeinfo.Log(Logging::Level::ERROR, [&](Stream::Output& out) {
-                Stream::ResolvingOutput stream(session, out);
-                stream << "Failed to build field layout for " << targetTerm << Stream::endl;
-            });
+            LOGS_ERROR(Log::typeinfo, session, "Failed to build field layout for {}", targetTerm);
             errorCode = ERR_FIELD_LAYOUT_BUILD;
             return;
         }
@@ -548,7 +539,7 @@ struct TypeInfoBuilder {
             }
             this->gctib = *gctib;
 
-            Log::typeinfo.Log(Logging::Level::INFO, [&](Stream::Output& out) {
+            LOG_INFO(Log::typeinfo, [&](Stream::Output& out) {
                 Stream::ResolvingOutput stream(session, out);
                 stream << "Ref offsets for " << targetTerm << ":" << Stream::endl;
                 for (auto offset : refFieldOffs) {
@@ -862,10 +853,7 @@ static bool QuerySubterms(
     for (auto i = 0; i < term.GetLength(); i++) {
         auto subterm = term.Subterm(i);
 
-        Log::typeinfo.Log(Logging::Level::TRACE, [&session, &subterm](Stream::Output& out) {
-            Stream::ResolvingOutput stream(session, out);
-            stream << "querying param " << subterm << Stream::endl;
-        });
+        LOGS_TRACE(Log::typeinfo, session, "querying param {}", subterm);
 
         auto ti = manager.AcquireTypeInfo(session, subterm);
         TypeInfo info(nullptr);
@@ -890,10 +878,7 @@ static void* QueryTypeTemplate(Engine::Session& session, char const* typeName)
 
         typeTemplate = (DYN_TypeInfo*)FindTypeSymbol(session, typeName, ".tt");
         if (typeTemplate == nullptr) {
-            Log::typeinfo.Log(Logging::Level::ERROR, [&session, &typeName](Stream::Output& out) {
-                Stream::ResolvingOutput stream(session, out);
-                stream << "failed to query template " << typeName << Stream::endl;
-            });
+            LOGS_ERROR(Log::typeinfo, session, "failed to query template {}", typeName);
         }
     }
     return typeTemplate;
@@ -907,10 +892,7 @@ static std::optional<TypeInfo> QueryTypeInfoAOT(
     if (term.GetLength() > 0) {
         Utils::Vector<DYN_TypeInfo*> infos;
 
-        Log::typeinfo.Log(Logging::Level::TRACE, [&session, &term](Stream::Output& out) {
-            Stream::ResolvingOutput stream(session, out);
-            stream << "querying aot generic " << term << Stream::endl;
-        });
+        LOGS_TRACE(Log::typeinfo, session, "querying aot generic {}", term);
 
         bool allResolved = QuerySubterms(infos, session, manager, term);
         if (!allResolved) {
@@ -924,10 +906,7 @@ static std::optional<TypeInfo> QueryTypeInfoAOT(
         auto typeInfoG = g_CJNativeInterfaceInstance.getOrCreateTypeInfo(typeTemplate, infos.Size(), infos.Data());
         return TypeInfo(typeInfoG);
     } else {
-        Log::typeinfo.Log(Logging::Level::TRACE, [&session, &term](Stream::Output& out) {
-            Stream::ResolvingOutput stream(session, out);
-            stream << "querying " << term << Stream::endl;
-        });
+        LOGS_TRACE(Log::typeinfo, session, "querying {}", term);
 
         auto typeInfo = g_CJNativeInterfaceInstance.typeInfo(typeName);
         if (typeInfo == nullptr) {
@@ -936,10 +915,7 @@ static std::optional<TypeInfo> QueryTypeInfoAOT(
 
             typeInfo = (DYN_TypeInfo*)FindTypeSymbol(session, typeName, ".ti");
             if (typeInfo == nullptr) {
-                Log::typeinfo.Log(Logging::Level::ERROR, [&session, &term](Stream::Output& out) {
-                    Stream::ResolvingOutput stream(session, out);
-                    stream << "failed to query " << term << Stream::endl;
-                });
+                LOGS_ERROR(Log::typeinfo, session, "failed to query {}", term);
                 return std::nullopt;
             }
         }
@@ -1046,10 +1022,7 @@ void InitBuiltinTypeInfos(Engine::Session& session)
 
 std::optional<TypeInfo> CreateTypeInfo(Engine::Session& session, TypeInfoManager& manager, Engine::GlobalTerm term)
 {
-    Log::typeinfo.Log(Logging::Level::TRACE, [&](Stream::Output& out) {
-        Stream::ResolvingOutput stream(session, out);
-        stream << "start building " << term << Stream::endl;
-    });
+    LOGS_TRACE(Log::typeinfo, session, "start building {}", term);
 
     ASSERT(!Engine::Term(term).IsGeneric());
 
@@ -1103,7 +1076,7 @@ std::optional<TypeInfo> CreateTypeInfo(Engine::Session& session, TypeInfoManager
         }
     };
     auto ti = createTypeInfo();
-    Log::typeinfo.Log(Logging::Level::TRACE, [&](Stream::Output& out) {
+    LOG_TRACE(Log::typeinfo, [&](Stream::Output& out) {
         Stream::ResolvingOutput stream(session, out);
         if (ti.has_value()) {
             stream << "successfuly built " << term << " with " << ti->Raw() << Stream::endl;

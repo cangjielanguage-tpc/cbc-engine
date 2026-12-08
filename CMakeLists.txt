@@ -248,7 +248,14 @@ if(APPLE)
 else()
   set(CMAKE_CXX_FLAGS_DEBUG "-g -gz ${DEBUG_OPTIONS}")
 endif()
-set(CMAKE_CXX_FLAGS_RELEASE "-O2 -DNDEBUG")
+option(CBC_ENGINE_OPTIMIZE_SIZE "Compile Release C++ sources except the interpreter loop with -Os" OFF)
+if(CBC_ENGINE_OPTIMIZE_SIZE)
+  set(CMAKE_CXX_FLAGS_RELEASE "-Os -DNDEBUG")
+else()
+  set(CMAKE_CXX_FLAGS_RELEASE "-O2 -DNDEBUG")
+endif()
+set_property(SOURCE src/interpreter/interpretation_loop.cpp APPEND PROPERTY
+  COMPILE_OPTIONS "$<$<CONFIG:Release>:-O2>")
 
 include(CheckIPOSupported)
 check_ipo_supported(RESULT ipo_supported)
@@ -256,8 +263,13 @@ if(ipo_supported)
   set(CMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE ON)
 endif()
 
+if(CMAKE_EXECUTABLE_FORMAT STREQUAL "ELF")
+  add_compile_options("$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:CXX>>:-ffunction-sections;-fdata-sections>")
+endif()
+
 # cbc_lib is core part that is shared between unit tests and resulting cbcengine shared lib
 # runtime specific sources are needed only for cbcengine
+option(CBC_ENGINE_ENABLE_ISA_FORMATTING "Build ISA disassembly and runtime instruction formatting" ON)
 file(GLOB_RECURSE COMMON_LIB_SOURCES CONFIGURE_DEPENDS "src/*.cpp")
 list(FILTER COMMON_LIB_SOURCES EXCLUDE REGEX "src/runtimesupport/.*")
 list(FILTER COMMON_LIB_SOURCES EXCLUDE REGEX "src/arch_os/.*")
@@ -266,101 +278,155 @@ add_subdirectory(src/arch_os/)
 
 set(LIB_SOURCES ${COMMON_LIB_SOURCES})
 
-add_library(cbc_lib OBJECT ${LIB_SOURCES})
-
-set_target_properties(cbc_lib PROPERTIES
-  CXX_VISIBILITY_PRESET hidden
-  POSITION_INDEPENDENT_CODE ON)
-
-target_compile_options(cbc_lib PRIVATE
-  -fno-omit-frame-pointer
-  -fno-stack-protector
-  -fno-exceptions
-  -fno-asynchronous-unwind-tables
-  -fno-unwind-tables
-)
-
-if(COMPILER_WARNINGS)
-  target_compile_options(cbc_lib PRIVATE ${ADDITIONAL_COMPILER_WARNINGS})
+set(CBC_ENGINE_LOG_LEVEL TRACE CACHE STRING "Maximum compiled engine log level")
+set(cbc_log_levels OFF FATAL ERROR WARN INFO DEBUG TRACE)
+set_property(CACHE CBC_ENGINE_LOG_LEVEL PROPERTY STRINGS ${cbc_log_levels})
+list(FIND cbc_log_levels "${CBC_ENGINE_LOG_LEVEL}" cbc_log_level_number)
+if(cbc_log_level_number EQUAL -1)
+  message(FATAL_ERROR "CBC_ENGINE_LOG_LEVEL must be one of: ${cbc_log_levels}")
 endif()
 
-if(NOT APPLE)
-  target_compile_options(cbc_lib PRIVATE
-    -fno-plt
+function(configure_cbc_core target enable_isa_formatting)
+  add_library(${target} OBJECT ${LIB_SOURCES})
+
+  set_target_properties(${target} PROPERTIES
+    CXX_VISIBILITY_PRESET hidden
+    VISIBILITY_INLINES_HIDDEN ON
+    POSITION_INDEPENDENT_CODE ON)
+
+  target_compile_options(${target} PRIVATE
+    -fno-omit-frame-pointer
+    -fno-stack-protector
+    -fno-exceptions
+    -fno-asynchronous-unwind-tables
+    -fno-unwind-tables
   )
-endif()
 
-target_include_directories(cbc_lib PUBLIC "src")
+  if(COMPILER_WARNINGS)
+    target_compile_options(${target} PRIVATE ${ADDITIONAL_COMPILER_WARNINGS})
+  endif()
 
-if(UNIT_TEST_MODE)
-  target_compile_definitions(cbc_lib PRIVATE UNIT_TEST_MODE)
-endif()
+  if(NOT APPLE)
+    target_compile_options(${target} PRIVATE -fno-plt)
+  endif()
+
+  target_include_directories(${target} PUBLIC "${PROJECT_SOURCE_DIR}/src")
+  target_include_directories(${target} PRIVATE "${PLATFORM_DIR}")
+  target_compile_definitions(${target} PUBLIC
+    CBC_ENGINE_LOG_LEVEL=${cbc_log_level_number}
+    $<$<BOOL:${enable_isa_formatting}>:CBC_ENGINE_ENABLE_ISA_FORMATTING=1>)
+
+  if(UNIT_TEST_MODE)
+    target_compile_definitions(${target} PRIVATE UNIT_TEST_MODE)
+  endif()
+
+  if(INT_SYMS)
+    target_compile_options(${target} PRIVATE "-DINT_SYMS")
+  endif()
+endfunction()
+
+configure_cbc_core(cbc_lib ${CBC_ENGINE_ENABLE_ISA_FORMATTING})
 
 file(GLOB_RECURSE ENGINE_SOURCES CONFIGURE_DEPENDS "src/runtimesupport/*.cpp")
 
-# NOTE: platform-specific sources are supported only for cbcengine shared lib
-add_library(cbcengine SHARED ${PLATFORM_SOURCES} ${ENGINE_SOURCES})
-target_include_directories(cbcengine PUBLIC "include")
-target_include_directories(cbcengine PUBLIC "third_party/mrt/include")
-target_include_directories(cbc_lib PRIVATE "${PLATFORM_DIR}")
-target_link_libraries(cbcengine PRIVATE
-  cbc_lib
-  ${CMAKE_DL_LIBS}
-)
+add_library(cbcengine_static STATIC ${PLATFORM_SOURCES} ${ENGINE_SOURCES})
+set_target_properties(cbcengine_static PROPERTIES
+  OUTPUT_NAME cbcengine
+  POSITION_INDEPENDENT_CODE ON
+  CXX_VISIBILITY_PRESET hidden
+  VISIBILITY_INLINES_HIDDEN ON)
+target_include_directories(cbcengine_static PUBLIC include third_party/mrt/include)
+target_link_libraries(cbcengine_static PRIVATE cbc_lib ${CMAKE_DL_LIBS})
 
 option(STATIC_HELPER "Resolve cbcengine helper symbols from the application" OFF)
 if(STATIC_HELPER)
   if(NOT APPLE)
     message(FATAL_ERROR "STATIC_HELPER is supported only for Apple targets")
   endif()
-  target_compile_definitions(cbcengine PRIVATE STATIC_HELPER)
+  target_compile_definitions(cbcengine_static PRIVATE STATIC_HELPER)
 endif()
 
-if(NOT APPLE)
-  target_link_options(cbcengine PRIVATE
+set(cbcengine_archive "${CMAKE_CURRENT_BINARY_DIR}/${CMAKE_STATIC_LIBRARY_PREFIX}cbcengine${CMAKE_STATIC_LIBRARY_SUFFIX}")
+set_source_files_properties("${cbcengine_archive}" PROPERTIES GENERATED TRUE HEADER_FILE_ONLY TRUE)
+add_library(cbcengine_shared SHARED "${cbcengine_archive}")
+set_target_properties(cbcengine_shared PROPERTIES
+  OUTPUT_NAME cbcengine
+  LINKER_LANGUAGE CXX)
+target_include_directories(cbcengine_shared PUBLIC include third_party/mrt/include)
+if(APPLE)
+  target_link_libraries(cbcengine_shared PRIVATE cbcengine_static)
+  target_link_options(cbcengine_shared PRIVATE "LINKER:-force_load,$<TARGET_FILE:cbcengine_static>")
+else()
+  target_link_libraries(cbcengine_shared PRIVATE
+    "-Wl,--whole-archive" cbcengine_static "-Wl,--no-whole-archive")
+endif()
+
+if(CMAKE_EXECUTABLE_FORMAT STREQUAL "ELF")
+  set(export_map_path "${CMAKE_CURRENT_SOURCE_DIR}/cmake/cbcengine.exports")
+  set_property(TARGET cbcengine_shared APPEND PROPERTY LINK_DEPENDS "${export_map_path}")
+  target_link_options(cbcengine_shared PRIVATE
+    "LINKER:--version-script=${export_map_path}"
+    "$<$<CONFIG:Release>:-Wl,-Map,${CMAKE_CURRENT_BINARY_DIR}/libcbcengine.map>")
+endif()
+
+# TODO: Validate an iOS exported-symbol list matching the public engine API.
+
+if(CBC_ENGINE_STRIP)
+  target_compile_options(cbc_lib PRIVATE -g0)
+  target_compile_options(cbcengine_static PRIVATE -g0)
+  target_link_options(cbcengine_shared PRIVATE "LINKER:--strip-all")
+endif()
+
+if(ANDROID)
+  target_link_options(cbcengine_shared PRIVATE
+    "LINKER:-z,max-page-size=16384"
+    "$<$<CONFIG:Release>:-Wl,--pack-dyn-relocs=android>")
+endif()
+
+if(CMAKE_EXECUTABLE_FORMAT STREQUAL "ELF")
+  target_link_options(cbcengine_shared PRIVATE
     "-Wl,-z,noexecstack"
     "-Wl,-z,relro"
     "-Wl,-z,now"
+    "$<$<CONFIG:Release>:LINKER:--gc-sections>"
+  )
+elseif(APPLE)
+  target_link_options(cbcengine_shared PRIVATE "$<$<CONFIG:Release>:LINKER:-dead_strip>")
+endif()
+
+# rt_syms.cpp dlopens "@rpath/libcbcengine-helper.dylib"; libcbcengine.dylib
+# needs its own rpath or dyld fails with "no LC_RPATH's found"
+# (DYLD_FALLBACK_LIBRARY_PATH is not consulted for @rpath dlopens, and the
+# hardened runtime strips DYLD_* env vars). The stdx extension dylibs are
+# dlopened by bare name at interpreter init; on Linux a dlopen only consults
+# the calling object's DT_RUNPATH, so libcbcengine carries the stdx path
+# itself. The stdx path resolves in the packed toolchain
+# (runtime/lib/<arch>_cjnative is four levels below the toolchain root) and
+# is simply dead in the build tree. iOS builds use STATIC_HELPER and never
+# dlopen the helper; the extra rpaths are harmless there.
+if(APPLE)
+  target_link_options(cbcengine_shared PRIVATE
+    "-Wl,-rpath,@loader_path"
+    "-Wl,-rpath,@loader_path/../../../../stdx/dynamic/stdx"
   )
 else()
-  # rt_syms.cpp dlopens "@rpath/libcbcengine-helper.dylib"; libcbcengine.dylib
-  # needs its own rpath or dyld fails with "no LC_RPATH's found"
-  # (DYLD_FALLBACK_LIBRARY_PATH is not consulted for @rpath dlopens, and the
-  # hardened runtime strips DYLD_* env vars). The stdx extension dylibs are
-  # dlopened by bare name at interpreter init; on Linux a dlopen only consults
-  # the calling object's DT_RUNPATH, so libcbcengine carries the stdx path
-  # itself. The stdx path resolves in the packed toolchain
-  # (runtime/lib/<arch>_cjnative is four levels below the toolchain root) and
-  # is simply dead in the build tree. iOS builds use STATIC_HELPER and never
-  # dlopen the helper; the extra rpaths are harmless there.
-  if(APPLE)
-    target_link_options(cbcengine PRIVATE
-      "-Wl,-rpath,@loader_path"
-      "-Wl,-rpath,@loader_path/../../../../stdx/dynamic/stdx"
-    )
-  else()
-    target_link_options(cbcengine PRIVATE
-      "-Wl,-rpath,$ORIGIN"
-      "-Wl,-rpath,$ORIGIN/../../../../stdx/dynamic/stdx"
-    )
-  endif()
-endif()
-
-if(INT_SYMS)
-  target_compile_options(cbc_lib PRIVATE "-DINT_SYMS")
-endif()
-
-set_target_properties(cbcengine PROPERTIES POSITION_INDEPENDENT_CODE ON)
-
-if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
-  set_target_properties(cbcengine PROPERTIES OUTPUT_NAME "cbcengine")
+  target_link_options(cbcengine_shared PRIVATE
+    "-Wl,-rpath,$ORIGIN"
+    "-Wl,-rpath,$ORIGIN/../../../../stdx/dynamic/stdx"
+  )
 endif()
 
 string(TOLOWER "${CMAKE_OSX_SYSROOT}" CBC_OSX_SYSROOT_LOWER)
-if(NOT (CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND CBC_OSX_SYSROOT_LOWER MATCHES "iphone"))
+if(CBC_ENGINE_ENABLE_ISA_FORMATTING AND NOT ANDROID
+    AND NOT (CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND CBC_OSX_SYSROOT_LOWER MATCHES "iphone"))
   add_subdirectory(tools/dis)
 endif()
 
 if(BUILD_TESTING)
+  if(CBC_ENGINE_ENABLE_ISA_FORMATTING)
+    add_library(cbc_test_lib ALIAS cbc_lib)
+  else()
+    configure_cbc_core(cbc_test_lib ON)
+  endif()
   add_subdirectory(test)
 endif()
