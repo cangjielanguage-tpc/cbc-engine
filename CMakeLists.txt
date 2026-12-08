@@ -290,7 +290,7 @@ if(NOT APPLE)
   )
 endif()
 
-target_include_directories(cbc_lib PUBLIC "src")
+target_include_directories(cbc_lib PUBLIC "src" "include")
 
 if(UNIT_TEST_MODE)
   target_compile_definitions(cbc_lib PRIVATE UNIT_TEST_MODE)

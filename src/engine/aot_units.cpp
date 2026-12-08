@@ -24,26 +24,31 @@ static RegisteredUnit units[MaxUnits];
 static std::atomic<size_t> unitCount {0};
 static std::mutex registrationLock;
 
-char const* Descriptor::PackageName() const { return Bytes(name); }
-
-char const* Descriptor::Bytes(int32_t offset) const { return reinterpret_cast<char const*>(this) + offset; }
-
-char const* Descriptor::Body(uint32_t defIndex) const
+char const* Bytes(CbcAotDescriptor const& descriptor, int32_t offset)
 {
-    auto table = Bytes(defTable);
+    return reinterpret_cast<char const*>(&descriptor) + offset;
+}
+
+char const* PackageName(CbcAotDescriptor const& descriptor) { return Bytes(descriptor, descriptor.name); }
+
+char const* Body(CbcAotDescriptor const& descriptor, uint32_t defIndex)
+{
+    auto table     = Bytes(descriptor, descriptor.defTable);
     int32_t offset = 0;
     std::memcpy(&offset, table + defIndex * sizeof(offset), sizeof(offset));
     return table + offset;
 }
 
-void** Descriptor::FuncSlot(uint32_t index) const
+void** FuncSlot(RegisteredUnit const& unit, uint32_t index)
 {
-    return reinterpret_cast<void**>(const_cast<char*>(Bytes(funcTable))) + index;
+    auto table = Bytes(*unit.descriptor, unit.descriptor->funcTable);
+    return reinterpret_cast<void**>(const_cast<char*>(table)) + index;
 }
 
-void** Descriptor::FuhSlot(uint32_t index) const
+void** FuhSlot(RegisteredUnit const& unit, uint32_t index)
 {
-    return reinterpret_cast<void**>(const_cast<char*>(Bytes(fuhTable))) + index;
+    auto table = Bytes(*unit.descriptor, unit.descriptor->fuhTable);
+    return reinterpret_cast<void**>(const_cast<char*>(table)) + index;
 }
 
 /// The shared object that carries `address`. The unit hands over a descriptor,
@@ -57,7 +62,7 @@ static void* FindHandle(char const* address)
     return info.dli_fbase;
 }
 
-bool RegisterUnit(Descriptor const* descriptor)
+bool RegisterUnit(CbcAotDescriptor const* descriptor)
 {
     if (descriptor == nullptr) {
         return false;
@@ -72,7 +77,7 @@ bool RegisterUnit(Descriptor const* descriptor)
 
     auto& entry       = units[slot];
     entry.descriptor  = descriptor;
-    entry.packageName = descriptor->PackageName();
+    entry.packageName = PackageName(*descriptor);
     entry.handle      = FindHandle(reinterpret_cast<char const*>(descriptor));
     entry.file        = nullptr;
 
@@ -184,12 +189,8 @@ RegisteredUnit const* FindUnit(Image::FileId file)
 
 char const* BodyAddress(RegisteredUnit const& unit, uint32_t defIndex)
 {
-    return unit.descriptor->Body(defIndex);
+    return Body(*unit.descriptor, defIndex);
 }
-
-void** FuncSlot(RegisteredUnit const& unit, uint32_t index) { return unit.descriptor->FuncSlot(index); }
-
-void** FuhSlot(RegisteredUnit const& unit, uint32_t index) { return unit.descriptor->FuhSlot(index); }
 
 /// Both tables live in the unit's `.bss`, so they start zeroed and the slot is
 /// claimed with a compare-exchange against zero.

@@ -69,6 +69,27 @@ typedef enum CbcStatus {
     CBC_PLATFORM_ERROR
 } CbcStatus;
 
+////////////////// Compiler-emitted AOT units. //////////////////
+
+/// The `.cbc_info` block a compiler-emitted AOT unit's load-time initialization
+/// hands to `engine_register_aot_unit`, as laid out by `CbcFileObjectWriter`.
+///
+/// The offsets are 32-bit and relative to the descriptor start, so they are
+/// signed: a table may sit on either side of the descriptor. The package name
+/// is inlined right after the fixed part.
+typedef struct CbcAotDescriptor {
+    int32_t name;
+    int32_t defTable;
+    int32_t funcTable;
+    int32_t fuhTable;
+    int32_t gvTable;
+    int32_t typeTable;
+    uint32_t defCount;
+    uint32_t funcCount;
+    uint32_t gvCount;
+    uint32_t typeCount;
+} CbcAotDescriptor;
+
 ////////////////// Configuration stage. //////////////////
 
 #define CBC_FIND_SYM_ERR_MAX_LEN 256
@@ -191,6 +212,12 @@ CBC_EXPORT CbcStatus engine_lib_initialize_builtins(CjBuiltins* builtins);
 
 /// Install a validated hotfix set at a runtime-supported startup safe point.
 CBC_EXPORT CbcStatus engine_apply_hotfix_patches();
+
+/// Register a compiler-emitted AOT unit from its descriptor.
+///
+/// Called by the unit's own load-time initialization, so it must not depend
+/// on any engine state. Units that do not fit are dropped.
+CBC_EXPORT void engine_register_aot_unit(CbcAotDescriptor const* descriptor);
 
 ////////////////// Convenience wrappers. //////////////////
 

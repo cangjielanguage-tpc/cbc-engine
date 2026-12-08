@@ -346,24 +346,30 @@ CBC_EXPORT int interpreter_bridge_init(
     const char** options
 );
 
-/// Entry point of a compiler-emitted AOT unit: its load-time initialization
-/// calls this with the unit descriptor.
-///
 /// Only records the unit. The call arrives from inside `dlopen`, or before
 /// `main`, i.e. while `GetEngineInstance()` is still unset, so resolving
 /// anything here is not possible; the tables are filled lazily, per unit,
 /// when a reference into that unit is first resolved.
-CBC_EXPORT void cbc_register(Engine::Aot::Descriptor const* descriptor)
+CBC_EXPORT void engine_register_aot_unit(CbcAotDescriptor const* descriptor)
 {
     if (descriptor == nullptr) {
-        LOG_WARN(RTSupport::Log::rt, "cbc_register: null descriptor");
+        LOG_WARN(RTSupport::Log::rt, "engine_register_aot_unit: null descriptor");
         return;
     }
     if (!Engine::Aot::RegisterUnit(descriptor)) {
-        LOG_WARN(RTSupport::Log::rt, "cbc_register: too many AOT units, dropping {}", descriptor->PackageName());
+        LOG_WARN(
+            RTSupport::Log::rt,
+            "engine_register_aot_unit: too many AOT units, dropping {}",
+            Engine::Aot::PackageName(*descriptor)
+        );
         return;
     }
-    LOG_TRACE(RTSupport::Log::rt, "cbc_register: unit \"{}\" at {}", descriptor->PackageName(), descriptor);
+    LOG_TRACE(
+        RTSupport::Log::rt,
+        "engine_register_aot_unit: unit \"{}\" at {}",
+        Engine::Aot::PackageName(*descriptor),
+        descriptor
+    );
 }
 
 CBC_EXPORT CbcStatus engine_set_cbcpath(char const* cbcPath)
