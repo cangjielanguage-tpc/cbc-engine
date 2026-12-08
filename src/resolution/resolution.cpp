@@ -97,7 +97,7 @@ std::optional<uint32_t> Resolver::GetFlatSize(Type type) { return fieldManager->
 Resolver::Resolver(Session& session, Identifier<Image::MethodDefinition> method)
     : session(session),
       tiManager(TypeInfoManager::Of(session)),
-      fieldManager(FieldLayoutManager::New(session, tiManager)),
+      fieldManager(&FieldLayoutManager::Of(session)),
       termManager(TermManager::Of(session)),
       method(method),
       regionId(0)
@@ -248,16 +248,15 @@ struct ResolverProxy {
                             if (ref.refType.IsAotPromoted()) {
                                 return ResolveAotInstanceField(resolver, ref);
                             }
-                            auto optlayout = resolver.fieldManager->GetLayout(ref.refType);
-                            if (!optlayout.has_value()) {
+                            auto layout = resolver.fieldManager->GetLayout(ref.refType);
+                            if (!layout) {
                                 return std::nullopt;
                             }
-                            auto layout = *optlayout;
 
                             uint32_t ordinal = 0;
                             auto optoffset   = [&]() {
                                 std::optional<uint32_t> offset {};
-                                for (auto& field : layout->fields) {
+                                for (auto& field : layout->Fields()) {
                                     if (!field.definition)
                                         continue;
                                     auto def       = Decode::Read(resolver, *field.definition);
@@ -778,11 +777,10 @@ struct ResolverProxy {
             case TermKind::TUPLE:
             case TermKind::PACKED_TUPLE_HACK: {
                 ASSERT(idx < term.GetLength());
-                auto optLayout = resolver.fieldManager->GetLayout(term);
-                if (!optLayout) {
+                auto layout = resolver.fieldManager->GetLayout(term);
+                if (!layout) {
                     return std::nullopt;
                 }
-                auto layout    = *optLayout;
                 auto offset    = layout->fields[idx].offset;
                 auto fieldType = Type(term.Subterm(idx), resolver);
                 return InstanceField::Content {

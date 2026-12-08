@@ -28,22 +28,70 @@ static std::optional<uint32_t> AlignUp(std::optional<uint32_t> val, uint32_t ali
     return MathUtils::AlignUp(*val, alignment);
 }
 
-FieldLayout::FieldLayout(Content&& content) : content(std::make_shared<Content>(content)) {}
+FieldLayout::FieldsView::Iterator::Iterator(FieldLayout const* content) : content(content)
+{
+    while (level < content->hierarchy.Size() && content->hierarchy[level]->fields.Empty()) {
+        ++level;
+    }
+}
 
-std::shared_ptr<FieldLayout::Content const> FieldLayout::operator->() const { return content; }
-
-FieldLayout::Content const& FieldLayout::operator*() const { return *content; }
+FieldLayout::FieldsView::Iterator& FieldLayout::FieldsView::Iterator::operator++()
+{
+    ++index;
+    while (level < content->hierarchy.Size() && index == content->hierarchy[level]->fields.Size()) {
+        ++level;
+        index = 0;
+    }
+    return *this;
+}
 
 /// Fully local implementation of the field layout manager.
 struct FLManager : public FieldLayoutManager {
     Session& session;
     TypeInfoManager& typeInfoManager;
-    std::unordered_map<Term, FieldLayout, Term::Hasher> cache;
+    Arena arena;
+    std::unordered_map<Term, FieldLayout const*, Term::Hasher> cache;
+
+    struct Builder {
+        Utils::Vector<FieldLayout::Entry> fields;
+        Utils::Span<FieldLayout const* const> hierarchy;
+        FieldLayout::SizeDesc desc {};
+
+        Builder() = default;
+
+        explicit Builder(FieldLayout const& base) : hierarchy(base.hierarchy), desc(base.desc) {}
+    };
+
+    FieldLayout const* Store(FieldLayout content)
+    {
+        content.fieldCount = content.fields.Size();
+        for (auto* ancestor : content.hierarchy) {
+            content.fieldCount += ancestor->fields.Size();
+        }
+        auto stored = arena.New<FieldLayout>(content);
+        Utils::Vector<FieldLayout const*> hierarchy;
+        hierarchy.Reserve(content.hierarchy.Size() + 1); // FIXME: if you can reserve, allocate the array in-front
+        for (auto* ancestor : content.hierarchy) {
+            hierarchy.PushBack(ancestor);
+        }
+        hierarchy.PushBack(stored);
+        stored->hierarchy = arena.Copy(Utils::Span<FieldLayout const* const>(hierarchy));
+        return stored;
+    }
+
+    FieldLayout const* Store(Builder const& builder)
+    {
+        return Store(
+            FieldLayout { .fields    = arena.Copy(Utils::Span<FieldLayout::Entry const>(builder.fields)),
+                          .hierarchy = builder.hierarchy,
+                          .desc      = builder.desc }
+        );
+    }
 
     FLManager(Session& session, TypeInfoManager& typeInfoManager) : session(session), typeInfoManager(typeInfoManager)
     {}
 
-    std::optional<FieldLayout> GetLayout(Term term) override
+    FieldLayout const* GetLayout(Term term) override
     {
         LOGS_INFO(Log::fields, session, "requested field layout for {}", term);
 
@@ -51,18 +99,13 @@ struct FLManager : public FieldLayoutManager {
             term = term.Subterm(0);
         }
 
-        std::optional<FieldLayout> layout = std::nullopt;
-
         if (auto it = cache.find(term); it != cache.end()) {
-            // FIXME: recursion detection
             return it->second;
-        } else {
-            auto layout = BuildLayout(term);
-            if (layout.has_value()) {
-                cache.insert({ term, *layout });
-            }
-            return layout;
         }
+        cache.emplace(term, nullptr);
+        auto* layout   = BuildLayout(term);
+        cache.at(term) = layout;
+        return layout;
     }
 
     /// The size of a field of given type.
@@ -158,8 +201,8 @@ struct FLManager : public FieldLayoutManager {
             case TermKind::UNION_ENUM:
             case TermKind::TYPE:       {
                 auto optlayout = GetLayout(term);
-                if (optlayout.has_value()) {
-                    auto layout = *optlayout;
+                if (optlayout) {
+                    auto layout = optlayout;
                     return layout->desc.alignment;
                 }
                 return MAX_ALIGN;
@@ -250,10 +293,10 @@ struct FLManager : public FieldLayoutManager {
                 // Absent offsets must be handled separately.
                 // Here we will just ignore possible errors.
                 auto optlayout = GetLayout(term);
-                if (!optlayout.has_value()) {
+                if (!optlayout) {
                     return;
                 }
-                for (auto& field : (**optlayout).fields) {
+                for (auto& field : optlayout->Fields()) {
                     if (!field.offset.has_value()) {
                         return;
                     }
@@ -285,8 +328,8 @@ private:
             return sizeof(void*);
         }
         auto optlayout = GetLayout(term);
-        if (optlayout.has_value()) {
-            auto layout = *optlayout;
+        if (optlayout) {
+            auto layout = optlayout;
             return layout->desc.size;
         }
         return std::nullopt;
@@ -325,37 +368,37 @@ private:
         }
     };
 
-    std::optional<FieldLayout> BuildLayout(Term term)
+    FieldLayout const* BuildLayout(Term term)
     {
         LOGS_INFO(Log::fields, session, "starting to build layout for {}", term);
 
         auto kind = term.GetKind();
 
-        std::optional<FieldLayout> layout {};
+        FieldLayout const* layout = nullptr;
 
         if (kind == TermKind::TYPE) {
             auto def = Decode::Read(session, ExtractTypeDefIdentifier(term));
             layout   = BuildLayoutCbc(term, def);
         } else if (kind == TermKind::VARRAY) {
-            FieldLayout::Content content;
+            Builder content;
             content.desc.alignment = GetFlatAlignment(term.Subterm(0));
             content.desc.size      = GetFlatSize(term);
-            layout                 = std::move(content);
+            layout                 = Store(content);
         } else if (kind == TermKind::TUPLE) {
             SizeAlignmentAccumulator acc { this, 0, 1 };
-            FieldLayout::Content content;
+            Builder content;
             auto len = term.GetLength();
             for (uint32_t i = 0; i < len; i++) {
                 acc.AddField(content.fields, term.Subterm(i), std::nullopt);
             }
             content.desc.alignment = acc.alignment;
             content.desc.size      = AlignUp(acc.size, acc.alignment);
-            layout                 = std::move(content);
+            layout                 = Store(content);
         } else if (kind == TermKind::PACKED_TUPLE_HACK) {
             // Packed layout: no padding between fields, alignment 1,
             // to match the CJNative ABI for union enums (tag u32 + payload, unaligned).
             SizeAlignmentAccumulator acc { this, 0, 1 };
-            FieldLayout::Content content;
+            Builder content;
             auto len = term.GetLength();
             for (uint32_t i = 0; i < len; i++) {
                 auto fieldType = term.Subterm(i);
@@ -366,11 +409,11 @@ private:
             ASSERT(acc.alignment == 1);
             content.desc.alignment = 1;
             content.desc.size      = acc.size;
-            layout                 = std::move(content);
+            layout                 = Store(content);
         } else if (kind == TermKind::OPTION && !term.IsReference()) {
             ClassSubstitution substitute(session, term);
             SizeAlignmentAccumulator acc { this, 0, 1 };
-            FieldLayout::Content content;
+            Builder content;
             acc.AddField(content.fields, Term::Predefined(TermKind::BOOLEAN), std::nullopt);
 
             auto def      = Decode::Read(session, ExtractTypeDefIdentifier(term));
@@ -380,11 +423,11 @@ private:
 
             content.desc.alignment = acc.alignment;
             content.desc.size      = AlignUp(acc.size, acc.alignment);
-            layout                 = std::move(content);
+            layout                 = Store(content);
         } else if (kind == TermKind::OPTION && term.IsReference()) {
             ClassSubstitution substitute(session, term);
             SizeAlignmentAccumulator acc { this, 0, 1 };
-            FieldLayout::Content content;
+            Builder content;
             acc.AddField(content.fields, Term::Predefined(TermKind::UNIT), std::nullopt);
 
             auto def      = Decode::Read(session, ExtractTypeDefIdentifier(term));
@@ -394,11 +437,11 @@ private:
 
             content.desc.alignment = acc.alignment;
             content.desc.size      = acc.size;
-            layout                 = std::move(content);
+            layout                 = Store(content);
         } else if (kind == TermKind::PRIMITIVE_ENUM) {
             ClassSubstitution substitute(session, term);
             SizeAlignmentAccumulator acc { this, 0, 1 };
-            FieldLayout::Content content;
+            Builder content;
 
             auto def      = Decode::Read(session, ExtractTypeDefIdentifier(term));
             auto someType = TermManager::Resolve(session, def.GetEnumType());
@@ -407,7 +450,7 @@ private:
 
             content.desc.alignment = acc.alignment;
             content.desc.size      = acc.size;
-            layout                 = std::move(content);
+            layout                 = Store(content);
         } else if (kind == TermKind::UNION_ENUM) {
             ClassSubstitution substitute(session, term);
             // for some reason CJNative packs their enums tightly
@@ -427,15 +470,15 @@ private:
                 size = std::max(size, *fieldSize);
             }
             if (failed) {
-                layout = std::nullopt;
+                layout = nullptr;
             } else {
-                layout = FieldLayout::Content { .desc = { size, alignment } };
+                layout = Store(FieldLayout { .desc = { size, alignment } });
             }
         } else if (kind == TermKind::AOT_TYPE) {
             FATAL("Unreachable");
         }
 
-        if (layout.has_value()) {
+        if (layout) {
             LOGS_DEBUG(Log::fields, session, "{} {}", term, *layout);
         } else {
             LOGS_DEBUG(Log::fields, session, "failed to build layout for {}", term);
@@ -443,14 +486,14 @@ private:
         return layout;
     }
 
-    std::optional<FieldLayout> BuildLayoutAot(Term term, Image::TypeDefinition& def)
+    FieldLayout const* BuildLayoutAot(Term term, Image::TypeDefinition& def)
     {
         ClassSubstitution substitute(session, term);
         auto optlayout = GetTypeBaseLayout(substitute, def);
         if (!optlayout.has_value()) {
-            return std::nullopt;
+            return nullptr;
         }
-        FieldLayout::Content layout(std::move(*optlayout));
+        Builder layout(*optlayout);
 
         if (term.IsGeneric()) {
             // We can not properly query offsets of generic aot type.
@@ -466,17 +509,17 @@ private:
                     FieldLayout::Entry { .definition = fieldId, .fieldType = fieldType, .offset = std::nullopt }
                 );
             }
-            return layout;
+            return Store(layout);
         }
 
         // Concrete term path.
         auto typeInfo = typeInfoManager.AcquireTypeInfo(session, term);
 
         if (!typeInfo.has_value()) {
-            return std::nullopt;
+            return nullptr;
         }
 
-        size_t ordinal = layout.fields.Size();
+        size_t ordinal = layout.hierarchy.Empty() ? 0 : layout.hierarchy.Back()->fieldCount;
         for (auto fieldId : Reader::Resolve(session, def.GetInstanceFields())) {
             auto def = Decode::Read(session, fieldId);
             // FIXME: substitution
@@ -492,17 +535,17 @@ private:
         layout.desc.size      = RTSupport::MetaInfo::GetTypeSize(*typeInfo);
         layout.desc.alignment = RTSupport::MetaInfo::GetAlign(*typeInfo);
 
-        return layout;
+        return Store(layout);
     }
 
-    std::optional<FieldLayout> BuildLayoutCbc(Term term, Image::TypeDefinition& def)
+    FieldLayout const* BuildLayoutCbc(Term term, Image::TypeDefinition& def)
     {
         ClassSubstitution substitute(session, term);
         auto optlayout = GetTypeBaseLayout(substitute, def);
         if (!optlayout.has_value()) {
-            return std::nullopt;
+            return nullptr;
         }
-        FieldLayout::Content layout(std::move(*optlayout));
+        Builder layout(*optlayout);
 
         SizeAlignmentAccumulator acc { this, layout.desc.size, layout.desc.alignment };
 
@@ -517,25 +560,23 @@ private:
         layout.desc.alignment = acc.alignment;
         layout.desc.size      = AlignUp(acc.size, acc.alignment);
 
-        return FieldLayout(std::move(layout));
+        return Store(layout);
     }
 
     /// Layout of the super type for classes or empty layout for records.
-    std::optional<FieldLayout::Content> GetTypeBaseLayout(ClassSubstitution& substitute, Image::TypeDefinition& def)
+    std::optional<FieldLayout> GetTypeBaseLayout(ClassSubstitution& substitute, Image::TypeDefinition& def)
     {
         auto super = TermManager::Resolve(session, def.GetSuperType());
         if (super.GetKind() == TermKind::UNDEFINED) {
             return std::nullopt;
         } else if (def.GetFlags().Is(Image::TypeKind::RECORD)) {
-            return FieldLayout::Content();
-        } else if (def.GetFlags().Is(Image::TypeKind::RECORD)) {
-            return FieldLayout::Content();
+            return FieldLayout();
         } else if (super.GetKind() == TermKind::TYPE) {
             auto opt = GetLayout(substitute(super));
-            if (!opt.has_value()) {
+            if (!opt) {
                 return std::nullopt;
             }
-            return *opt.value(); // copy
+            return FieldLayout { .hierarchy = opt->hierarchy, .desc = opt->desc };
         } else {
             switch (super.GetKind()) {
                 case TermKind::NIL:
@@ -543,7 +584,7 @@ private:
                 default:                   ASSERTION(false, "only nil or type term kinds are expected for super");
             }
 
-            FieldLayout::Content base;
+            FieldLayout base;
             base.desc.alignment = sizeof(void*);
 
             return base;

@@ -53,6 +53,7 @@ private:
 class Loader;
 class Session;
 class TypeEnvironment;
+class FieldLayoutManager;
 
 /// The main instance of cbc engine.
 /// Mainly the engine is responsible for:
@@ -112,7 +113,9 @@ public:
 
 private:
     friend class TypeEnvironment;
+    friend class FieldLayoutManager;
     std::unique_ptr<TypeEnvironment> typeEnvironment;
+    std::unique_ptr<FieldLayoutManager> fieldLayoutManager;
     Decode::Decoder* decoder;
     Arena arena;
     Engine& engine;

@@ -1,5 +1,6 @@
 #include "engine.h"
 #include "decode/decoder.h"
+#include "engine/field_layout.h"
 #include "engine/image/io/random_access_file.h"
 #include "engine/method_table.h"
 #include "engine/options.h"
@@ -436,6 +437,14 @@ using EngineImpl = Engine::Engine::Impl;
 } // namespace Image
 
 namespace Engine {
+
+FieldLayoutManager& FieldLayoutManager::Of(Session& session)
+{
+    if (!session.fieldLayoutManager) {
+        session.fieldLayoutManager = New(session);
+    }
+    return *session.fieldLayoutManager;
+}
 
 TypeEnvironment& TypeEnvironment::Of(Session& session)
 {

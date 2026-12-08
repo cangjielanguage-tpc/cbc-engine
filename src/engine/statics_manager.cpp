@@ -54,8 +54,8 @@ uintptr_t StaticFieldsBundle::GetLocation(Session& session, TypeIdent typeIdent,
     auto typeDef  = Decode::Read(session, typeIdent);
     auto fieldDef = Decode::Read(session, fieldIdent);
 
-    auto flm                 = FieldLayoutManager::New(session);
-    auto targetKind          = ComputeSlotKind(session, *flm, fieldDef);
+    auto& flm       = FieldLayoutManager::Of(session);
+    auto targetKind = ComputeSlotKind(session, flm, fieldDef);
 
     uint32_t fieldIdx = 0;
     for (auto fieldId : Decode::AllEntries(session, typeDef.GetFields())) {
@@ -64,7 +64,7 @@ uintptr_t StaticFieldsBundle::GetLocation(Session& session, TypeIdent typeIdent,
             continue;
         }
 
-        auto kind = ComputeSlotKind(session, *flm, field);
+        auto kind = ComputeSlotKind(session, flm, field);
         if (targetKind != kind) {
             continue;
         }
@@ -111,7 +111,7 @@ StaticFieldsBundle StaticsManager::CreateBundle(Session& session, TypeIdent type
 
     LOGS_DEBUG(RTSupport::Log::gc, session, "Start building sfb for {}", Stream::Detailed(typeIdent));
 
-    auto flm     = FieldLayoutManager::New(session);
+    auto& flm    = FieldLayoutManager::Of(session);
     auto typeDef = Decode::Read(session, typeIdent);
 
     Utils::Vector<uint32_t> refOffsetInRecords;
@@ -127,17 +127,17 @@ StaticFieldsBundle StaticsManager::CreateBundle(Session& session, TypeIdent type
             continue;
         }
 
-        auto kind = ComputeSlotKind(session, *flm, field);
+        auto kind = ComputeSlotKind(session, flm, field);
         switch (kind) {
             case REFERENCE: refFieldsNum++; break;
             case PRIMITIVE: primFieldsNum++; break;
             case RECORD:    {
                 auto fterm    = TermManager::Resolve(session, field.FieldType());
-                auto size     = flm->GetFlatSize(fterm);
+                auto size        = flm.GetFlatSize(fterm);
                 auto alignedSize = MathUtils::AlignUp(size.value(), RECORD_ALIGNMENT); // FIXME: size can be absent
                 auto offset      = recordsSize;
                 recordOffsets.PushBack(offset);
-                flm->FillRefOffsets(fterm, refOffsetInRecords, offset);
+                flm.FillRefOffsets(fterm, refOffsetInRecords, offset);
                 recordsSize += alignedSize;
 
                 LOGS_DEBUG(RTSupport::Log::gc, session, "record field {}. size: {}. offset: {}", fterm, *size, offset);
