@@ -111,6 +111,7 @@ CBC_EXPORT CbcStatus engine_preset_init_staging(CbcDlsym resolver)
     // resolver only knows the actual runtime symbol names, so fall back to them.
     static constexpr std::pair<char const*, char const*> stagingSymbolNames[] = {
         { READ_WEAK_REF_TOKEN, "CJ_MCC_ReadWeakRef" },
+        { IS_TUPLE_TYPE_OF_TOKEN, "CJ_MCC_IsTupleTypeOf" },
     };
 
     char buffer[CBC_FIND_SYM_ERR_MAX_LEN];

@@ -128,6 +128,7 @@ CBC_EXPORT int interpreter_bridge_init(
 );
 
 #define READ_WEAK_REF_TOKEN "ReadWeakRef:0"
+#define IS_TUPLE_TYPE_OF_TOKEN "IsTupleTypeOf:0"
 
 typedef struct {
     char const* token;
@@ -143,6 +144,7 @@ typedef struct {
 /// ```c
 /// CbcStagingSym symbols[] = {
 ///   { READ_WEAK_REF_TOKEN, (void*) &CJ_MCC_ReadWeakRef },
+///   { IS_TUPLE_TYPE_OF_TOKEN, (void*) &CJ_MCC_IsTupleTypeOf },
 ///   { "SomeOldToken", (void*) &CJ_MCC_NotNeededAnymore },
 /// };
 /// status = engine_initialize_rt_staging(symbols, sizeof(symbols) / sizeof(symbols[0]));

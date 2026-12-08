@@ -247,7 +247,15 @@ uint32_t Execution::GetFieldOffset(TypeInfo ti, int ordinal, bool adjustByHeader
 
 bool Execution::IsInstanceOf(Reference base, TypeInfo ti)
 {
-    return g_CJNativeInterfaceInstance.instanceOf(reinterpret_cast<DYN_ObjRef>(base.value), UnpackTypeInfo(ti)) != 0;
+    auto obj      = reinterpret_cast<DYN_ObjRef>(base.value);
+    auto targetTi = UnpackTypeInfo(ti);
+    if (obj == nullptr || targetTi == nullptr) {
+        return false;
+    }
+    if (targetTi->type == TYPE_KIND_TUPLE && UnpackTypeInfo(GetTypeInfo(base))->type == TYPE_KIND_TUPLE) {
+        return IsTupleTypeOf(obj, nullptr, targetTi);
+    }
+    return g_CJNativeInterfaceInstance.instanceOf(obj, targetTi) != 0;
 }
 
 bool Execution::IsReference(TypeInfo ti)

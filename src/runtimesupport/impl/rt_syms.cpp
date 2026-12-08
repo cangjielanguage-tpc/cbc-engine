@@ -9,6 +9,7 @@ DYN_ReadStructFieldFn ReadStructField;
 
 DYN_WriteGenericFieldFn WriteGeneric;
 DYN_ReadWeakRefFn ReadWeakRef;
+DYN_IsTupleTypeOfFn IsTupleTypeOf;
 
 bool Initialize(DYN_CJNativeInterface* interf)
 {
@@ -21,9 +22,14 @@ bool Initialize(DYN_CJNativeInterface* interf)
     return true;
 }
 
-void InitializeStaging(void* readWeakRef)
+void InstallReadWeakRef(void* symbol)
 {
-    ReadWeakRef = reinterpret_cast<DYN_ReadWeakRefFn>(readWeakRef);
+    ReadWeakRef = reinterpret_cast<DYN_ReadWeakRefFn>(symbol);
+}
+
+void InstallIsTupleTypeOf(void* symbol)
+{
+    IsTupleTypeOf = reinterpret_cast<DYN_IsTupleTypeOfFn>(symbol);
 }
 
 void InstallBuiltins(void* implicitThrower, void* futureExecute, void* setRuntimeCJThreadHandle)
