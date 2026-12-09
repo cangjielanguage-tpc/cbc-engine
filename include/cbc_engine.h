@@ -90,6 +90,20 @@ typedef struct CbcAotDescriptor {
     uint32_t typeCount;
 } CbcAotDescriptor;
 
+/// The registry node an AOT unit places in its own `.bss` and passes to
+/// `engine_register_aot_unit`. The engine only ever writes `next` and `descriptor`.
+///
+/// The node exists so that the number of units is bounded by memory rather
+/// than by a table the engine would have to size up front, and so that
+/// registration needs no allocation: `.init_array` runs while the loader holds
+/// its locks.
+typedef struct CbcAotLink {
+    /// Set by the engine.
+    CbcAotDescriptor const* descriptor;
+    /// Set by the engine.
+    struct CbcAotLink* next;
+} CbcAotLink;
+
 ////////////////// Configuration stage. //////////////////
 
 #define CBC_FIND_SYM_ERR_MAX_LEN 256
@@ -217,7 +231,7 @@ CBC_EXPORT CbcStatus engine_apply_hotfix_patches();
 ///
 /// Called by the unit's own load-time initialization, so it must not depend
 /// on any engine state. Units that do not fit are dropped.
-CBC_EXPORT void engine_register_aot_unit(CbcAotDescriptor const* descriptor);
+CBC_EXPORT void engine_register_aot_unit(CbcAotDescriptor const* descriptor, CbcAotLink* link);
 
 ////////////////// Convenience wrappers. //////////////////
 

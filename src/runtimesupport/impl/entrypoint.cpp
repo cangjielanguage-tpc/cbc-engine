@@ -350,20 +350,13 @@ CBC_EXPORT int interpreter_bridge_init(
 /// `main`, i.e. while `GetEngineInstance()` is still unset, so resolving
 /// anything here is not possible; the tables are filled lazily, per unit,
 /// when a reference into that unit is first resolved.
-CBC_EXPORT void engine_register_aot_unit(CbcAotDescriptor const* descriptor)
+CBC_EXPORT void engine_register_aot_unit(CbcAotDescriptor const* descriptor, CbcAotLink* link)
 {
-    if (descriptor == nullptr) {
-        LOG_WARN(RTSupport::Log::rt, "engine_register_aot_unit: null descriptor");
+    if (descriptor == nullptr || link == nullptr) {
+        LOG_WARN(RTSupport::Log::rt, "engine_register_aot_unit: null descriptor or link");
         return;
     }
-    if (!Engine::Aot::RegisterUnit(descriptor)) {
-        LOG_WARN(
-            RTSupport::Log::rt,
-            "engine_register_aot_unit: too many AOT units, dropping {}",
-            Engine::Aot::PackageName(*descriptor)
-        );
-        return;
-    }
+    Engine::Aot::RegisterUnit(descriptor, link);
     LOG_TRACE(
         RTSupport::Log::rt,
         "engine_register_aot_unit: unit \"{}\" at {}",

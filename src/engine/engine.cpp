@@ -151,8 +151,9 @@ std::optional<CbcFile> TryReadCbcFile(Image::FileId fileId, IO::RandomAccessFile
         mainTypeName = Image::Identifier(Offset<String>(mainType), fileId);
     }
 
-    auto cbcDeps     = reader.ReadS32();
-    auto aotDeps     = reader.ReadS32();
+    auto fingerprintOffset = reader.ReadS32();
+    auto cbcDeps          = reader.ReadS32();
+    auto aotDeps          = reader.ReadS32();
     // TODO: cbc_deps/aot_deps entries in `.cbc` would be removed;
     //       symbols are resolved through the external resolver instead.
     auto foreignLibs = reader.ReadS32();
@@ -177,6 +178,7 @@ std::optional<CbcFile> TryReadCbcFile(Image::FileId fileId, IO::RandomAccessFile
         .aotDeps               = aotDeps,
         .cbcDeps               = cbcDeps,
         .foreignLibs           = foreignLibs,
+        .fingerprintOffset     = fingerprintOffset,
         .mainTypeName          = mainTypeName,
         .poolOffset            = poolOffset,
         .id                    = fileId,

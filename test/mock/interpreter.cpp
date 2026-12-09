@@ -146,7 +146,8 @@ static void InterpreterI2CallTest(
     if (!bytecode) {
         Engine::Session session(Engine::GetEngineInstance());
         auto& manager = FunctionHandleManager::Of(session);
-        bytecode      = manager.Prepare(session, fuh);
+        manager.Prepare(session, fuh);
+        bytecode = fuh->bytecode.load();
     }
     auto code = bytecode->code;
 

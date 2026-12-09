@@ -916,6 +916,10 @@ public:
     const TypeIndex& GetTypeIndex() const;
     const std::optional<Identifier<String>> GetMainTypeName() const;
 
+    /// The name the unit declares for itself, which is what the runtime
+    /// matches an AOT unit's registration against.
+    const std::optional<Identifier<String>> GetFingerprint() const;
+
     /// FIXME: tables should be assigned to corresponding regions.
     const DirectCallAotTable& GetDirectCallAotTable() const;
     const VirtualCallAotTable& GetVirtualCallAotTable() const;
@@ -937,6 +941,7 @@ public:
     int aotDeps;
     int cbcDeps;
     int foreignLibs;
+    int fingerprintOffset;
     std::optional<Identifier<String>> mainTypeName;
 
     uint32_t poolOffset;
@@ -948,6 +953,6 @@ public:
 // FIXME:
 //   - use this constant instead of cbcfile.Get*SectionOffs;
 //   - remove garbage from cbc file format and make this constant stable between versions.
-static constexpr size_t POOL_OFFSET_ADJUSTMENT = 57;
+static constexpr size_t POOL_OFFSET_ADJUSTMENT = 61;
 
 } // namespace Image

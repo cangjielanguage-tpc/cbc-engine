@@ -103,7 +103,8 @@ static Interpretation::ExecBytecodeInfo* OpenAndRewrite(std::string name, std::s
     auto& fuhManager = Interpretation::FunctionHandleManager::Of(engine);
 
     auto fuh = std::get<Interpretation::DynamicFunctionHandle*>(fuhManager.AcquireTagged(session, methodId.value()));
-    return fuhManager.Prepare(session, fuh);
+    fuhManager.Prepare(session, fuh);
+    return fuh->bytecode.load();
 }
 
 TEST_ASM(CbcTest, Simple)
