@@ -818,6 +818,9 @@ engine_after_stack_grow:
 .balign 16
 .Lthunk_op_ThrowImplicit:
 .Lengine_throw_implicit_exception:
+  // The C2I entry copies all integer argument registers. Keep the exception
+  // kind in edi and pass the existing CBC values for IR2 through IR6.
+  _i2c_emit_iregs_abi (IREG_ABI_AMOUNT - 1), (2 * ECTYPE_REG_SIZE), rsi, rdx, rcx, r8, r9
   // jumped from .Linterpreter_call without return address to return
   call  [rip + engine_implicit_exception_thrower]
   ud2 // should not return, as exception is thrown inside call
