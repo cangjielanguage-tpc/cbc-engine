@@ -9,6 +9,13 @@ namespace Utils {
 using Float16 = _Float16;
 static_assert(sizeof(Float16) == sizeof(uint16_t));
 
+inline Float16 Float16FromBits(uint16_t bits)
+{
+    Float16 value;
+    std::memcpy(&value, &bits, sizeof(value));
+    return value;
+}
+
 inline Float16 F64toF16(double value)
 {
 #if defined(__aarch64__) || defined(_M_ARM64)
@@ -43,13 +50,6 @@ inline Float16 F64toF16(double value)
     const uint16_t exponentBits = unbiased >= -14 ? (unbiased + 14) << 10 : 0;
     return Float16FromBits(sign | (exponentBits + truncated + roundUp));
 #endif
-}
-
-inline Float16 Float16FromBits(uint16_t bits)
-{
-    Float16 value;
-    std::memcpy(&value, &bits, sizeof(value));
-    return value;
 }
 
 inline uint16_t Float16Bits(Float16 value)
