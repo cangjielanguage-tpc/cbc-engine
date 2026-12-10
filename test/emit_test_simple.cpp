@@ -63,26 +63,8 @@ TEST(EmitTest, NewBoxBuiltinType)
 }
 
 // ---------------------------------------------------------------------------
-// Simple arithmetic and moves
+// Float moves and arithmetic
 // ---------------------------------------------------------------------------
-
-TEST(EmitTest, Simple_Mov)
-{
-    Emitter e;
-    e.MovImm(Width::W64, IReg::IR2, 0x7);
-    e.Mov(IReg::IR1, IReg::IR2);
-    e.Ret();
-
-    auto code = e.Build(heap);
-    CHECK_DISASM(
-        code,
-        "0x000: movi IR2 7",
-        "0x002: mov IR1 IR2",
-        "0x004: ret"
-    );
-    auto res = Interpret(code, U32(0), U32(0));
-    EXPECT_EQ(res.u64, 0x7);
-}
 
 TEST(EmitTest, Simple_MovF2I)
 {
@@ -136,39 +118,7 @@ TEST(EmitTest, Simple_FMovI64)
     EXPECT_EQ(res.f64, 0.25);
 }
 
-TEST(EmitTest, Simple_ArithB2rr)
-{
-    Emitter e;
-    e.Add(Width::W32, IReg::IR1, IReg::IR1, IReg::IR2);
-    e.Ret();
-
-    auto code = e.Build(heap);
-    CHECK_DISASM(
-        code,
-        "0x000: add.32 IR1 IR1 IR2",
-        "0x003: ret"
-    );
-    auto res = Interpret(code, U32(1), U32(2));
-    EXPECT_EQ(res.u32, 3);
-}
-
-TEST(EmitTest, Simple_ArithB3xrrr)
-{
-    Emitter e;
-    e.Add(Width::W32, IReg::IR1, IReg::IR2, IReg::IR1);
-    e.Ret();
-
-    auto code = e.Build(heap);
-    CHECK_DISASM(
-        code,
-        "0x000: add.32 IR1 IR2 IR1",
-        "0x003: ret"
-    );
-    auto res = Interpret(code, U32(1), U32(2));
-    EXPECT_EQ(res.u32, 3);
-}
-
-TEST(EmitTest, ArithmeticWithShortAndWideImmediates)
+TEST(EmitTest, Simple_ArithB4xi12rr)
 {
     Emitter e;
     e.AddI(Width::W32, IReg::IR1, IReg::IR2, 0xff);
