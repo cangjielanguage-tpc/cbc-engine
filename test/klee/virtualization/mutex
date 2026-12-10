@@ -1,0 +1,49 @@
+#pragma once
+#include <__config>
+#ifndef _LIBCPP_HAS_NO_THREADS
+#error "KLEE mutex adapter requires the official no-threads libc++"
+#endif
+
+extern "C" [[noreturn]] void klee_report_error(const char*, int, const char*, const char*);
+
+_LIBCPP_BEGIN_NAMESPACE_STD
+class mutex {
+public:
+    constexpr mutex() noexcept = default;
+    mutex(const mutex&) = delete;
+    mutex& operator=(const mutex&) = delete;
+    ~mutex()
+    {
+        if (locked) {
+            klee_report_error(__FILE__, __LINE__, "destroying locked single-thread mutex", "mutex.err");
+        }
+    }
+    void lock()
+    {
+        if (locked) {
+            klee_report_error(__FILE__, __LINE__, "recursive or contended single-thread mutex lock", "mutex.err");
+        }
+        locked = true;
+    }
+    void unlock()
+    {
+        if (!locked) {
+            klee_report_error(__FILE__, __LINE__, "unlocking unlocked single-thread mutex", "mutex.err");
+        }
+        locked = false;
+    }
+private:
+    bool locked = false;
+};
+
+template <class Mutex> class lock_guard {
+public:
+    explicit lock_guard(Mutex& mutex) : owned(mutex) { owned.lock(); }
+    ~lock_guard() { owned.unlock(); }
+    lock_guard(const lock_guard&) = delete;
+    lock_guard& operator=(const lock_guard&) = delete;
+private:
+    Mutex& owned;
+};
+template <class Mutex> lock_guard(Mutex&) -> lock_guard<Mutex>;
+_LIBCPP_END_NAMESPACE_STD
