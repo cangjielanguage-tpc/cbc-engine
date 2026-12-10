@@ -294,21 +294,23 @@ Engine& Loader::Build()
     Dependencies deps;
     Dependencies foreignLibs;
 
-    if (!cbc_only) {
-        // FIXME: remove aot/foreign libs handling entirely with .cbc format changes.
-        Utils::Vector<Utils::SharedObject> aotBase;
-        Utils::Vector<Utils::SharedObject> foreignBase;
+    // FIXME: remove aot/foreign libs handling entirely with .cbc format changes.
+    Utils::Vector<Utils::SharedObject> aotBase;
+    Utils::Vector<Utils::SharedObject> foreignBase;
 
+    if (!cbc_only) {
         // FIXME: Do not inject `executable` as dependency unconditionally.
         //        Use special name for such dependencies as `aot deps` field in cbc file.
         aotBase.EmplaceBack(Utils::SharedObject::OpenCurrentExecutable());
 
         foreignBase.EmplaceBack(Utils::SharedObject::OpenLibc());
         foreignBase.EmplaceBack(Utils::SharedObject::OpenCurrentExecutable());
-
-        deps        = ReadDependencies(loader.get(), &CbcFile::AotDependencies, aotBase);
-        foreignLibs = ReadDependencies(loader.get(), &CbcFile::ForeignLibs, foreignBase);
+    } else {
+        aotBase.EmplaceBack(Utils::SharedObject::Open(UpdateSharedObjName("cangjie-runtime")));
     }
+
+    deps        = ReadDependencies(loader.get(), &CbcFile::AotDependencies, aotBase);
+    foreignLibs = ReadDependencies(loader.get(), &CbcFile::ForeignLibs, foreignBase);
 
     auto engineInstance = new Engine(std::make_unique<Engine::Impl>(
         std::move(loader->files), std::move(loader->rafs), std::move(deps), std::move(foreignLibs)
