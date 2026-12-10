@@ -769,10 +769,10 @@ struct ResolverProxy {
         auto defFlags = Decode::Read(resolver, method.value()).GetFlags();
         auto refType  = resolver.Wrap(ref.refType);
 
-        // A self-AOT method has no bytecode to interpret: its slots are filled
-        // here, at the one point that knows the call site, and the body is
-        // entered directly. Calls the body itself makes go through the
-        // trampolines, so they resolve on their own.
+        // A self-AOT method has no bytecode to interpret, so its calls are
+        // prepared here, at the one point that knows the call site, and the
+        // body is entered directly. Calls the body itself makes go through
+        // the trampolines, so they resolve on their own.
         if (defFlags.Is(Image::MethodFlag::AOT)) {
             auto& fuhs = Interpretation::FunctionHandleManager::Of(resolver.session);
             auto* fuh  = std::get<Interpretation::DynamicFunctionHandle*>(
@@ -780,13 +780,15 @@ struct ResolverProxy {
             );
             fuhs.Prepare(resolver.session, fuh);
 
-            auto body = fuh->aotBody.load();
-            if (body == nullptr) {
+            // Preparation is what makes an AOT method enterable, and it runs
+            // entirely inside `Prepare`: the body it publishes is what the
+            // call site jumps to.
+            if (!Interpretation::IsPrepared(*fuh)) {
                 LOGS_ERROR(log, resolver, "failed to locate machine code of {}", method.value());
                 return std::nullopt;
             }
             DirectCall::CallData data = DirectCall::Compiled {
-                .funcPtr   = reinterpret_cast<uintptr_t>(body),
+                .funcPtr   = reinterpret_cast<uintptr_t>(fuh->c2call.load()),
                 .isForeign = false,
             };
             return DirectCall::Content { refType, ref.name, std::move(methodSig), data };

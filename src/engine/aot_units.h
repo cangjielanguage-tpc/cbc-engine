@@ -11,7 +11,7 @@ namespace Aot {
 /// `engine_register_aot_unit`.
 struct RegisteredUnit {
     CbcAotDescriptor const* descriptor;
-    char const* packageName;
+    char const* fingerprint;
 
     Image::CbcFile const* file = nullptr;
 };
@@ -35,20 +35,22 @@ char const* BodyAddress(RegisteredUnit const& unit, uint32_t defIndex);
 /// `offset` bytes past the start of `descriptor`.
 void* Bytes(CbcAotDescriptor const& descriptor, int32_t offset);
 
-/// The package name the descriptor inlines.
-char const* PackageName(CbcAotDescriptor const& descriptor);
+/// The fingerprint the descriptor inlines.
+char const* Fingerprint(CbcAotDescriptor const& descriptor);
 
 /// The body of the `defIndex`-th machine-code method.
 char const* Body(CbcAotDescriptor const& descriptor, uint32_t defIndex);
 
-/// Where a machine-code body finds the address of a method it calls.
-void* FuncSlot(RegisteredUnit const& unit, uint32_t index);
+/// The `index`-th slot of the unit, a pair of the callee handle and the target
+/// the call site calls.
+void* SlotTable(RegisteredUnit const& unit, uint32_t index);
 
-void* FuhSlot(RegisteredUnit const& unit, uint32_t index);
+/// The stub of the `index`-th slot: the universal trampoline with the index
+/// already in place.
+void* Trampoline(RegisteredUnit const& unit, uint32_t index);
 
-/// Fills `func_table[index]` with `target`, and publishes `fuh` into
-/// `fuh_table[index]` as the marker that the slot is done. Returns `false` when
-/// another caller got there first.
+/// Fills `slot_table[index]` with `fuh` and `target`. Returns `false` when the
+/// slot was already filled.
 bool FillSlot(RegisteredUnit const& unit, uint32_t index, void* fuh, void* target);
 
 } // namespace Aot

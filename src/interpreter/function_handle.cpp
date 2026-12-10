@@ -31,7 +31,7 @@ namespace Interpretation {
 
 static_assert(offsetof(DynamicFunctionHandle, c2call) == FUNCTION_HANDLE_C2CALL_OFFSET);
 static_assert(offsetof(DynamicFunctionHandle, bytecode) == FUNCTION_HANDLE_BYTECODE_OFFSET);
-static_assert(offsetof(DynamicFunctionHandle, aotBody) == FUNCTION_HANDLE_AOT_BODY_OFFSET);
+static_assert(offsetof(DynamicFunctionHandle, codeAddr) == FUNCTION_HANDLE_CODE_ADDR_OFFSET);
 
 using namespace Engine;
 using namespace Image;
@@ -175,12 +175,13 @@ TaggedFunctionHandle FunctionHandleManager::AcquireTagged(
         return newDynFuhWith(PrepareC2Call(session, methodDef));
     };
 
-    auto newAotFuh = [&]() -> DynamicFunctionHandle* { return newDynFuhWith(AotEntryC2Call()); };
-
-    auto fuh = flags.Is(MethodFlag::AOT)
-                   ? TaggedFunctionHandle(newAotFuh())
-                   : flags.Is(MethodFlag::CJN_AOT) ? TaggedFunctionHandle(newStaticFuh())
-                                                   : TaggedFunctionHandle(newDynFuh());
+    // An AOT method starts out the same way: its C2 call adapter prepares it,
+    // and preparation is what puts the body in place.
+    auto fuh =
+        flags.Is(MethodFlag::AOT) ? TaggedFunctionHandle(newDynFuh())
+        : flags.Is(MethodFlag::CJN_AOT)
+            ? TaggedFunctionHandle(newStaticFuh())
+            : TaggedFunctionHandle(newDynFuh());
 
     impl->fuhMap.insert({ methodDef.Pack(), fuh });
     return fuh;
@@ -200,7 +201,7 @@ void FunctionHandleManager::Prepare(Session& session, DynamicFunctionHandle* fuh
 {
     std::lock_guard guard(fuh->lock);
 
-    if (fuh->bytecode.load() != nullptr || fuh->aotBody.load() != nullptr) {
+    if (IsPrepared(*fuh)) {
         return;
     }
 
@@ -275,9 +276,17 @@ void FunctionHandleManager::PrepareAotBody(Session& session, DynamicFunctionHand
 
         auto callee = AcquireTagged(session, *target);
 
-        // TODO: give the unit its own trampolines, so that the slot index
-        // identifies the callee and no process-wide pool is needed.
-        auto trampoline = GetFunctionPtrForDirectCall(callee);
+        // Machine code never calls a `CJN_AOT` function: the target of a slot
+        // is always a dynamic handle, because only such a handle can be
+        // entered through the C2 call adapter.
+        if (!std::holds_alternative<DynamicFunctionHandle*>(callee)) {
+            FATAL("aot: AOT code calls a CJN_AOT function");
+        }
+
+        // The stub the slot starts at, so that the call site heals into the
+        // body on its own: the stub goes through the universal trampoline and
+        // the handle, and the wrapper removes both for the next call.
+        auto trampoline = Aot::Trampoline(*unit, entry.nativeIndex);
         if (!Aot::FillSlot(*unit, entry.nativeIndex, HandleBase(callee), trampoline)) {
             continue;
         }
@@ -285,15 +294,14 @@ void FunctionHandleManager::PrepareAotBody(Session& session, DynamicFunctionHand
         LOG_TRACE(
             RTSupport::Log::rt,
             "aot: unit \"{}\" slot {} -> reference {}",
-            unit->packageName,
+            unit->fingerprint,
             entry.nativeIndex,
             entry.refIndex
         );
     }
 
-    // ensure the slots and the body are visible before they are used.
-    std::atomic_thread_fence(std::memory_order_seq_cst);
-    fuh->aotBody.store(body, std::memory_order_relaxed);
+    fuh->c2call.store(const_cast<char*>(body), std::memory_order_release);
+    fuh->codeAddr.store(RTSupport::Adapters::SelfHealingWrapper(), std::memory_order_release);
 }
 
 void* FunctionHandleManager::GetFunctionPtrForDirectCall(TaggedFunctionHandle fuh)

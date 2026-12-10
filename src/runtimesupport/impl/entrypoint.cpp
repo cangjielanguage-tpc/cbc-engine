@@ -360,7 +360,7 @@ CBC_EXPORT void engine_register_aot_unit(CbcAotDescriptor const* descriptor, Cbc
     LOG_TRACE(
         RTSupport::Log::rt,
         "engine_register_aot_unit: unit \"{}\" at {}",
-        Engine::Aot::PackageName(*descriptor),
+        Engine::Aot::Fingerprint(*descriptor),
         descriptor
     );
 }

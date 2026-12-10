@@ -29,6 +29,4 @@ C2Call PrepareC2Call(Engine::Session& session, Image::Identifier<Image::MethodDe
     return RTSupport::Adapters::C2ICall(abiInfo);
 }
 
-C2Call AotEntryC2Call() { return reinterpret_cast<C2Call>(RTSupport::Adapters::AotEntry()); }
-
 } // namespace Interpretation

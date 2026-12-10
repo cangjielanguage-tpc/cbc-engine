@@ -75,15 +75,15 @@ typedef enum CbcStatus {
 /// hands to `engine_register_aot_unit`, as laid out by `CbcFileObjectWriter`.
 ///
 /// The offsets are 32-bit and relative to the descriptor start, so they are
-/// signed: a table may sit on either side of the descriptor. The package name
-/// is inlined right after the fixed part.
+/// signed: a table may sit on either side of the descriptor. The fingerprint a
+/// unit is matched by is inlined right after the fixed part.
 typedef struct CbcAotDescriptor {
-    int32_t name;
-    int32_t defTable;
-    int32_t funcTable;
-    int32_t fuhTable;
-    int32_t gvTable;
-    int32_t typeTable;
+    int32_t  fingerprint;
+    int32_t  defTable;
+    int32_t  slotTable;
+    int32_t  trampTable;
+    int32_t  gvTable;
+    int32_t  typeTable;
     uint32_t defCount;
     uint32_t funcCount;
     uint32_t gvCount;

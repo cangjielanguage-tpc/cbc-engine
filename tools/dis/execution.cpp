@@ -165,7 +165,7 @@ const char* MetaInfo::GetName(TypeInfo ti) { return nullptr; }
 
 void* Adapters::C2ICall(Interpretation::AbiInfo info) { FATAL("should not reach here"); }
 
-void* Adapters::AotEntry() { FATAL("should not reach here"); }
+void* Adapters::SelfHealingWrapper() { FATAL("should not reach here"); }
 
 uint32_t MetaInfo::GetTypeSize(TypeInfo ti) { return 0; }
 

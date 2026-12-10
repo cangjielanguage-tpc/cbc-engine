@@ -2,7 +2,7 @@
 #include "abi.inc"
 
 #ifdef __APPLE__
-    #define engine_prepare_bytecode _engine_prepare_bytecode
+    #define engine_prepare_fuh _engine_prepare_fuh
     #define engine_interpretation_loop _engine_interpretation_loop
     #define engine_fiber_data_init _engine_fiber_data_init
     #define engine_get_exception_handler _engine_get_exception_handler
@@ -21,6 +21,7 @@
     #define engine_trampolines_direct_start _engine_trampolines_direct_start
     #define engine_all_regs_c2i_call _engine_all_regs_c2i_call
     #define engine_iregs_only_c2i_call _engine_iregs_only_c2i_call
+    #define engine_self_healing_wrapper _engine_self_healing_wrapper
     #define engine_c_abi_adapter _engine_c_abi_adapter
     #define engine_c_abi_adapter_start _engine_c_abi_adapter_start
     #define engine_c_abi_adapter_end _engine_c_abi_adapter_end
@@ -100,8 +101,7 @@ UNWIND_HINT_PROLOGUE_OFFS 16
 .endm
 
 .extern engine_unsupported_c2i_static_virtual_call
-.extern engine_prepare_bytecode
-.extern engine_aot_body_entry
+.extern engine_prepare_fuh
 .extern engine_interpretation_loop
 .extern engine_fiber_data_init
 .extern engine_get_exception_handler
@@ -121,7 +121,7 @@ declare_hidden engine_trampolines_direct_start
 declare_hidden engine_all_regs_c2i_call
 declare_hidden engine_iregs_only_c2i_call
 declare_hidden engine_universal_direct_function_handles
-declare_hidden engine_aot_entry
+declare_hidden engine_self_healing_wrapper
 declare_hidden engine_tls_function
 declare_hidden engine_read_generic
 declare_hidden engine_newobject_function
@@ -238,47 +238,19 @@ CFI_LABEL .L\@fend
 .endm
 
 .balign 16
-// Entry into a compiler-emitted AOT body. The trampoline reaches it through
-// `[x9 + FUNCTION_HANDLE_C2CALL_OFFSET]`, so the handle arrives in x9 with the
-// call's arguments still in the ABI registers.
+// Entered through `codeAddr` of an AOT handle the call site reached through a
+// slot. The universal trampoline leaves the handle in x9 and the address of the
+// slot in x11, and the call's arguments are still in the ABI registers.
 //
-// The body address is published in the handle once the method is resolved, so
-// only the first call has to enter the engine. The arguments are saved around
-// that call because their number and kinds are those of the callee, not of the
-// stub.
-engine_aot_entry:
-  ldr   x10, [x9, #FUNCTION_HANDLE_AOT_BODY_OFFSET]
-  cbnz  x10, .Lhave_aot_body
-
-  stp   x29, x30, [sp, #-16]!
-  mov   x29, sp
-  stp   x9, xzr, [sp, #-16]! // the handle, so that it outlives the call
-  stp   x0, x1, [sp, #-16]!
-  stp   x2, x3, [sp, #-16]!
-  stp   x4, x5, [sp, #-16]!
-  stp   x6, x7, [sp, #-16]!
-  stp   d0, d1, [sp, #-16]!
-  stp   d2, d3, [sp, #-16]!
-  stp   d4, d5, [sp, #-16]!
-  stp   d6, d7, [sp, #-16]!
-
-  mov   x0, x9 // the function handle the trampoline looked up
-  bl    engine_aot_body_entry
-
-  ldp   d6, d7, [sp], #16
-  ldp   d4, d5, [sp], #16
-  ldp   d2, d3, [sp], #16
-  ldp   d0, d1, [sp], #16
-  ldp   x6, x7, [sp], #16
-  ldp   x4, x5, [sp], #16
-  ldp   x2, x3, [sp], #16
-  ldp   x0, x1, [sp], #16
-  ldp   x9, xzr, [sp], #16
-  ldp   x29, x30, [sp], #16
-  ldr   x10, [x9, #FUNCTION_HANDLE_AOT_BODY_OFFSET]
-
-.Lhave_aot_body:
+// The body address is already published in `c2call`, so all that is left is to
+// put it where the call site reads it: the next call goes straight into the
+// body, and neither the stub, nor the trampoline, nor the handle are touched.
+engine_self_healing_wrapper:
+FUNC_START engine_self_healing_wrapper
+  ldr   x10, [x9, #FUNCTION_HANDLE_C2CALL_OFFSET]
+  str   x10, [x11, #AOT_SLOT_TARGET_OFFSET]
   br    x10 // the body is entered as a plain C ABI callee
+FUNC_END engine_self_healing_wrapper
 
 .balign 16
 engine_universal_direct_call:
@@ -344,7 +316,7 @@ engine_trampolines_dyn_static_end:
 #define StubFrameContextSize   (8 * 14)
 #define StubCalleeSaveAreaSize (8 * 4)
 
-.macro engine_c2i_call ireg_count freg_count
+.macro engine_c2_call ireg_count freg_count
   mov   x12, sp
   stp   x29, x30, [sp, #-StubFrameContextSize]!
   UNWIND_HINT_PROLOGUE_OFFS StubFrameContextSize
@@ -359,6 +331,54 @@ engine_trampolines_dyn_static_end:
   mov   x27, x12 // previous stack top
   mov   x26, x9  // save fuh
 
+  // Fast path: preparation fills `bytecode` for an interpreted method, so the
+  // presence of it means the method is prepared and is bytecode after all.
+  ldr   x10, [x26, #FUNCTION_HANDLE_BYTECODE_OFFSET]
+  cbnz  x10, .Lc2_args_preparation\@
+
+  // Slow path: this is the first call, and it has to prepare the method. The
+  // arguments are the callee's, not the stub's, so they are saved around it.
+  stp   x0, x1, [sp, #-16]!
+  stp   x2, x3, [sp, #-16]!
+  stp   x4, x5, [sp, #-16]!
+  stp   x6, x7, [sp, #-16]!
+  str   x8,     [sp, #-16]!
+  stp   d0, d1, [sp, #-16]!
+  stp   d2, d3, [sp, #-16]!
+  stp   d4, d5, [sp, #-16]!
+  stp   d6, d7, [sp, #-16]!
+  stp   x26, xzr, [sp, #-16]! // the handle by address, it may be replaced
+
+  mov   x0, sp
+  bl    engine_prepare_fuh
+  ldr   x26, [sp], #16 // whatever the slot holds now is the handle
+
+  ldp   d6, d7, [sp], #16
+  ldp   d4, d5, [sp], #16
+  ldp   d2, d3, [sp], #16
+  ldp   d0, d1, [sp], #16
+  ldr   x8,     [sp], #16
+  ldp   x6, x7, [sp], #16
+  ldp   x4, x5, [sp], #16
+  ldp   x2, x3, [sp], #16
+  ldp   x0, x1, [sp], #16
+
+  ldr   x10, [x26, #FUNCTION_HANDLE_BYTECODE_OFFSET]
+  cbnz  x10, .Lc2_args_preparation\@
+
+  // A machine-code method has no bytecode to interpret: preparation published
+  // its body in `c2call`, and that is entered with the arguments in place.
+  ldr   x11, [x26, #FUNCTION_HANDLE_C2CALL_OFFSET]
+  ldp   x19, x20, [sp, #StubCalleeSaveAreaSize]
+  ldp   x21, x22, [sp, #StubCalleeSaveAreaSize+0x10]
+  ldp   x23, x24, [sp, #StubCalleeSaveAreaSize+0x20]
+  ldp   x25, x26, [sp, #StubCalleeSaveAreaSize+0x30]
+  ldr   x27,      [sp, #StubCalleeSaveAreaSize+0x40] // do not restore tls reg
+  ldp   x29, x30, [sp], #StubFrameContextSize
+  UNWIND_HINT_EPILOGUE
+  br    x11
+
+.Lc2_args_preparation\@:
   adrp  ECTYPE_REG, Page(engine_carrier_specific_offset)
   ldr   ECTYPE_REG, [ECTYPE_REG, PageOff(engine_carrier_specific_offset)]
   ldr   x21, [TLS_REG, ECTYPE_REG]
@@ -368,7 +388,7 @@ engine_trampolines_dyn_static_end:
   ldr   ECTYPE_REG, [x21]    // ectype addr
 
   cbz   ECTYPE_REG, .Lc2i_prepare_ectype\@
-CFI_LABEL .Lc2i_args_preparation\@
+CFI_LABEL .Lc2i_emit_args\@
 
   c2i_emit_iregs_abi \ireg_count
   c2i_emit_fregs_abi \freg_count
@@ -391,7 +411,7 @@ CFI_LABEL .Lc2i_args_preparation\@
 
 CFI_LABEL .Lc2i_prepare_ectype\@
   bl c2i_prepare_ectype
-  b     .Lc2i_args_preparation\@
+  b     .Lc2i_emit_args\@
 .endm
 
 .balign 16
@@ -438,13 +458,13 @@ FUNC_END c2i_prepare_ectype
 engine_c2i_call_pc_start:
 engine_iregs_only_c2i_call:
 FUNC_START engine_iregs_only_c2i_call
-  engine_c2i_call IREG_ABI_AMOUNT, 0
+  engine_c2_call IREG_ABI_AMOUNT, 0
 FUNC_END engine_iregs_only_c2i_call
 
 .balign 16
 engine_all_regs_c2i_call:
 FUNC_START engine_all_regs_c2i_call
-  engine_c2i_call IREG_ABI_AMOUNT, FREG_ABI_AMOUNT
+  engine_c2_call IREG_ABI_AMOUNT, FREG_ABI_AMOUNT
 FUNC_END engine_all_regs_c2i_call
 
 engine_c2i_call_pc_end:
@@ -505,12 +525,12 @@ FUNC_START perform_2i_call
   ldr   x9, [x0, #FUNCTION_HANDLE_BYTECODE_OFFSET]
   cbnz  x9, .Lhave_bytecode
 
-  // function handle is already on x0
-  bl    engine_prepare_bytecode
+  // the handle may be substituted for an error one, so it is read back from
+  // the slot rather than taken from the return value.
+  sub   x0, x29, #FUH_SLOT_OFFSET
+  bl    engine_prepare_fuh
 
-  // Unconditionally update `fuh` with returned value, almost always it is the same as old value,
-  // except cases of failures during preparation procedure.
-  str x0, [x29, #-FUH_SLOT_OFFSET]
+  ldr   x0, [x29, #-FUH_SLOT_OFFSET]
   ldr   x9, [x0, #FUNCTION_HANDLE_BYTECODE_OFFSET]
 
 CFI_LABEL .Lhave_bytecode
