@@ -502,6 +502,7 @@ struct IsaRewriter : public IsaParser {
     void CheckedCast(Format::CastType::Pair cast, AnyReg to, AnyReg from) override
     {
         EmitCast<Format::CheckedCasts>(cast, to, from);
+        BindStatePoint();
     }
 
     template <typename Kind> void EmitCast(Format::CastType::Pair cast, AnyReg to, AnyReg from)
@@ -2064,20 +2065,11 @@ public:
     }
 };
 
-static std::optional<FrameLayout> MakeFrameLayout(Image::Code code, Resolver& resolver)
+static std::optional<FrameLayout> MakeFrameLayout(Image::Code code, Resolver& resolver, int savedRegCount)
 {
     auto& log = Interpretation::Log::preparation;
 
-    auto savedRegsCount = 0;
-    for (uint8_t i = 0, savedRegs = code.UsedNonVolIRegMask(); i < (IReg::COUNT - IReg::FIRST_NON_VOL); i++) {
-        if ((savedRegs & (1 << i)) != 0)
-            savedRegsCount++;
-    }
-    for (uint8_t i = 0, savedRegs = code.UsedNonVolFRegMask(); i < (FReg::COUNT - FReg::FIRST_NON_VOL); i++) {
-        if ((savedRegs & (1 << i)) != 0)
-            savedRegsCount++;
-    }
-    auto savedRegsSpace = Cbc::STACK_SLOT_SIZE * savedRegsCount;
+    auto savedRegsSpace = Cbc::STACK_SLOT_SIZE * savedRegCount;
 
     auto untypedSlotsSize = Cbc::STACK_SLOT_SIZE * code.UntypedSlotCount();
 
@@ -2259,13 +2251,33 @@ std::optional<Interpretation::ExecBytecodeInfo> Rewrite(
 {
     using namespace Stream;
     Emitter::Emitter emitter;
-    auto frameLayout = MakeFrameLayout(code, resolver);
+    auto def = Decode::Read(session, method);
+
+    const bool preserveCallerRegs =
+        Decode::Read(session, def.Name()) == "_CN32cangjie.runtime.cbcengine.helper22throwImplicitExceptionHl";
+
+    const uint16_t savedIRegs = preserveCallerRegs ? (1u << IReg::VIRT_COUNT) - (1u << IReg::IR2)
+                                                  : code.UsedNonVolIRegMask() << IReg::FIRST_NON_VOL;
+    const uint16_t savedFRegs = preserveCallerRegs ? (1u << FReg::COUNT) - 1
+                                                  : code.UsedNonVolFRegMask() << FReg::FIRST_NON_VOL;
+
+    int savedRegCount = 0;
+    for (uint8_t i = 0; i < IReg::COUNT; i++) {
+        if ((savedIRegs & (1u << i)) != 0)
+            savedRegCount++;
+    }
+
+    for (uint8_t i = 0; i < FReg::COUNT; i++) {
+        if ((savedFRegs & (1u << i)) != 0)
+            savedRegCount++;
+    }
+
+    auto frameLayout = MakeFrameLayout(code, resolver, savedRegCount);
 
     if (!frameLayout.has_value()) {
         FATAL("Rewriter failed: cannot make frame layout.");
     }
 
-    auto def     = Decode::Read(session, method);
     auto flags   = def.GetABIFlags();
     auto sigTerm = Engine::TermManager::Resolve(session, def.Signature());
 
@@ -2311,8 +2323,8 @@ std::optional<Interpretation::ExecBytecodeInfo> Rewrite(
 
     return Interpretation::ExecBytecodeInfo {
         .code             = rewrittenCode,
-        .savedIRegs       = Interpretation::NonVolatileRegs(code.UsedNonVolIRegMask() << IReg::FIRST_NON_VOL),
-        .savedFRegs       = Interpretation::NonVolatileRegs(code.UsedNonVolFRegMask() << FReg::FIRST_NON_VOL),
+        .savedIRegs       = Interpretation::NonVolatileRegs(savedIRegs),
+        .savedFRegs       = Interpretation::NonVolatileRegs(savedFRegs),
         .frameSize        = fullFrameSize,
         .staticFrameSize  = frameLayout->frameSize,
         .untypedSlotCount = static_cast<uint16_t>(code.UntypedSlotCount()),
