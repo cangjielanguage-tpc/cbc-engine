@@ -812,6 +812,9 @@ CFI_LABEL .Lspawn_future_success
 // TLS_REG can be changed after context-switch
 CFI_LABEL .Lthunk_op_ThrowImplicit
 CFI_LABEL .Lengine_throw_implicit_exception
+  // The C2I entry copies all integer argument registers. Keep the exception
+  // kind in x0 and pass the existing CBC values for IR2 through IR9.
+  _i2c_emit_iregs_abi (IREG_ABI_AMOUNT - 1), (2 * ECTYPE_REG_SIZE), x1, x2, x3, x4, x5, x6, x7, x8
   // jumped from .Linterpreter_call without return address to return
   adrp  x9, Page(engine_implicit_exception_thrower)
   ldr   x9, [x9, PageOff(engine_implicit_exception_thrower)]
