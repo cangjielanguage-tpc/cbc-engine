@@ -155,6 +155,7 @@ static void InterpreterI2CallTest(
     // slot N is located at frame.start + N * STACK_SLOT_SIZE - frameSize.
     auto frameStart = reinterpret_cast<uintptr_t>(frameSlots + stackSlotCount);
     Interpretation::Frame frame { frameStart };
+    const auto frameBot = frameStart - bytecode->frameSize;
 
     IRegContainer iregs[IReg::COUNT];
     FRegContainer fregs[FReg::COUNT];
