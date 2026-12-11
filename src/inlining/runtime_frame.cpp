@@ -2,6 +2,7 @@
 
 #include "cbc/frame.h"
 #include "inlining/inline_plan.h"
+#include "inlining/runtime_inliner.h"
 #include "interpreter/code.h"
 #include "utils/math.h"
 
@@ -17,8 +18,8 @@ InlineFramePlacement PlaceInlineFrame(
     const ExpandedFrameLayout& layout,
     const Interpretation::ExecBytecodeInfo& callee,
     uint32_t availableAreaSize,
-    uint16_t callerIMask,
-    uint16_t callerFMask
+    uint16_t inlineIMask,
+    uint16_t inlineFMask
 )
 {
     const auto frameShift = layout.staticFrameSize - availableAreaSize;
@@ -29,14 +30,14 @@ InlineFramePlacement PlaceInlineFrame(
     for (auto regs = callee.savedIRegs; !regs.IsEmpty();) {
         const auto reg  = regs.ExtractReg();
         offset         -= STACK_SLOT_SIZE;
-        if ((callerIMask & (1U << reg)) != 0) {
+        if ((inlineIMask & (1U << reg)) != 0) {
             iRegSaveOffsets[reg] = static_cast<int32_t>(offset);
         }
     }
     for (auto regs = callee.savedFRegs; !regs.IsEmpty();) {
         const auto reg  = regs.ExtractReg();
         offset         -= STACK_SLOT_SIZE;
-        if ((callerFMask & (1U << reg)) != 0) {
+        if ((inlineFMask & (1U << reg)) != 0) {
             fRegSaveOffsets[reg] = static_cast<int32_t>(offset);
         }
     }
@@ -84,7 +85,8 @@ std::optional<ExpandedFrameLayout> ExpandFrame(
 }
 
 std::optional<InlineFramePlan> PlanInlineFrames(
-    const Interpretation::ExecBytecodeInfo& caller, const std::vector<InlineCallSite>& sites
+    const Interpretation::ExecBytecodeInfo& caller,
+    const std::vector<InlineCallSite>& sites
 )
 {
     const auto callerIMask  = caller.savedIRegs.Mask();
@@ -100,8 +102,10 @@ std::optional<InlineFramePlan> PlanInlineFrames(
         }
         sharedAreaSize = std::max(sharedAreaSize, callee->staticFrameSize);
         hasNestedSite |= caller.inlineContext.FindOwner(site.runtimeCallSiteOffset).has_value();
-        mergedIMask |= callee->savedIRegs.Mask();
-        mergedFMask |= callee->savedFRegs.Mask();
+        if (promoteCallerSaves) {
+            mergedIMask |= callee->savedIRegs.Mask();
+            mergedFMask |= callee->savedFRegs.Mask();
+        }
     }
 
     // A site inside an existing inline body can run while its ancestors' slots are live.
@@ -124,9 +128,11 @@ std::optional<InlineFramePlan> PlanInlineFrames(
 
     InlineFramePlan plan { .layout = *layout, .savedIMask = mergedIMask, .savedFMask = mergedFMask };
     plan.placements.reserve(sites.size());
+    const auto inlineIMask = promoteCallerSaves ? callerIMask : std::numeric_limits<uint16_t>::max();
+    const auto inlineFMask = promoteCallerSaves ? callerFMask : std::numeric_limits<uint16_t>::max();
     for (const auto& site : sites) {
         plan.placements.push_back(
-            PlaceInlineFrame(*layout, *site.expectedCalleeBytecode, availableArea, callerIMask, callerFMask)
+            PlaceInlineFrame(*layout, *site.expectedCalleeBytecode, availableArea, inlineIMask, inlineFMask)
         );
     }
     return plan;

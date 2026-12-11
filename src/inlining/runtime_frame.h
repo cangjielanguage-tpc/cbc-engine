@@ -47,7 +47,8 @@ std::optional<ExpandedFrameLayout> ExpandFrame(
 
 // Size the shared inline area and compute each site's placement in the caller frame.
 std::optional<InlineFramePlan> PlanInlineFrames(
-    const Interpretation::ExecBytecodeInfo& caller, const std::vector<InlineCallSite>& sites
+    const Interpretation::ExecBytecodeInfo& caller,
+    const std::vector<InlineCallSite>& sites
 );
 
 } // namespace Cbc
