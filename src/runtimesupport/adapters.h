@@ -17,6 +17,6 @@ struct Adapters {
     static void* C2ICall(Interpretation::AbiInfo info);
     /// Entered through `codeAddr` once an AOT method is prepared: patches the
     /// slot the call came through, then enters the body.
-    static void* SelfHealingWrapper();
+    static void* C2CallSelfHealing();
 };
 } // namespace RTSupport

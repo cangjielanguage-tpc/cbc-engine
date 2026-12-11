@@ -21,7 +21,7 @@
     #define engine_trampolines_direct_start _engine_trampolines_direct_start
     #define engine_all_regs_c2i_call _engine_all_regs_c2i_call
     #define engine_iregs_only_c2i_call _engine_iregs_only_c2i_call
-    #define engine_self_healing_wrapper _engine_self_healing_wrapper
+    #define engine_c2call_self_healing _engine_c2call_self_healing
     #define engine_c_abi_adapter _engine_c_abi_adapter
     #define engine_c_abi_adapter_start _engine_c_abi_adapter_start
     #define engine_c_abi_adapter_end _engine_c_abi_adapter_end
@@ -121,7 +121,7 @@ declare_hidden engine_trampolines_direct_start
 declare_hidden engine_all_regs_c2i_call
 declare_hidden engine_iregs_only_c2i_call
 declare_hidden engine_universal_direct_function_handles
-declare_hidden engine_self_healing_wrapper
+declare_hidden engine_c2call_self_healing
 declare_hidden engine_tls_function
 declare_hidden engine_read_generic
 declare_hidden engine_newobject_function
@@ -245,12 +245,12 @@ CFI_LABEL .L\@fend
 // The body address is already published in `c2call`, so all that is left is to
 // put it where the call site reads it: the next call goes straight into the
 // body, and neither the stub, nor the trampoline, nor the handle are touched.
-engine_self_healing_wrapper:
-FUNC_START engine_self_healing_wrapper
+engine_c2call_self_healing:
+FUNC_START engine_c2call_self_healing
   ldr   x10, [x9, #FUNCTION_HANDLE_C2CALL_OFFSET]
   str   x10, [x11, #AOT_SLOT_TARGET_OFFSET]
   br    x10 // the body is entered as a plain C ABI callee
-FUNC_END engine_self_healing_wrapper
+FUNC_END engine_c2call_self_healing
 
 .balign 16
 engine_universal_direct_call:

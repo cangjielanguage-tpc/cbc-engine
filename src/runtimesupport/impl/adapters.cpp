@@ -12,7 +12,7 @@ void* Adapters::GenericC2ICallInstance() { return reinterpret_cast<void*>(&Asm::
 
 void* Adapters::IregOnlyC2ICallInstance() { return reinterpret_cast<void*>(&Asm::engine_iregs_only_c2i_call); }
 
-void* Adapters::SelfHealingWrapper() { return reinterpret_cast<void*>(&Asm::engine_self_healing_wrapper); }
+void* Adapters::C2CallSelfHealing() { return reinterpret_cast<void*>(&Asm::engine_c2call_self_healing); }
 
 void* Adapters::C2ICall(Interpretation::AbiInfo info)
 {

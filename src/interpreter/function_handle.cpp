@@ -301,7 +301,7 @@ void FunctionHandleManager::PrepareAotBody(Session& session, DynamicFunctionHand
     }
 
     fuh->c2call.store(const_cast<char*>(body), std::memory_order_release);
-    fuh->codeAddr.store(RTSupport::Adapters::SelfHealingWrapper(), std::memory_order_release);
+    fuh->codeAddr.store(RTSupport::Adapters::C2CallSelfHealing(), std::memory_order_release);
 }
 
 void* FunctionHandleManager::GetFunctionPtrForDirectCall(TaggedFunctionHandle fuh)
