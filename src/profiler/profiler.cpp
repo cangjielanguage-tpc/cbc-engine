@@ -26,11 +26,10 @@ namespace Cbc::Profiler {
 using Interpretation::ResolveFunctionName;
 
 bool enabled = true;
-
-namespace {
-constexpr auto COLLECTION_PERIOD  = std::chrono::milliseconds(10);
-constexpr uint64_t HOT_CALL_COUNT = 100;
-} // namespace
+int64_t maxPasses = -1;
+int64_t collectionPeriodMs = 10;
+int64_t callBufferSize = FiberProfile::DEFAULT_BUFFER_SIZE;
+int64_t hotCallCount = 100;
 
 struct InlineRequest {
     Interpretation::DynamicFunctionHandle* callerFuh;
@@ -74,12 +73,13 @@ public:
 
     FiberProfileHandle RegisterFiber()
     {
-        auto profile = std::make_shared<FiberProfile>();
-
-        {
-            std::lock_guard<std::mutex> lock(profilesMutex);
-            activeProfiles.emplace_back(profile);
+        std::lock_guard<std::mutex> lock(profilesMutex);
+        if (collectionFinished) {
+            return nullptr;
         }
+
+        auto profile = std::make_shared<FiberProfile>(bufferSize);
+        activeProfiles.emplace_back(profile);
         return profile;
     }
 
@@ -114,7 +114,7 @@ private:
         worker.join();
     }
 
-    static ProfiledCall ParseProfiledCall(Engine::Session& session, const InlineRequest& request)
+    ProfiledCall ParseProfiledCall(Engine::Session& session, const InlineRequest& request) const
     {
         return {
             reinterpret_cast<FunctionId>(request.callerFuh),
@@ -127,7 +127,7 @@ private:
             reinterpret_cast<FunctionId>(request.calleeFuh),
             ResolveFunctionName(session, *request.calleeFuh),
             request.count,
-            request.count >= HOT_CALL_COUNT,
+            request.count >= hotThreshold,
             request.expectedVersion,
         };
     }
@@ -231,7 +231,7 @@ private:
             }
 
             callsFoLog.emplace_back(ParseProfiledCall(session, *call));
-            if (count >= HOT_CALL_COUNT) {
+            if (count >= hotThreshold) {
                 callsForInline.emplace_back(*call);
             }
         }
@@ -294,10 +294,13 @@ private:
 
     void ProcessBuffer(const FiberProfile::CallBuffer& buffer, uint32_t start, uint32_t count, CallCounters& counters)
     {
+        auto index = start;
         for (uint32_t i = 0; i < count; ++i) {
-            const auto index   = (start + i) & (FiberProfile::CALL_BUFFER_SIZE - 1);
             const auto& record = buffer.records[index];
             ++counters[CallEdge { record.caller, record.callSite }];
+            if (++index == bufferSize) {
+                index = 0;
+            }
         }
     }
 
@@ -310,7 +313,7 @@ private:
             const auto readerIndex = writerIndex ^ 1U;
             const auto& buffer     = profile.buffers[readerIndex];
             if (buffer.recordCount != profile.processedCount) {
-                ProcessBuffer(buffer, 0, FiberProfile::CALL_BUFFER_SIZE, counters);
+                ProcessBuffer(buffer, 0, bufferSize, counters);
                 profile.processedCount = buffer.recordCount;
             }
         }
@@ -330,14 +333,14 @@ private:
         if (finished) {
             const auto writerIndex = profile.sharedWriterIndex & 1U;
             auto& current          = profile.buffers[writerIndex];
-            const uint32_t start   = profile.count == FiberProfile::CALL_BUFFER_SIZE ? profile.cursor : 0;
+            const uint32_t start   = profile.count == bufferSize ? profile.cursor : 0;
             ProcessBuffer(current, start, profile.count, counters);
         }
 
         return finished;
     }
 
-    void ConsumeActiveProfiles()
+    bool ConsumeActiveProfiles()
     {
         CallCounters counters;
         uint64_t recordedCallCount = 0;
@@ -362,28 +365,40 @@ private:
         const auto scanTime =
             std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - scanStart);
         ProcessCollectedCalls(counters, recordedCallCount, scanTime.count());
+        return !counters.empty();
     }
 
     void Run()
     {
         std::unique_lock<std::mutex> lock(profilesMutex);
-        while (true) {
-            wakeup.wait_for(lock, COLLECTION_PERIOD, [&] { return stopping; });
+        int64_t passes = 0;
+        while (!collectionFinished) {
+            wakeup.wait_for(lock, collectionPeriod, [&] { return stopping; });
 
             if (stopping) {
                 return;
             }
 
             lock.unlock();
-            ConsumeActiveProfiles();
+            const bool hadCalls = ConsumeActiveProfiles();
             lock.lock();
+            if (passLimit >= 0 && hadCalls && ++passes == passLimit) {
+                collectionFinished = true;
+                activeProfiles.clear();
+            }
         }
     }
+
+    const int64_t passLimit = maxPasses;
+    const std::chrono::milliseconds collectionPeriod { collectionPeriodMs };
+    const uint32_t bufferSize = static_cast<uint32_t>(callBufferSize);
+    const uint64_t hotThreshold = static_cast<uint64_t>(hotCallCount);
 
     std::mutex profilesMutex;
     std::condition_variable wakeup;
     std::list<FiberProfileHandle> activeProfiles; // guarded by profilesMutex
-    bool stopping { false };                      // guarded by profilesMutex
+    bool stopping { false };                     // guarded by profilesMutex
+    bool collectionFinished = passLimit == 0;     // guarded by profilesMutex
 
     std::thread worker;
 };

@@ -9,7 +9,7 @@
 namespace Cbc::Profiler {
 
 struct FiberProfileTestAccess {
-    static constexpr uint32_t BufferSize() { return FiberProfile::CALL_BUFFER_SIZE; }
+    static uint32_t BufferSize(const FiberProfile& profile) { return profile.bufferSize; }
 
     static void ConsumePublished(FiberProfile& profile)
     {
@@ -20,7 +20,7 @@ struct FiberProfileTestAccess {
             const auto readerIndex = writerIndex ^ 1U;
             assert(readerIndex != (profile.sharedWriterIndex & 1U));
 
-            for (uint32_t i = 0; i < FiberProfile::CALL_BUFFER_SIZE; ++i) {
+            for (uint32_t i = 0; i < profile.bufferSize; ++i) {
                 const auto& record = profile.buffers[readerIndex].records[i];
                 assert(record.caller != 0);
                 assert(record.callSite != 0);
@@ -41,7 +41,7 @@ void* Producer(void* argument)
 {
     auto& profile = *static_cast<FiberProfile*>(argument);
     for (uintptr_t batch = 1; batch <= 16; ++batch) {
-        for (uintptr_t i = 0; i < FiberProfileTestAccess::BufferSize(); ++i) {
+        for (uintptr_t i = 0; i < FiberProfileTestAccess::BufferSize(profile); ++i) {
             const auto caller = batch * 100 + i;
             profile.RecordCall(caller, caller + 1000);
         }
@@ -59,7 +59,7 @@ void* Consumer(void* argument)
 
 int main()
 {
-    FiberProfile profile;
+    FiberProfile profile(FiberProfile::DEFAULT_BUFFER_SIZE - 1);
     pthread_t producer;
     pthread_t consumer;
 

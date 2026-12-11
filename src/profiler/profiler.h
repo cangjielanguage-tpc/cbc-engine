@@ -25,6 +25,10 @@ struct ProfiledCall {
 };
 
 extern bool enabled;
+extern int64_t maxPasses;
+extern int64_t collectionPeriodMs;
+extern int64_t callBufferSize;
+extern int64_t hotCallCount;
 
 namespace Log {
 extern Stream::Descripted stream;

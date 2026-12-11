@@ -11,6 +11,7 @@ struct Heap;
 namespace Cbc {
 
 struct InlinePlan;
+extern bool promoteCallerSaves;
 
 using InlineResult = std::optional<Interpretation::ExecBytecodeInfo>;
 

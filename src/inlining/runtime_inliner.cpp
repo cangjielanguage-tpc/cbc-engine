@@ -19,6 +19,9 @@
 #include <vector>
 
 namespace Cbc {
+
+bool promoteCallerSaves = true;
+
 namespace {
 
 using Interpretation::ExecBytecodeInfo;

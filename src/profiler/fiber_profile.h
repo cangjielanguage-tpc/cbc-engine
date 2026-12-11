@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <memory>
 #include <mutex>
+#include <vector>
 
 namespace Cbc::Profiler {
 
@@ -23,24 +24,27 @@ struct FiberProfileTestAccess;
 
 class FiberProfile {
 public:
+    static constexpr uint32_t DEFAULT_BUFFER_SIZE = CBC_PROFILER_CALL_BUFFER_SIZE;
+
+    explicit FiberProfile(uint32_t bufferSize = DEFAULT_BUFFER_SIZE);
+
     [[gnu::always_inline]] inline void RecordCall(FunctionId caller, CallSiteId callSite)
     {
         const auto writerIndex  = sharedWriterIndex & 1U;
         auto& current           = buffers[writerIndex];
         current.records[cursor] = CallRecord { caller, callSite };
 
-        cursor = (cursor + 1) & (CALL_BUFFER_SIZE - 1);
-        if (count < CALL_BUFFER_SIZE) {
+        if (count < bufferSize) {
             ++count;
         }
 
-        if (cursor == 0) {
+        if (++cursor == bufferSize) {
+            cursor = 0;
             TryPublish();
         }
     }
 
 private:
-    static constexpr uint32_t CALL_BUFFER_SIZE    = CBC_PROFILER_CALL_BUFFER_SIZE;
     static constexpr uint32_t NO_PUBLISHED_BUFFER = 2;
 
     struct CallRecord {
@@ -49,7 +53,7 @@ private:
     };
 
     struct CallBuffer {
-        std::array<CallRecord, CALL_BUFFER_SIZE> records;
+        std::vector<CallRecord> records;
         uint64_t recordCount { 0 };
     };
 
@@ -60,6 +64,7 @@ private:
     friend struct FiberProfileTestAccess;
     friend void DestroyFiberProfile(FiberProfileHandle& profile);
 
+    const uint32_t bufferSize;
     std::array<CallBuffer, 2> buffers;
 
     // Producer-only state (not accessed by collector while active).
