@@ -1588,7 +1588,6 @@ LABEL(ATOMIC_STORE) {
 
 LABEL(ZERO_FRAME) {
     auto args = RT::FrameRange::Decode(reader);
-    LOG_INSTR;
     std::memset(reinterpret_cast<void*>(frame.start + args.offset), 0, args.size);
     NEXT;
 }

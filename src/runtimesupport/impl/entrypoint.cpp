@@ -21,6 +21,7 @@
 #include "engine/options.h"
 #include "engine/resolving_output.h"
 #include "interpreter/ectype.h"
+#include "interpreter/frame.h"
 #include "interpreter/function_handle.h"
 #include "rt_interface.h"
 #include "profiler/profiler.h"
@@ -365,8 +366,7 @@ static void* GetLandingPad(void* fa, void* pc)
         return nullptr;
     }
     auto* reader = reinterpret_cast<Decoder::ByteReader*>(static_cast<uint8_t*>(fa) - READER_SLOT_OFFSET);
-    auto* fuh = *reinterpret_cast<Interpretation::DynamicFunctionHandle**>(static_cast<uint8_t*>(fa) - FUH_SLOT_OFFSET);
-    if (reader->Cursor() == fuh->bytecode.load()->code.bytecode) {
+    if (reader->Cursor() == Interpretation::GetPinnedBytecode(fa)->code.bytecode) {
         if (pc != reinterpret_cast<void*>(&Asm::engine_after_stack_grow)) {
             return nullptr;
         }

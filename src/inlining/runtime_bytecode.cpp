@@ -46,7 +46,7 @@ bool ThrowsImplicitly(RT::Opcode opcode)
         case Opcode::CBINI16W:
         case Opcode::CBINI32W:
         case Opcode::CBINI64W:
-        case Opcode::CHECKED_CONVERT:
+        case Opcode::CHECKED_CAST:
         case Opcode::NULLCHECK:
         case Opcode::DIVCHECK:
         case Opcode::ARRAY_INDEX_CHECK: return true;
@@ -358,7 +358,7 @@ void EmitRelocatedInstruction(
                 op.src = static_cast<int16_t>(src);
                 Encode(output, op);
             } else {
-                Encode(output, RT::StackParamS32 { Opcode::STK_PARAM_S32, src, op.dst });
+                Encode(output, RT::StackParamS32 { Opcode::STK_PARAM_S32, src, op.dst, op.stk });
             }
             break;
         }

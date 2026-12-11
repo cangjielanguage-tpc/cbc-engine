@@ -468,6 +468,7 @@ TEST(RuntimeInlining, WidensCallerSlotAccessAndRelocatesBranchesWhenMergingRegis
         RTSupport::ThreadHandle(nullptr),
         code.literals,
         reader,
+        reinterpret_cast<uintptr_t>(slots.data()),
         &callerFuh.base
     );
     EXPECT_EQ(thunk.op, Interpretation::ThunkOp::None);
@@ -850,9 +851,9 @@ TEST(RuntimeInlining, ReconstructsNestedInlineStackTrace)
     auto outer = makeCaller(outerFuh, middleFuh, 10);
     const auto inlinedOuter = insert(outer, *inlinedMiddle);
     ASSERT_TRUE(inlinedOuter);
-    ASSERT_EQ(inlinedOuter->inlineFrames.size(), 2U);
-    const auto& middleFrame = inlinedOuter->inlineFrames[0];
-    const auto& leafFrame = inlinedOuter->inlineFrames[1];
+    ASSERT_EQ(inlinedOuter->inlineContext.Size(), 2U);
+    const auto& middleFrame = inlinedOuter->inlineContext.Get(0);
+    const auto& leafFrame = inlinedOuter->inlineContext.Get(1);
     EXPECT_EQ(leafFrame.parent, 0U);
     EXPECT_FALSE(middleFrame.parent);
 
@@ -961,6 +962,7 @@ TEST(RuntimeInlining, RelocatesTypedAndUntypedSlotsAndClearsThemOnEachInlineEntr
         RTSupport::ThreadHandle(nullptr),
         code.literals,
         reader,
+        reinterpret_cast<uintptr_t>(slots.data()),
         &callerFuh.base
     );
     EXPECT_EQ(thunk.op, Interpretation::ThunkOp::None);
@@ -1097,7 +1099,7 @@ TEST(RuntimeInlining, RelocatesLiteralValuesAndReusesCalleeTable)
     Decoder::ByteReader reader(code.bytecode, code.bytecode, code.bytecode + code.bytecodeSize);
     Interpretation::Ectype ectype {};
     const auto thunk = Interpretation::InterpretationLoop(
-        &ectype, { 0 }, RTSupport::ThreadHandle(nullptr), code.literals, reader, &callerFuh.base
+        &ectype, { 0 }, RTSupport::ThreadHandle(nullptr), code.literals, reader, 0, &callerFuh.base
     );
     EXPECT_EQ(thunk.op, Interpretation::ThunkOp::None);
     EXPECT_EQ(ectype.GetPrimitive(IReg::IR1).u64, 81939U);
@@ -1174,6 +1176,7 @@ TEST(RuntimeInlining, RelocatesLiteralBranchWithoutChangingSharedComparisonValue
             RTSupport::ThreadHandle(nullptr),
             table,
             bodyReader,
+            reinterpret_cast<uintptr_t>(slots.data()),
             &caller.base
         );
         EXPECT_EQ(thunk.op, Interpretation::ThunkOp::None);
