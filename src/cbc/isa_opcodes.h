@@ -157,7 +157,7 @@
     X(CallInterf, CallInterf)                                                                                          \
     X(CallClosure, CallClosure)                                                                                        \
     X(CallClosureGeneric, CallClosureGeneric)                                                                          \
-    X(LeaCForeign, LeaCForeign)                                                                                        \
+    X(LeaCFunc, LeaCFunc)                                                                                              \
     X(CallCFunc, CallCFunc)                                                                                            \
     X(CopyLocal, CopyLocal)                                                                                            \
     X(CopyToLocal, CopyToLocal)                                                                                        \
