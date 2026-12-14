@@ -860,10 +860,10 @@ struct IsaParserImpl {
         parser.CallClosure(typeId, true, { parser.callArgs.Data(), parser.callArgs.Size() });
     }
 
-    static void LeaCForeign(IsaParser& parser)
+    static void LeaCFunc(IsaParser& parser)
     {
         auto [dst, skip, id] = ByteReaderM(parser.reader).ReadU4().ReadU4().ReadULEB().Get();
-        parser.LeaCForeign(dst, id);
+        parser.LeaCFunc(dst, id);
     }
 
     static void CallCFunc(IsaParser& parser)

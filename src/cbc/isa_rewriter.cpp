@@ -1384,7 +1384,7 @@ public:
 
     void NewObj(IReg dst, uint32_t typeId) override { NewObject(dst, typeId, New::Obj); }
 
-    void LeaCForeign(IReg dst, uint32_t methodId) override
+    void LeaCFunc(IReg dst, uint32_t methodId) override
     {
         UNWRAP_OPT(method, resolver.Query(Index<DirectCall>(methodId)), Fail);
         if (auto data = std::get_if<DirectCall::Compiled>(&method->data)) {
