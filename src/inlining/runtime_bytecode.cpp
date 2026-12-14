@@ -4,7 +4,6 @@
 #include "cbc/emitter/segment.h"
 #include "engine/decode/decoder.h"
 #include "interpreter/literals.h"
-#include "runtimesupport/runtime.h"
 #include "utils/assertion.h"
 #include "utils/math.h"
 
@@ -30,110 +29,30 @@ void DecodeAndAdvance(RT::Opcode opcode, Decoder::ByteReader& reader)
 #undef DECODE_INSTRUCTION
 }
 
-bool ThrowsImplicitly(RT::Opcode opcode)
+bool IsSupportedInstruction(RT::Opcode opcode, bool canRetainManagedCalls)
 {
     using Opcode = RT::Opcode;
     switch (opcode) {
-        case Opcode::CBIN8:
-        case Opcode::CBIN16:
-        case Opcode::CBIN32:
-        case Opcode::CBIN64:
-        case Opcode::CBINI8I:
-        case Opcode::CBINI16I:
-        case Opcode::CBINI32I:
-        case Opcode::CBINI64I:
-        case Opcode::CBINI8W:
-        case Opcode::CBINI16W:
-        case Opcode::CBINI32W:
-        case Opcode::CBINI64W:
-        case Opcode::CHECKED_CAST:
-        case Opcode::NULLCHECK:
-        case Opcode::DIVCHECK:
-        case Opcode::ARRAY_INDEX_CHECK: return true;
-        default:                        return false;
-    }
-}
-
-bool AllocatesObject(RT::Opcode opcode)
-{
-    using Opcode = RT::Opcode;
-    switch (opcode) {
-        case Opcode::NEWOBJ:
-        case Opcode::NEWOBJ_G:
-        case Opcode::NEWOBJ_PINNED:
-        case Opcode::NEWOBJ_PINNED_G:
-        case Opcode::NEWOBJ_ACC_G:
-        case Opcode::NEWBOX:
-        case Opcode::NEWBOX2:
-        case Opcode::NEWARR:
-        case Opcode::NEWARR_G:        return true;
-        default:                      return false;
-    }
-}
-
-bool CanThrow(RT::Opcode opcode)
-{
-    return opcode == RT::Opcode::THROW || ThrowsImplicitly(opcode) || AllocatesObject(opcode) ||
-           opcode == RT::Opcode::DIRECT_CALL_2C;
-}
-
-bool IsSupportedInstruction(const Interpretation::Code& code, const RuntimeInstruction& instruction)
-{
-    using Opcode = RT::Opcode;
-    Decoder::ByteReader reader(code.bytecode + instruction.offset, code.bytecode, code.bytecode + code.bytecodeSize);
-    switch (instruction.opcode) {
-        // Reference access in these families calls into the managed runtime.
-        case Opcode::LOAD_OBJ:
-        case Opcode::LOAD_OBJ_F:
-        case Opcode::ATOMIC_LOAD: return RT::B4xi12rr::Decode(reader).xi12.imm4.LDK() != Format::LoadAccessKind::LD_REF;
-        case Opcode::STORE_OBJ:
-        case Opcode::STORE_OBJ_F:
-        case Opcode::ATOMIC_STORE:
-            return RT::B4xi12rr::Decode(reader).xi12.imm4.STK() != Format::StoreAccessKind::ST_REF;
-        case Opcode::LOAD_ARR:
-        case Opcode::LOAD_ARR_F:  return RT::B3xrrr::Decode(reader).xr.imm.LDK() != Format::LoadAccessKind::LD_REF;
-        case Opcode::STORE_ARR:
-        case Opcode::STORE_ARR_F: return RT::B3xrrr::Decode(reader).xr.imm.STK() != Format::StoreAccessKind::ST_REF;
-        case Opcode::LOAD_LONG_DERIVED:
-        case Opcode::LOAD_LONG_DERIVED_F:
-            return RT::B7xrrri32::Decode(reader).xr.imm.LDK() != Format::LoadAccessKind::LD_REF;
-        case Opcode::STORE_LONG_DERIVED:
-        case Opcode::STORE_LONG_DERIVED_F:
-            return RT::B7xrrri32::Decode(reader).xr.imm.STK() != Format::StoreAccessKind::ST_REF;
-        case Opcode::LOAD_ADDR:  return RT::B4xri16::Decode(reader).xr.imm.LDK() != Format::LoadAccessKind::LD_REF;
-        case Opcode::STORE_ADDR: return RT::B4xri16::Decode(reader).xr.imm.STK() != Format::StoreAccessKind::ST_REF;
-        case Opcode::IOF:        {
-            const auto typeInfo = RTSupport::TypeInfo(static_cast<uintptr_t>(RT::IOF::Decode(reader).imm64));
-            return RTSupport::MetaInfo::IsClass(typeInfo);
-        }
+        case Opcode::DIRECT_CALL_2I:
+        case Opcode::DIRECT_CALL_2C:
+        case Opcode::VIRTUAL_CALL:
+        case Opcode::CALL_CLOSURE:
+        case Opcode::CALL_CLOSURE_SRET:
+        case Opcode::CALL_CLOSURE_GENERIC:   return canRetainManagedCalls;
         case Opcode::SPAWN:
         case Opcode::SPAWN_FUTURE:
         case Opcode::LOAD_GENERIC:
-        case Opcode::CALL_CLOSURE:
-        case Opcode::CALL_CLOSURE_SRET:
-        case Opcode::CALL_CLOSURE_GENERIC:
+        case Opcode::LOAD_GENERIC_TI:
         case Opcode::DIRECT_CALL_2N:
         case Opcode::CALL_CFUNC:
-        case Opcode::VIRTUAL_CALL:
         case Opcode::INTERFACE_CALL:
-        case Opcode::INTERFACE_CALL_GENERIC:
-        case Opcode::CATCH:                  return false;
+        case Opcode::INTERFACE_CALL_GENERIC: return false;
         // Frame operands whose relocation or ABI semantics still need support.
         case Opcode::STK_PARAM:
         case Opcode::STK_PARAM_F:
         case Opcode::STK_PARAM_S16:
         case Opcode::STK_PARAM_S32:
         case Opcode::LEA_STACK_PARAM:        return false;
-        case Opcode::STORE_GENERIC:
-        case Opcode::STORE_GENERIC_1:
-        case Opcode::STORE_GENERIC_4:
-        case Opcode::INIT_SOME_GENERIC_OPT0:
-        case Opcode::INIT_SOME_GENERIC_OPT1:
-        case Opcode::LOAD_GENERIC_TI:
-        case Opcode::IOF_GENERIC:
-        case Opcode::ASSIGN_GENERIC:
-        case Opcode::CAS_REF:
-        case Opcode::ATOMIC_SWAP_REF:        return false;
         case Opcode::HALT:
         case Opcode::OPCODE_NUM:             return false;
         default:                             return true;
@@ -235,7 +154,8 @@ void EmitRelocatedInstruction(
     };
     using Opcode = RT::Opcode;
     switch (instruction.opcode) {
-        case Opcode::DIRECT_CALL_2I: {
+        case Opcode::DIRECT_CALL_2I:
+        case Opcode::DIRECT_CALL_2C: {
             auto op = RT::B3xi12::Decode(reader);
             op.xi12.imm12 = static_cast<uint16_t>(op.xi12.imm12 + literalBase);
             Encode(output, op);
@@ -536,26 +456,21 @@ void ApplyBranchPatches(uint8_t* bytecode, uint32_t bytecodeSize, const std::vec
     }
 }
 
-bool IsSupportedBody(const Interpretation::Code& code, const std::vector<RuntimeInstruction>& instructions)
+bool IsSupportedBody(
+    const Interpretation::ExecBytecodeInfo& callee, const std::vector<RuntimeInstruction>& instructions
+)
 {
-    return !instructions.empty() && instructions.back().opcode == RT::Opcode::RET &&
+    // A retained managed call can use the physical outgoing area or clobber TAIL_REG.
+    const bool canRetainManagedCalls = callee.frameSize == callee.staticFrameSize && !callee.abiInfo.hasTailReg;
+    return !instructions.empty() &&
+           (instructions.back().opcode == RT::Opcode::RET || instructions.back().opcode == RT::Opcode::THROW) &&
            std::all_of(instructions.begin(), instructions.end(), [&](const auto& instruction) {
-               return !CanThrow(instruction.opcode) && IsSupportedInstruction(code, instruction);
+               return IsSupportedInstruction(instruction.opcode, canRetainManagedCalls);
            });
 }
 
 bool HasSupportedInlineGC(const Interpretation::ExecBytecodeInfo& callee)
 {
-    const auto instructions = DecodeRuntimeBytecode(callee.code);
-    for (const auto& instruction : instructions) {
-        if (instruction.opcode != RT::Opcode::DIRECT_CALL_2I) {
-            continue;
-        }
-        // Do not relocate outgoing argument storage, even for non-reference arguments.
-        if (callee.frameSize != callee.staticFrameSize) {
-            return false;
-        }
-    }
     for (const auto& map : callee.gcInfo.positionalInfo) {
         if (!map.stackArgAreas[0].refSlots.Empty() || !map.stackArgAreas[0].recSlots.Empty()) {
             return false;
@@ -572,16 +487,16 @@ std::optional<RelocatedInlineBody> RelocateInlineBody(
     std::vector<Interpretation::Literal>& literals
 )
 {
-    ASSERT(!instructions.empty() && instructions.back().opcode == RT::Opcode::RET);
+    ASSERT(!instructions.empty() &&
+           (instructions.back().opcode == RT::Opcode::RET || instructions.back().opcode == RT::Opcode::THROW));
     Emitter::Segment output;
     std::vector<RewrittenCodeEdit> edits;
     std::vector<uint32_t> earlyReturns;
-    bool canThrow = false;
-    const auto instructionCount = instructions.size() - 1;
+    const bool endsWithReturn = instructions.back().opcode == RT::Opcode::RET;
+    const auto instructionCount = instructions.size() - endsWithReturn;
     for (size_t i = 0; i < instructionCount; ++i) {
         const auto& instruction = instructions[i];
         const auto begin        = output.Pos();
-        canThrow |= CanThrow(instruction.opcode);
         if (instruction.opcode == RT::Opcode::RET) {
             earlyReturns.push_back(static_cast<uint32_t>(begin));
             Encode(output, RT::B5i32 { .opc = RT::Opcode::JMP32, .imm32 = { .imm = 0 } });
@@ -593,8 +508,10 @@ std::optional<RelocatedInlineBody> RelocateInlineBody(
             edits.push_back({ instruction.offset, instruction.offset + instruction.size, size });
         }
     }
-    const auto& ret = instructions.back();
-    edits.push_back({ ret.offset, ret.offset + ret.size, 0 });
+    if (endsWithReturn) {
+        const auto& ret = instructions.back();
+        edits.push_back({ ret.offset, ret.offset + ret.size, 0 });
+    }
     auto body    = output.Finish();
     auto patches = PrepareBranchPatches(code, instructions, edits, literalBase, literals);
     if (!patches.has_value()) {
@@ -609,7 +526,7 @@ std::optional<RelocatedInlineBody> RelocateInlineBody(
         });
     }
     ApplyBranchPatches(body.Data(), body.Size(), *patches);
-    return RelocatedInlineBody { std::move(body), std::move(edits), canThrow };
+    return RelocatedInlineBody { std::move(body), std::move(edits) };
 }
 
 } // namespace Cbc

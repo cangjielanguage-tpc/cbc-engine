@@ -44,17 +44,20 @@ static std::optional<uint32_t> FindSourcePosition(
     return std::nullopt;
 }
 
-std::vector<StackTraceFrame> ExecBytecodeInfo::GetStackTraceFrames(uint32_t rtPos) const
+std::optional<size_t> ExecBytecodeInfo::FindInlineTraceFrame(uint32_t rtPos) const
 {
-    std::optional<size_t> owner;
-    for (size_t i = inlineTraceFrames.size(); rtPos != 0 && i != 0; --i) {
+    for (size_t i = inlineTraceFrames.size(); i != 0; --i) {
         const auto& frame = inlineTraceFrames[i - 1];
         if (frame.begin < rtPos && rtPos <= frame.end) {
-            owner = i - 1;
-            break;
+            return i - 1;
         }
     }
+    return std::nullopt;
+}
 
+std::vector<StackTraceFrame> ExecBytecodeInfo::GetStackTraceFrames(uint32_t rtPos) const
+{
+    auto owner = FindInlineTraceFrame(rtPos);
     const auto& positions = owner ? inlineTraceFrames[*owner].sourcePositions : bcPositionsForExceptions;
     auto sourcePos = Interpretation::FindSourcePosition(positions, rtPos);
     std::vector<StackTraceFrame> frames;

@@ -17,8 +17,7 @@ uint64_t engine_get_exception_handler(
 )
 {
     Engine::Session session(Engine::GetEngineInstance());
-    auto offsetsIndex = bytecode->offsetsIndex;
-
+    const auto& offsetsIndex = bytecode->offsetsIndex;
     auto methodDef = Decode::Read(session, handle->methodDef);
     if (!methodDef.MethodCode().has_value()) {
         return EXC_HANDLER_FOUND;
@@ -28,9 +27,13 @@ uint64_t engine_get_exception_handler(
     uint8_t* bcEnd   = bcStart + bytecode->code.bytecodeSize;
     ASSERT(bcStart <= reader.Cursor() && reader.Cursor() <= bcEnd);
 
-    auto bcPos      = reader.Cursor() - bcStart;
-
+    const auto bcPos = reader.Cursor() - bcStart;
     ASSERT(bcPos > 0);
+
+    // The pinned bytecode owns both the cursor and the inline body ranges.
+    if (bytecode->FindInlineTraceFrame(bcPos)) {
+        FATAL("exception is unsupport with inline");
+    }
 
     const auto throwPos = bcPos - 1;
     auto methodCode = Decode::Read(session, methodDef.MethodCode().value());

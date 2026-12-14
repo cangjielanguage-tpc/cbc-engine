@@ -158,7 +158,7 @@ std::optional<PreparedInlineSite> PrepareSite(
         return std::nullopt;
     }
     const auto calleeInstructions = DecodeRuntimeBytecode(callee->code);
-    if (!IsSupportedBody(callee->code, calleeInstructions) || !HasSupportedInlineGC(*callee)) {
+    if (!IsSupportedBody(*callee, calleeInstructions) || !HasSupportedInlineGC(*callee)) {
         return std::nullopt;
     }
     auto body = RelocateInlineBody(callee->code, calleeInstructions, placement.frameShift, literalBase, literals);
