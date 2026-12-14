@@ -162,15 +162,35 @@ typedef struct CbcFunction {
     struct FunctionHandle* fuh;
 } CbcFunction;
 
-/// Caller-owned buffer of consecutive eight-byte argument slots laid out by the Cangjie ABI.
+/// Caller-owned buffer of consecutive eight-byte argument slots for an N2I call:
+///
+///     | integer register values | float register values | stack arguments |
+///     | iregArgsCount slots     | fregArgsCount slots   | ABI-defined tail |
+///
+/// Register sections are packed independently in register order, not source argument order.
+/// On x86-64, they populate IR1-IR6 and FR0-FR7 respectively. Counts include only
+/// populated register slots, including hidden arguments such as a struct-result pointer.
+/// Either register section may be empty; no padding is inserted between sections.
+/// TR points immediately after both register sections, at the first stack argument.
+/// Stack arguments follow the Cangjie ABI tail layout and are not regrouped by type.
+///
+/// Float values are stored as raw bits, not converted to integers. Float64 occupies
+/// a full slot; Float32 occupies the low 32 bits of a slot. Struct arguments use
+/// pointers to their storage rather than the C ABI's pass-by-value representation.
+/// The caller keeps the buffer and any pointed-to argument/result storage valid
+/// until the call returns. No buffer length is passed; the caller must provide
+/// enough storage for the register sections and all stack arguments.
 typedef void* ArgsBuffer;
 
 /// Invoke an interpreted function on the current registered Cangjie thread (x86-64).
-/// bufferSize is in bytes and must be a multiple of eight. The buffer contains
-/// integer ABI slots: the first six go to IR1-IR6, and the rest are addressed by TR.
-/// The buffer stays valid until return. Floating-point arguments and exceptions
-/// crossing the native boundary are not supported. The result is returned from IR1.
-CBC_EXPORT int64_t engine_call_n2i(struct FunctionHandle* fuh, ArgsBuffer buffer, size_t bufferSize);
+/// The buffer contains integer register slots, float register slots, then stack slots.
+/// Counts specify register slots only (at most six integer and eight float slots).
+/// Float slots contain raw bits; Float32 uses the low 32 bits. TR addresses the stack slots.
+/// The buffer stays valid until return. Exceptions crossing the native boundary are unsupported.
+/// Returns IR1 in rax and FR0 in xmm0. Float-returning wrappers use a matching
+/// float/double-returning function pointer to this assembly entry.
+CBC_EXPORT int64_t
+engine_call_n2i(struct FunctionHandle* fuh, ArgsBuffer buffer, size_t iregArgsCount, size_t fregArgsCount);
 
 /// Query the function with the given type and function names.
 /// The type name is the full name of the enclosing type and may itself contain
