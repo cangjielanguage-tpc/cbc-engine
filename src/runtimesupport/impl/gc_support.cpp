@@ -171,16 +171,20 @@ void VisitGCFrameRoots(
 
     {
         auto visitReg = [&](Placeholder ph) { VisitRoot(rootVisitor, ph); };
-        VisitLogicalRegisterLevels(bc->inlineInfo, curPos, positionalInfo->levels.Size(), slotsStartAddr,
-                                   *regsLocationTable, [&](size_t level, RegistersTable* regTable) {
-            const auto aliveRegs = std::bitset<ECTYPE_IREGS_COUNT>(positionalInfo->levels[level].regMask);
-            LOG_TRACE(RTSupport::Log::gc, "visit alive regs at inline level {}: {}", level, aliveRegs.to_string().c_str());
-            regTable->VisitAliveRegs(aliveRegs, visitReg);
-        });
+        *regsLocationTable = VisitLogicalRegisterLevels(
+            bc->inlineInfo, curPos, positionalInfo->levels.Size(), slotsStartAddr, *regsLocationTable,
+            [&](size_t level, RegistersTable* regTable) {
+                const auto aliveRegs = std::bitset<ECTYPE_IREGS_COUNT>(positionalInfo->levels[level].regMask);
+                LOG_TRACE(
+                    RTSupport::Log::gc, "visit alive regs at inline level {}: {}", level, aliveRegs.to_string().c_str()
+                );
+                regTable->VisitAliveRegs(aliveRegs, visitReg);
+            }
+        );
     }
 
-    // Inline saves update only the logical walker's copy. The physical frame's
-    // saves update the original table for the next physical frame.
+    // Physical saves override inline saves where both describe the same register.
+    // Without a physical save, the outermost inline save can hold the caller's value.
     auto savedRegsMap = bc->savedIRegs;
     {
         LOG_TRACE(RTSupport::Log::gc, [&](Output& out) {

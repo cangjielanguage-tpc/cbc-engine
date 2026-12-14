@@ -35,9 +35,10 @@ private:
 
 Placeholder GetResourceLocation(Interpretation::Resource resource, uint8_t* slotsStartAddr, RegistersTable* regTable);
 
-// Work on a local table: the physical unwind must start from the original one.
+// Walk a copy so independent visits can start from the innermost level.
+// The result describes register locations at the outermost logical level.
 template <typename Visitor>
-void VisitLogicalRegisterLevels(
+RegistersTable VisitLogicalRegisterLevels(
     const Interpretation::InlineInfo& info, uint32_t position, size_t levelCount,
     uint8_t* frameTop, RegistersTable table, Visitor visit
 )
@@ -60,6 +61,7 @@ void VisitLogicalRegisterLevels(
             }
         }
     }
+    return table;
 }
 
 } // namespace GCSupport
