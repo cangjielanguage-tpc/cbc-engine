@@ -2139,18 +2139,16 @@ static Utils::Vector<Interpretation::GCPositionalInfo> CalculatePositionalGCInfo
         auto& info = it->second;
 
         posInfo.PushBack({ .rewrittenPos    = (uint32_t)rewrittenPos,
-                           .regMask         = info.regMask,
+                           .levels          = { { .regMask = info.regMask } },
                            .untypedRefSlots = info.refSlotNums,
-                           .paramRefSlots   = point.paramRefSlots,
-                           .paramRecSlots   = point.paramRecSlots,
-                           .mutPairs        = {} });
+                           .stackArgAreas   = { { .refSlots = point.paramRefSlots, .recSlots = point.paramRecSlots } } });
 
-        posInfo.Back().mutPairs.Reserve(info.mutPairs.Size());
+        posInfo.Back().levels[0].mutPairs.Reserve(info.mutPairs.Size());
         for (const auto& pair : info.mutPairs) {
             auto mutRes = std::pair(
                 Interpretation::Resource { .idx = pair.first }, Interpretation::Resource { .idx = pair.second }
             );
-            posInfo.Back().mutPairs.PushBack(mutRes);
+            posInfo.Back().levels[0].mutPairs.PushBack(mutRes);
         }
     }
 
@@ -2187,11 +2185,11 @@ static Utils::Vector<Interpretation::StackPtrsPositionalInfo> CalculateStackPtrs
         }
         auto& info = it->second;
 
-        Interpretation::StackPtrsPositionalInfo newInfo = { .rewrittenPos = (uint32_t)rewrittenPos, .resources = {} };
+        Interpretation::StackPtrsPositionalInfo newInfo = { .rewrittenPos = (uint32_t)rewrittenPos };
 
-        newInfo.resources.Reserve(info.resources.Size());
+        newInfo.resourcesByLevel[0].Reserve(info.resources.Size());
         for (const auto& res : info.resources) {
-            newInfo.resources.PushBack(Interpretation::Resource { .idx = res });
+            newInfo.resourcesByLevel[0].PushBack(Interpretation::Resource { .idx = res });
         }
         posInfo.EmplaceBack(std::move(newInfo));
     }

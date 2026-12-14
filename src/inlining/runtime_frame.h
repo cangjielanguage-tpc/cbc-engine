@@ -14,6 +14,7 @@ struct ExecBytecodeInfo;
 namespace Cbc {
 
 struct InlineCallSite;
+class InlineContext;
 
 struct ExpandedFrameLayout {
     uint32_t frameSize;
@@ -48,6 +49,7 @@ std::optional<ExpandedFrameLayout> ExpandFrame(
 // Size the shared inline area and compute each site's placement in the caller frame.
 std::optional<InlineFramePlan> PlanInlineFrames(
     const Interpretation::ExecBytecodeInfo& caller,
+    const InlineContext& callerContext,
     const std::vector<InlineCallSite>& sites
 );
 

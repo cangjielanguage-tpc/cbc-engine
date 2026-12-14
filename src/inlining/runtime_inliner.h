@@ -1,8 +1,12 @@
 #pragma once
 
+#include "inlining/inline_context.h"
 #include "interpreter/code.h"
 
+#include <memory>
+#include <mutex>
 #include <optional>
+#include <unordered_map>
 
 namespace Memory {
 struct Heap;
@@ -11,12 +15,30 @@ struct Heap;
 namespace Cbc {
 
 struct InlinePlan;
+
 extern bool promoteCallerSaves;
 
-using InlineResult = std::optional<Interpretation::ExecBytecodeInfo>;
+struct RebuiltBytecode {
+    Interpretation::ExecBytecodeInfo bytecode;
+    InlineContext context;
+};
 
-// Build the replacement caller and materialize its bytecode and literals on heap.
-// Publication is handled by the caller of Rebuild.
-InlineResult Rebuild(const InlinePlan& plan, Memory::Heap& heap);
+class RuntimeInliner {
+public:
+    std::shared_ptr<const InlineContext> GetContext(const Interpretation::ExecBytecodeInfo& bytecode) const;
+    void PublishContext(const Interpretation::ExecBytecodeInfo& bytecode, InlineContext context);
+
+    // Build the replacement without publishing it.
+    std::optional<RebuiltBytecode> Rebuild(const InlinePlan& plan, Memory::Heap& heap) const;
+
+private:
+    struct PublishedContext {
+        const Interpretation::ExecBytecodeInfo* bytecode;
+        std::shared_ptr<const InlineContext> context;
+    };
+
+    mutable std::mutex mutex;
+    std::unordered_map<const Interpretation::DynamicFunctionHandle*, PublishedContext> contexts;
+};
 
 } // namespace Cbc

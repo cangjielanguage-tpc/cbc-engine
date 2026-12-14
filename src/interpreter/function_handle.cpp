@@ -41,6 +41,7 @@ class FunctionHandleManager::Impl {
 public:
     using Ident = Image::Identifier<MethodDefinition>;
     std::mutex lock;
+    Cbc::RuntimeInliner inliner;
     std::unordered_map<Ident::Packed, TaggedFunctionHandle> fuhMap;
     std::array<DynamicFunctionHandle*, static_cast<size_t>(Helper::Count)> helpers;
 };
@@ -243,6 +244,14 @@ bool CodeRangesOverlap(const ExecBytecodeInfo& lhs, const ExecBytecodeInfo& rhs)
 
 } // namespace
 
+std::optional<uint32_t> FunctionHandleManager::FindInlineCallOffset(
+    const ExecBytecodeInfo& bytecode, uint32_t instructionPos
+) const
+{
+    const auto context = impl->inliner.GetContext(bytecode);
+    return context ? context->FindContainingCbcOffset(bytecode, instructionPos) : std::nullopt;
+}
+
 ExecBytecodeInfo* FunctionHandleManager::RebuildAndPublish(Session& session, const Cbc::InlinePlan& plan)
 {
     auto* fuh              = plan.callerFuh;
@@ -250,13 +259,13 @@ ExecBytecodeInfo* FunctionHandleManager::RebuildAndPublish(Session& session, con
     auto expectedVersion   = plan.expectedVersion;
 
     auto& heap = session.GetEngine().CodeHeap();
-    auto bytecode = Cbc::Rebuild(plan, heap);
+    auto bytecode = impl->inliner.Rebuild(plan, heap);
     if (!bytecode.has_value()) {
         return nullptr;
     }
     ASSERT(expectedVersion != std::numeric_limits<uint64_t>::max());
     auto rebuilt = std::unique_ptr<ExecBytecodeInfo>(
-        new(std::nothrow) ExecBytecodeInfo(std::move(bytecode.value()))
+        new(std::nothrow) ExecBytecodeInfo(std::move(bytecode->bytecode))
     );
     if (rebuilt == nullptr) FATAL("Out of memory");
     rebuilt->version = expectedVersion + 1;
@@ -276,6 +285,7 @@ ExecBytecodeInfo* FunctionHandleManager::RebuildAndPublish(Session& session, con
 
         published = rebuilt.get();
         fuh->bytecodeVersions.emplace_back(std::move(rebuilt));
+        impl->inliner.PublishContext(*published, std::move(bytecode->context));
         fuh->bytecode.store(published);
     }
 
