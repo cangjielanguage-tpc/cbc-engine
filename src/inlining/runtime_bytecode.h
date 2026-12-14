@@ -51,17 +51,17 @@ std::optional<std::vector<BranchPatch>> PrepareBranchPatches(
 // preserving the other encoded fields.
 void ApplyBranchPatches(uint8_t* bytecode, uint32_t bytecodeSize, const std::vector<BranchPatch>& patches);
 
-// Check for a nonempty body ending in RET with supported, non-throwing instructions.
-bool IsSupportedBody(const Interpretation::Code& code, const std::vector<RuntimeInstruction>& instructions);
+// Check for a nonempty body ending in RET or THROW with instructions that can use the inline frame.
+bool IsSupportedBody(
+    const Interpretation::ExecBytecodeInfo& callee, const std::vector<RuntimeInstruction>& instructions
+);
 
-// The bytecode producer supplies the statepoint maps. Inlining only supports
-// callee GC maps without roots in outgoing parameter slots.
+// Check that the callee GC maps do not refer to outgoing argument slots.
 bool HasSupportedInlineGC(const Interpretation::ExecBytecodeInfo& callee);
 
 struct RelocatedInlineBody {
     Utils::Vector<uint8_t> bytecode;
     std::vector<RewrittenCodeEdit> edits;
-    bool canThrow;
 };
 
 // Relocate the callee's RT bytecode to its assigned frame area and rebase its

@@ -226,6 +226,8 @@ struct ExecBytecodeInfo {
     uint64_t version = 0;
     DynamicFunctionHandle* ownerFuh = nullptr;
 
+    // rtPos is the cursor just after the current instruction.
+    std::optional<size_t> FindInlineTraceFrame(uint32_t rtPos) const;
     std::vector<StackTraceFrame> GetStackTraceFrames(uint32_t rtPos) const;
 
     friend Stream::Output& operator<<(Stream::Output& out, const ExecBytecodeInfo& bc);
