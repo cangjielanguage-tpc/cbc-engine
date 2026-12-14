@@ -1,6 +1,7 @@
 #include "runtime_frame.h"
 
 #include "cbc/frame.h"
+#include "inlining/inline_context.h"
 #include "inlining/inline_plan.h"
 #include "inlining/runtime_inliner.h"
 #include "interpreter/code.h"
@@ -86,6 +87,7 @@ std::optional<ExpandedFrameLayout> ExpandFrame(
 
 std::optional<InlineFramePlan> PlanInlineFrames(
     const Interpretation::ExecBytecodeInfo& caller,
+    const InlineContext& callerContext,
     const std::vector<InlineCallSite>& sites
 )
 {
@@ -101,7 +103,7 @@ std::optional<InlineFramePlan> PlanInlineFrames(
             return std::nullopt;
         }
         sharedAreaSize = std::max(sharedAreaSize, callee->staticFrameSize);
-        hasNestedSite |= caller.inlineContext.FindOwner(site.runtimeCallSiteOffset).has_value();
+        hasNestedSite |= callerContext.FindOwner(site.runtimeCallSiteOffset).has_value();
         if (promoteCallerSaves) {
             mergedIMask |= callee->savedIRegs.Mask();
             mergedFMask |= callee->savedFRegs.Mask();

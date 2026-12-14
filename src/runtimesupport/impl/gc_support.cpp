@@ -127,16 +127,21 @@ void VisitGCFrameRoots(
     if (derivedPtrVisitorOpt.has_value()) {
         // Heap adjusting is in process
         auto derivedPtrVisitor = *derivedPtrVisitorOpt;
-        for (auto& pair : positionalInfo->mutPairs) {
-            auto basePh    = GetResourceLocation(pair.first, stackBottomWithoutParams, regsLocationTable);
-            auto derivedPh = GetResourceLocation(pair.second, stackBottomWithoutParams, regsLocationTable);
+        const auto visitPairs = [&](size_t index, RegistersTable* regTable) {
+            const auto& level = positionalInfo->levels[index];
+            for (auto& pair : level.mutPairs) {
+                auto basePh    = GetResourceLocation(pair.first, stackBottomWithoutParams, regTable);
+                auto derivedPh = GetResourceLocation(pair.second, stackBottomWithoutParams, regTable);
 
-            auto baseRef = Value::Reference { .value = *basePh };
-            auto locKind = RTSupport::Execution::GetStructLocationKind(baseRef, *derivedPh);
-            if (locKind == RTSupport::HEAP) {
-                VisitMutPair(derivedPtrVisitor, basePh, derivedPh); // Adjust derived pointer
+                auto baseRef = Value::Reference { .value = *basePh };
+                auto locKind = RTSupport::Execution::GetStructLocationKind(baseRef, *derivedPh);
+                if (locKind == RTSupport::HEAP) {
+                    VisitMutPair(derivedPtrVisitor, basePh, derivedPh); // Adjust derived pointer
+                }
             }
-        }
+        };
+        VisitLogicalRegisterLevels(bc->inlineInfo, curPos, positionalInfo->levels.Size(), slotsStartAddr,
+                                   *regsLocationTable, visitPairs);
     }
 
     for (auto& refSlotNum : NOTNULL(positionalInfo)->untypedRefSlots) {
@@ -145,8 +150,9 @@ void VisitGCFrameRoots(
         VisitRoot(rootVisitor, refLocation);
     }
 
-    for (auto& paramSlot : NOTNULL(positionalInfo)->paramRefSlots) {
-        auto refLocation = reinterpret_cast<Placeholder>(stackBottom + STACK_SLOT_SIZE * paramSlot);
+    const auto& argArea = NOTNULL(positionalInfo)->stackArgAreas[0];
+    for (auto paramSlot : argArea.refSlots) {
+        auto refLocation = reinterpret_cast<Placeholder>(stackBottom + argArea.baseOffset + STACK_SLOT_SIZE * paramSlot);
         LOG_TRACE(RTSupport::Log::gc, [&](Output& out) { out << paramSlot << " (param ref): "; });
         VisitRoot(rootVisitor, refLocation);
     }
@@ -159,19 +165,22 @@ void VisitGCFrameRoots(
     for (auto refOffset : bc->gcInfo.refOffsets) {
         visitTypedRoot(refOffset);
     }
-    if (curPos != 0) {
-        // The saved cursor is immediately after the statepoint instruction.
-        bc->inlineContext.VisitRefOffsets(curPos - 1, visitTypedRoot);
+    for (auto refOffset : positionalInfo->inlineRefOffsets) {
+        visitTypedRoot(refOffset);
     }
 
-    auto aliveRegsMap = std::bitset<ECTYPE_IREGS_COUNT>(NOTNULL(positionalInfo)->regMask);
     {
-        LOG_TRACE(RTSupport::Log::gc, "visit alive regs, alive regs: {}", aliveRegsMap.to_string().c_str());
-
         auto visitReg = [&](Placeholder ph) { VisitRoot(rootVisitor, ph); };
-        regsLocationTable->VisitAliveRegs(aliveRegsMap, visitReg);
+        VisitLogicalRegisterLevels(bc->inlineInfo, curPos, positionalInfo->levels.Size(), slotsStartAddr,
+                                   *regsLocationTable, [&](size_t level, RegistersTable* regTable) {
+            const auto aliveRegs = std::bitset<ECTYPE_IREGS_COUNT>(positionalInfo->levels[level].regMask);
+            LOG_TRACE(RTSupport::Log::gc, "visit alive regs at inline level {}: {}", level, aliveRegs.to_string().c_str());
+            regTable->VisitAliveRegs(aliveRegs, visitReg);
+        });
     }
 
+    // Inline saves update only the logical walker's copy. The physical frame's
+    // saves update the original table for the next physical frame.
     auto savedRegsMap = bc->savedIRegs;
     {
         LOG_TRACE(RTSupport::Log::gc, [&](Output& out) {

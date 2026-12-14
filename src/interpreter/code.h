@@ -11,7 +11,6 @@
 #include "cbc/offsets_index.h"
 #include "engine/engine.h"
 #include "engine/terms.h"
-#include "inline_context.h"
 #include "utils/misc.h"
 #include "utils/ostream.h"
 
@@ -43,18 +42,50 @@ struct Resource {
     }
 };
 
+struct StackArgArea {
+    int32_t baseOffset = 0; // Bytes from the physical frame bottom.
+    Utils::Vector<uint32_t> refSlots;
+    Utils::Vector<uint32_t> recSlots;
+};
+
+struct GCLevelInfo {
+    uint16_t regMask = 0;
+    Utils::Vector<std::pair<Resource, Resource>> mutPairs;
+};
+
 struct GCPositionalInfo {
     uint32_t rewrittenPos;
-    uint16_t regMask;
+    Utils::Vector<GCLevelInfo> levels { GCLevelInfo {} };
+
+    // Registers still live in the physical register table, across all levels.
+    uint16_t LiveRegisterMask() const
+    {
+        uint16_t mask = 0;
+        for (const auto& level : levels) {
+            mask |= level.regMask;
+        }
+        return mask;
+    }
     Utils::Vector<uint32_t> untypedRefSlots;
-    Utils::Vector<uint32_t> paramRefSlots;
-    Utils::Vector<uint32_t> paramRecSlots;
-    Utils::Vector<std::pair<Resource, Resource>> mutPairs;
+    Utils::Vector<StackArgArea> stackArgAreas { StackArgArea {} };
+    Utils::Vector<uint32_t> inlineRefOffsets; // Byte offsets from the static bottom.
 };
 
 struct StackPtrsPositionalInfo {
     uint32_t rewrittenPos;
-    Utils::Vector<Resource> resources;
+    Utils::Vector<Utils::Vector<Resource>> resourcesByLevel { Utils::Vector<Resource> {} };
+
+    Utils::Vector<Resource> PhysicalResources() const;
+
+    bool Empty() const
+    {
+        for (const auto& resources : resourcesByLevel) {
+            if (!resources.Empty()) {
+                return false;
+            }
+        }
+        return true;
+    }
 };
 
 struct GcInfo {
@@ -147,6 +178,32 @@ struct StackTraceFrame {
     std::optional<uint32_t> sourcePos;
 };
 
+struct InlineTraceFrame {
+    uint32_t begin;
+    uint32_t end;
+    const DynamicFunctionHandle* function;
+    std::optional<size_t> parent;
+    std::optional<uint32_t> callerSourcePos;
+    std::vector<std::pair<uint32_t, uint32_t>> sourcePositions;
+};
+
+struct InlineRegisterSaves {
+    // Indexed by register number; offsets are from the physical frame top.
+    // Zero means that the inline entry does not save that register.
+    std::vector<int32_t> iRegSaveOffsets;
+    std::vector<int32_t> fRegSaveOffsets;
+};
+
+struct InlinePositionalInfo {
+    uint32_t rewrittenPos;
+    // Innermost inline entry first; physical-frame saves are separate.
+    std::vector<InlineRegisterSaves> saves;
+};
+
+struct InlineInfo {
+    std::vector<InlinePositionalInfo> positionalInfo;
+};
+
 struct ExecBytecodeInfo {
     Code code;
     NonVolatileRegs savedIRegs;
@@ -159,15 +216,14 @@ struct ExecBytecodeInfo {
     StackPtrsInfo stackPtrsInfo;
     Cbc::InstructionOffsetsIndex offsetsIndex; // TODO: remove, use bcPositionsForExceptions
     std::vector<std::pair<uint32_t, uint32_t>> bcPositionsForExceptions;
-    InlineContext inlineContext;
+    std::vector<InlineTraceFrame> inlineTraceFrames;
+    InlineInfo inlineInfo;
     uint32_t inlineAreaSize = 0;
 
     // for profiling
     uint64_t version = 0;
     DynamicFunctionHandle* ownerFuh = nullptr;
 
-    std::optional<uint32_t> FindSourcePosition(uint32_t rtPos) const;
-    std::optional<uint32_t> FindContainingCbcOffset(uint32_t instructionPos) const;
     std::vector<StackTraceFrame> GetStackTraceFrames(uint32_t rtPos) const;
 
     friend Stream::Output& operator<<(Stream::Output& out, const ExecBytecodeInfo& bc);

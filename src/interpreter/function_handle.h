@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <variant>
@@ -134,6 +135,8 @@ public:
     DynamicFunctionHandle* GetHelper(Helper helper);
 
     void FindAndPrepareHelpers(Engine::Session& session);
+
+    std::optional<uint32_t> FindInlineCallOffset(const ExecBytecodeInfo& bytecode, uint32_t instructionPos) const;
 
     /// Applies the runtime inline plan and publishes the resulting bytecode if the
     /// expected caller version is still current.

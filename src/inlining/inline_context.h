@@ -11,18 +11,24 @@
 namespace Interpretation {
 
 struct DynamicFunctionHandle;
+struct ExecBytecodeInfo;
+
+} // namespace Interpretation
+
+namespace Cbc {
 
 struct InlineFrame {
     uint32_t begin;
     uint32_t end;
-    const DynamicFunctionHandle* callee;
+    const Interpretation::DynamicFunctionHandle* callee;
     uint64_t calleeVersion;
     std::optional<size_t> parent; // No index means the physical frame.
     uint32_t callerCbcOffset;    // The original instruction in the logical caller.
     std::optional<uint32_t> callerSourcePos;
-    Cbc::InstructionOffsetsIndex offsetsIndex;
+    InstructionOffsetsIndex offsetsIndex;
     std::vector<std::pair<uint32_t, uint32_t>> sourcePositions;
-    Utils::Vector<uint32_t> refOffsets; // Byte offsets from the physical frame's static bottom.
+    std::vector<int32_t> iRegSaveOffsets;
+    std::vector<int32_t> fRegSaveOffsets;
 };
 
 class InlineContext {
@@ -31,19 +37,12 @@ public:
     size_t Size() const { return frames.size(); }
     const InlineFrame& Get(size_t index) const { return frames[index]; }
 
-    template <typename Visitor> void VisitRefOffsets(uint32_t instructionPos, Visitor visit) const
-    {
-        auto owner = FindOwner(instructionPos);
-        while (owner) {
-            const auto& frame = Get(*owner);
-            for (auto offset : frame.refOffsets) {
-                visit(offset);
-            }
-            owner = frame.parent;
-        }
-    }
-
-    void Relocate(const std::vector<Cbc::RewrittenCodeEdit>& edits, uint32_t rtBase, uint32_t refOffsetShift);
+    std::optional<uint32_t> FindContainingCbcOffset(
+        const Interpretation::ExecBytecodeInfo& bytecode, uint32_t instructionPos
+    ) const;
+    std::optional<uint32_t> FindSourcePosition(const Interpretation::ExecBytecodeInfo& bytecode, uint32_t rtPos) const;
+    void Relocate(const std::vector<RewrittenCodeEdit>& edits, uint32_t rtBase);
+    void ShiftSaveOffsets(uint32_t frameShift);
     void AttachSubtree(InlineFrame frame, InlineContext children);
 
 private:
@@ -51,4 +50,4 @@ private:
     std::vector<InlineFrame> frames;
 };
 
-} // namespace Interpretation
+} // namespace Cbc

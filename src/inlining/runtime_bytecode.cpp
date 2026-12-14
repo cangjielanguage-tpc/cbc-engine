@@ -112,7 +112,6 @@ bool IsSupportedInstruction(const Interpretation::Code& code, const RuntimeInstr
         case Opcode::CALL_CLOSURE:
         case Opcode::CALL_CLOSURE_SRET:
         case Opcode::CALL_CLOSURE_GENERIC:
-        case Opcode::DIRECT_CALL_2I:
         case Opcode::DIRECT_CALL_2N:
         case Opcode::CALL_CFUNC:
         case Opcode::VIRTUAL_CALL:
@@ -236,6 +235,12 @@ void EmitRelocatedInstruction(
     };
     using Opcode = RT::Opcode;
     switch (instruction.opcode) {
+        case Opcode::DIRECT_CALL_2I: {
+            auto op = RT::B3xi12::Decode(reader);
+            op.xi12.imm12 = static_cast<uint16_t>(op.xi12.imm12 + literalBase);
+            Encode(output, op);
+            break;
+        }
         case Opcode::BINI32L:
         case Opcode::BINI64L:
         case Opcode::SCCI32L:
@@ -541,8 +546,18 @@ bool IsSupportedBody(const Interpretation::Code& code, const std::vector<Runtime
 
 bool HasSupportedInlineGC(const Interpretation::ExecBytecodeInfo& callee)
 {
+    const auto instructions = DecodeRuntimeBytecode(callee.code);
+    for (const auto& instruction : instructions) {
+        if (instruction.opcode != RT::Opcode::DIRECT_CALL_2I) {
+            continue;
+        }
+        // Do not relocate outgoing argument storage, even for non-reference arguments.
+        if (callee.frameSize != callee.staticFrameSize) {
+            return false;
+        }
+    }
     for (const auto& map : callee.gcInfo.positionalInfo) {
-        if (!map.paramRefSlots.Empty() || !map.paramRecSlots.Empty()) {
+        if (!map.stackArgAreas[0].refSlots.Empty() || !map.stackArgAreas[0].recSlots.Empty()) {
             return false;
         }
     }

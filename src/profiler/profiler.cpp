@@ -132,7 +132,9 @@ private:
         };
     }
 
-    std::optional<InlineRequest> ResolveCall(const CallEdge& edge, uint64_t count) const
+    std::optional<InlineRequest> ResolveCall(
+        const Interpretation::FunctionHandleManager& manager, const CallEdge& edge, uint64_t count
+    ) const
     {
         auto* callerFuh = reinterpret_cast<Interpretation::DynamicFunctionHandle*>(edge.caller);
         auto* bytecode  = callerFuh->bytecode.load();
@@ -156,7 +158,7 @@ private:
         const auto callee                = bytecode->code.literals->at(args.xi12.imm12).uintptr;
         auto* calleeFuh                  = reinterpret_cast<Interpretation::DynamicFunctionHandle*>(callee);
         const auto runtimeCallSiteOffset = static_cast<uint32_t>(edge.callSite - bytecodeStart);
-        const auto cbcCallSiteOffset     = bytecode->FindContainingCbcOffset(runtimeCallSiteOffset);
+        const auto cbcCallSiteOffset     = manager.FindInlineCallOffset(*bytecode, runtimeCallSiteOffset);
         if (!cbcCallSiteOffset.has_value()) {
             return std::nullopt;
         }
@@ -222,10 +224,11 @@ private:
     void ProcessCollectedCalls(const CallCounters& counters, uint64_t recordedCallCount, uint64_t scanTimeUs)
     {
         Engine::Session session(Engine::GetEngineInstance());
+        const auto& manager = Interpretation::FunctionHandleManager::Of(session);
         std::vector<ProfiledCall> callsFoLog;
         std::vector<InlineRequest> callsForInline;
         for (const auto& [edge, count] : counters) {
-            auto call = ResolveCall(edge, count);
+            auto call = ResolveCall(manager, edge, count);
             if (!call.has_value()) {
                 continue;
             }

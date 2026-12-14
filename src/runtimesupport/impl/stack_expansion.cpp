@@ -149,25 +149,36 @@ void VisitFrameRootsForStackPtrs(
 
         auto [gcPosInfo, stackPtrsInfo] = FindPositionalInfo(bc, curPos);
 
+        const auto visitPairs = [&](size_t level, RegistersTable* regTable) {
+                for (const auto& pair : gcPosInfo->levels[level].mutPairs) {
+                    auto basePh    = GetResourceLocation(pair.first, stackBottomWithoutParams, regTable);
+                    auto derivedPh = GetResourceLocation(pair.second, stackBottomWithoutParams, regTable);
+
+                    VisitMutPair(derivedPtrVisitor, basePh, derivedPh);
+                }
+        };
         if (gcPosInfo != nullptr) {
-            for (auto& pair : gcPosInfo->mutPairs) {
-                auto basePh    = GetResourceLocation(pair.first, stackBottomWithoutParams, regTable);
-                auto derivedPh = GetResourceLocation(pair.second, stackBottomWithoutParams, regTable);
+            VisitLogicalRegisterLevels(bc->inlineInfo, curPos, gcPosInfo->levels.Size(),
+                stackBottomWithoutParams + bc->staticFrameSize, *regTable, visitPairs);
 
-                VisitMutPair(derivedPtrVisitor, basePh, derivedPh);
-            }
-
-            for (auto& paramSlot : gcPosInfo->paramRecSlots) {
-                auto loc = stackBottom + STACK_SLOT_SIZE * paramSlot;
+            const auto& argArea = gcPosInfo->stackArgAreas[0];
+            for (auto paramSlot : argArea.recSlots) {
+                auto loc = stackBottom + argArea.baseOffset + STACK_SLOT_SIZE * paramSlot;
                 LOG_TRACE(RTSupport::Log::gc, "paramslot {}, loc={}", Stream::Hex(paramSlot), Stream::Hex(loc));
                 visitRoot(reinterpret_cast<Placeholder>(loc));
             }
         }
 
         if (stackPtrsInfo != nullptr) {
-            for (auto& resource : stackPtrsInfo->resources) {
-                visitRoot(GetResourceLocation(resource, stackBottomWithoutParams, regTable));
-            }
+            ASSERTION(gcPosInfo == nullptr || stackPtrsInfo->resourcesByLevel.Size() == gcPosInfo->levels.Size(),
+                      "Stack pointer map does not match GC levels");
+            const auto visitStackPtrs = [&](size_t level, RegistersTable* regTable) {
+                for (auto& resource : stackPtrsInfo->resourcesByLevel[level]) {
+                    visitRoot(GetResourceLocation(resource, stackBottomWithoutParams, regTable));
+                }
+            };
+            VisitLogicalRegisterLevels(bc->inlineInfo, curPos, stackPtrsInfo->resourcesByLevel.Size(),
+                stackBottomWithoutParams + bc->staticFrameSize, *regTable, visitStackPtrs);
         }
 
         GCSupport::VisitGCFrameRoots(state, frameDesc, stackAllocVisitor);

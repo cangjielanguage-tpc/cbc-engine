@@ -12,6 +12,25 @@
 
 namespace Interpretation {
 
+// Until stack expansion walks logical levels, visit each physical location once.
+Utils::Vector<Resource> StackPtrsPositionalInfo::PhysicalResources() const
+{
+    Utils::Vector<Resource> result;
+    for (const auto& resources : resourcesByLevel) {
+        for (auto resource : resources) {
+            result.PushBack(resource);
+        }
+    }
+    if (!result.Empty()) {
+        std::sort(result.begin(), result.end(), [](Resource lhs, Resource rhs) { return lhs.idx < rhs.idx; });
+        const auto end = std::unique(result.begin(), result.end(), [](Resource lhs, Resource rhs) {
+            return lhs.idx == rhs.idx;
+        });
+        result.Resize(end - result.begin());
+    }
+    return result;
+}
+
 static std::optional<uint32_t> FindSourcePosition(
     const std::vector<std::pair<uint32_t, uint32_t>>& positions, uint32_t rtPos
 )
@@ -25,33 +44,23 @@ static std::optional<uint32_t> FindSourcePosition(
     return std::nullopt;
 }
 
-std::optional<uint32_t> ExecBytecodeInfo::FindSourcePosition(uint32_t rtPos) const
-{
-    if (rtPos != 0) {
-        const auto owner = inlineContext.FindOwner(rtPos - 1);
-        if (owner) {
-            return Interpretation::FindSourcePosition(inlineContext.Get(*owner).sourcePositions, rtPos);
-        }
-    }
-    return Interpretation::FindSourcePosition(bcPositionsForExceptions, rtPos);
-}
-
-std::optional<uint32_t> ExecBytecodeInfo::FindContainingCbcOffset(uint32_t instructionPos) const
-{
-    const auto owner    = inlineContext.FindOwner(instructionPos);
-    const auto& offsets = owner ? inlineContext.Get(*owner).offsetsIndex : offsetsIndex;
-    return offsets.FindContainingCbcOffset(instructionPos);
-}
-
 std::vector<StackTraceFrame> ExecBytecodeInfo::GetStackTraceFrames(uint32_t rtPos) const
 {
-    auto owner              = rtPos == 0 ? std::nullopt : inlineContext.FindOwner(rtPos - 1);
-    const auto& positions   = owner ? inlineContext.Get(*owner).sourcePositions : bcPositionsForExceptions;
-    auto sourcePos          = Interpretation::FindSourcePosition(positions, rtPos);
+    std::optional<size_t> owner;
+    for (size_t i = inlineTraceFrames.size(); rtPos != 0 && i != 0; --i) {
+        const auto& frame = inlineTraceFrames[i - 1];
+        if (frame.begin < rtPos && rtPos <= frame.end) {
+            owner = i - 1;
+            break;
+        }
+    }
+
+    const auto& positions = owner ? inlineTraceFrames[*owner].sourcePositions : bcPositionsForExceptions;
+    auto sourcePos = Interpretation::FindSourcePosition(positions, rtPos);
     std::vector<StackTraceFrame> frames;
     while (owner) {
-        const auto& frame = inlineContext.Get(*owner);
-        frames.push_back({ frame.callee, sourcePos });
+        const auto& frame = inlineTraceFrames[*owner];
+        frames.push_back({ frame.function, sourcePos });
         sourcePos = frame.callerSourcePos;
         owner = frame.parent;
     }
@@ -93,11 +102,17 @@ Stream::Output& operator<<(Stream::Output& out, const ExecBytecodeInfo& bc)
 
     out2 << "GCMap {" << endl;
     for (const auto& entry : bc.gcInfo.positionalInfo) {
-        out4 << "rtPos: " << entry.rewrittenPos << ", regMask: " << entry.regMask << ", ";
+        out4 << "rtPos: " << entry.rewrittenPos << ", regMask: " << entry.LiveRegisterMask() << ", ";
         Std::Vector::Print(out4, entry.untypedRefSlots);
-        Std::Vector::Print(out4, entry.paramRefSlots);
-        Std::Vector::Print(out4, entry.paramRecSlots);
-        Std::Vector::Print(out4, entry.mutPairs, [](Stream::Output& out, std::pair<Resource, Resource> p) {
+        Std::Vector::Print(out4, entry.stackArgAreas[0].refSlots);
+        Std::Vector::Print(out4, entry.stackArgAreas[0].recSlots);
+        Utils::Vector<std::pair<Resource, Resource>> pairs;
+        for (const auto& level : entry.levels) {
+            for (const auto& pair : level.mutPairs) {
+                pairs.PushBack(pair);
+            }
+        }
+        Std::Vector::Print(out4, pairs, [](Stream::Output& out, std::pair<Resource, Resource> p) {
             out.Print("({}, {})", p.first.idx, p.second.idx);
         });
         out4 << endl;
@@ -107,7 +122,7 @@ Stream::Output& operator<<(Stream::Output& out, const ExecBytecodeInfo& bc)
     out2 << "StackPtrsMap {" << endl;
     for (const auto& entry : bc.stackPtrsInfo.positionalInfo) {
         out4 << "rtPos: " << entry.rewrittenPos << ", resources: ";
-        Std::Vector::Print(out4, entry.resources, [](Stream::Output& out, const Resource& resource) {
+        Std::Vector::Print(out4, entry.PhysicalResources(), [](Stream::Output& out, const Resource& resource) {
             out << resource.idx;
         });
         out4 << endl;
