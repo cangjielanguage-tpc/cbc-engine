@@ -17,7 +17,6 @@
 #include "runtimesupport/runtime.h"
 #include "utils/assertion.h"
 #include "utils/logger.h"
-#include "utils/options.h"
 #include "utils/ostream.h"
 #include "utils/rt_logger.h"
 #include "utils/span.h"
@@ -30,25 +29,6 @@
 #include <iterator>
 #include <optional>
 #include <string_view>
-
-namespace Options {
-namespace {
-
-bool cbc_only = false;
-
-constexpr Options::Option options[] = {
-    { "ti.cbc.only", &cbc_only, &Options::SetBoolValue },
-};
-
-Options::Table optTable(options);
-
-OPTIONS_CONSTRUCTOR void Init()
-{
-    Options::AddTable(&Engine::g_tables, &optTable);
-}
-
-} // namespace
-} // namespace Options
 
 namespace RTSupport {
 
@@ -503,7 +483,7 @@ struct TypeInfoBuilder {
                 // So we will use Object to represent such fields,
                 // since we do not (and will not) support reflection using
                 // TypeInfo/TypeTemplate machinery.
-                if (!Options::cbc_only) {
+                if (!Engine::useCbcOnlyTypeInfo) {
                     return QueryTypeInfoAOTByName("std.core:Object");
                 }
                 auto object = session.GetEngine().FindType(session, "std.core:Object");
@@ -1011,12 +991,12 @@ void InitBuiltinTypeInfos(Engine::Session& session)
     }
 }
 
-bool UsesCbcOnlyTypeInfo() { return Options::cbc_only; }
+bool UsesCbcOnlyTypeInfo() { return Engine::useCbcOnlyTypeInfo; }
 
 bool InitCbcPrimitiveMethodTables(Engine::Session& session)
 {
     static bool initialized = false;
-    if (!Options::cbc_only || initialized) {
+    if (!Engine::useCbcOnlyTypeInfo || initialized) {
         return true;
     }
 
@@ -1282,7 +1262,7 @@ static std::optional<TypeInfo> BuildTypeDef(TypeInfoBuilder& builder, bool needG
 
     bool isFuture = name == CORE_FUTURE_TYPE_NAME;
     bool mustBeCJNativeComputed =
-        (isAot && builder.targetTerm.GetLength() == 0) || (isFuture && !Options::cbc_only);
+        (isAot && builder.targetTerm.GetLength() == 0) || (isFuture && !Engine::useCbcOnlyTypeInfo);
     if (mustBeCJNativeComputed) {
         // FIXME: Pure cbc mode of execution must skip this path.
         std::string n(name);
@@ -1354,7 +1334,7 @@ static std::optional<TypeInfo> BuildTypeDef(TypeInfoBuilder& builder, bool needG
     builder.InitTypeArgs();
     if (!isAot) {
         builder.InitMethodTable();
-    } else if (!Options::cbc_only) {
+    } else if (!Engine::useCbcOnlyTypeInfo) {
         std::string cname(name);
         builder.FixupAotGenericType(cname.c_str(), builder.targetTerm.GetLength(), nullptr);
     }
@@ -1489,7 +1469,7 @@ static std::optional<TypeInfo> CreateTypeInfoDyn(
 
     if (builder.errorCode == ERR_OK) {
         auto result = TypeInfo(builder.Build());
-        if (Options::cbc_only) {
+        if (Engine::useCbcOnlyTypeInfo) {
             // All `TypeInfo` instances created in cbc_only mode are unique.
             // To prevent potential clashes with uuids, we are counting backwards.
             static std::atomic_uint32_t uuidCounter;

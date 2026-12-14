@@ -2,9 +2,9 @@
 #include "engine/decode/reader.h"
 #include "engine/image/cbc_file.h"
 #include "engine/image/flags.h"
+#include "engine/options.h"
 #include "engine/resolving_output.h"
 #include "engine/terms.h"
-#include "runtimesupport/typeinfo_factory.h"
 #include "utils/assertion.h"
 #include "utils/ostream.h"
 #include "utils/span.h"
@@ -316,7 +316,7 @@ struct MethodTableBuilder {
             return ProviderPriority::INTERFACE_DEFAULT;
         }
         // CBC images can contain both a body and an imported AOT declaration for the same slot.
-        if (RTSupport::UsesCbcOnlyTypeInfo() && Decode::Read(session, entry.method).GetFlags().Is(MethodFlag::CJN_AOT)) {
+        if (useCbcOnlyTypeInfo && Decode::Read(session, entry.method).GetFlags().Is(MethodFlag::CJN_AOT)) {
             return ProviderPriority::AOT_IMPORT;
         }
         return ProviderPriority::IMPLEMENTATION;
