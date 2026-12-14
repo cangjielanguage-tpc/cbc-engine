@@ -343,7 +343,9 @@ static INT_FrameKind ClassifyFrame(void* fa, void* pc)
         return reinterpret_cast<uintptr_t>(start) <= address && address < reinterpret_cast<uintptr_t>(end);
     };
     INT_FrameKind kind = INT_ILLEGAL;
-    if (inRange(Asm::engine_c2i_call_pc_start, Asm::engine_c2i_call_pc_end)) {
+    if (inRange(Asm::engine_n2i_call_pc_start, Asm::engine_n2i_call_pc_end)) {
+        kind = INT_N2I;
+    } else if (inRange(Asm::engine_c2i_call_pc_start, Asm::engine_c2i_call_pc_end)) {
         kind = INT_C2I;
     } else if (inRange(Asm::engine_c_abi_adapter_start, Asm::engine_c_abi_adapter_end)) {
         kind = INT_I2N;
@@ -632,6 +634,12 @@ CBC_EXPORT int interpreter_bridge_init(
     Asm::engine_stack_grow_stub           = g_CJNativeInterfaceInstance.stackGrowStub;
 
     Asm::engine_i2n_stub = g_CJNativeInterfaceInstance.i2nStub;
+
+    Asm::engine_enter_saferegion             = g_CJNativeInterfaceInstance.enterSaferegion;
+    Asm::engine_leave_saferegion             = g_CJNativeInterfaceInstance.leaveSaferegion;
+    Asm::engine_get_published_unwind_context = g_CJNativeInterfaceInstance.getPublishedUnwindContext;
+    Asm::engine_set_published_unwind_context = g_CJNativeInterfaceInstance.setPublishedUnwindContext;
+    Asm::engine_set_stack_grow               = g_CJNativeInterfaceInstance.setStackGrow;
 
     g_BridgeInitialized = true;
     return 0;

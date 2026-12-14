@@ -1,6 +1,7 @@
 #ifndef CBC_ENGINE_H
 #define CBC_ENGINE_H
 
+#include <stddef.h>
 #include <stdint.h>
 #define CBC_EXPORT __attribute__((visibility("default"), used))
 
@@ -160,6 +161,16 @@ typedef struct CbcFunction {
     void* code;
     struct FunctionHandle* fuh;
 } CbcFunction;
+
+/// Caller-owned buffer of consecutive eight-byte argument slots laid out by the Cangjie ABI.
+typedef void* ArgsBuffer;
+
+/// Invoke an interpreted function on the current registered Cangjie thread (x86-64).
+/// bufferSize is in bytes and must be a multiple of eight. The buffer contains
+/// integer ABI slots: the first six go to IR1-IR6, and the rest are addressed by TR.
+/// The buffer stays valid until return. Floating-point arguments and exceptions
+/// crossing the native boundary are not supported. The result is returned from IR1.
+CBC_EXPORT int64_t engine_call_n2i(struct FunctionHandle* fuh, ArgsBuffer buffer, size_t bufferSize);
 
 /// Query the function with the given type and function names.
 /// The type name is the full name of the enclosing type and may itself contain

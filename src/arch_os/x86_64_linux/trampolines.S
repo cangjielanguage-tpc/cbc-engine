@@ -13,6 +13,14 @@
     #define engine_log_int_end _engine_log_int_end
     #define engine_c2i_call_pc_start _engine_c2i_call_pc_start
     #define engine_c2i_call_pc_end _engine_c2i_call_pc_end
+    #define engine_n2i_call_pc_start _engine_n2i_call_pc_start
+    #define engine_n2i_call_pc_end _engine_n2i_call_pc_end
+    #define engine_call_n2i _engine_call_n2i
+    #define engine_enter_saferegion _engine_enter_saferegion
+    #define engine_leave_saferegion _engine_leave_saferegion
+    #define engine_get_published_unwind_context _engine_get_published_unwind_context
+    #define engine_set_published_unwind_context _engine_set_published_unwind_context
+    #define engine_set_stack_grow _engine_set_stack_grow
     #define engine_trampolines_dyn_start _engine_trampolines_dyn_start
     #define engine_trampolines_dyn_end _engine_trampolines_dyn_end
     #define engine_trampolines_dyn_sret_start _engine_trampolines_dyn_sret_start
@@ -83,6 +91,8 @@
 // exported
 declare_hidden engine_c2i_call_pc_start
 declare_hidden engine_c2i_call_pc_end
+declare_hidden engine_n2i_call_pc_start
+declare_hidden engine_n2i_call_pc_end
 declare_hidden engine_trampolines_dyn_start
 declare_hidden engine_trampolines_dyn_end
 declare_hidden engine_trampolines_dyn_sret_start
@@ -117,6 +127,11 @@ declare_hidden engine_exception_start
 declare_hidden engine_exception_end
 declare_hidden engine_future_execute_function
 declare_hidden engine_set_runtime_cjthread_handle_function
+declare_hidden engine_enter_saferegion
+declare_hidden engine_leave_saferegion
+declare_hidden engine_get_published_unwind_context
+declare_hidden engine_set_published_unwind_context
+declare_hidden engine_set_stack_grow
 
 // --- SECTION BSS ---
 #ifdef __APPLE__
@@ -158,6 +173,16 @@ engine_set_runtime_cjthread_handle_function:
   .skip 8
 engine_newobject_pinned_function:
   .skip 8
+engine_enter_saferegion:
+  .skip 8
+engine_leave_saferegion:
+  .skip 8
+engine_get_published_unwind_context:
+  .skip 8
+engine_set_published_unwind_context:
+  .skip 8
+engine_set_stack_grow:
+  .skip 8
 
 // --- SECTION TEXT ---
 #ifdef __APPLE__
@@ -165,6 +190,138 @@ engine_newobject_pinned_function:
 #else
 .section .text
 #endif
+
+.global engine_call_n2i
+.balign 16
+// expects: (rdi: fuh, rsi: argument buffer, rdx: buffer size in bytes)
+// System-V ABI; preserves all callee-saved registers, including TLS_REG.
+engine_n2i_call_pc_start:
+engine_call_n2i:
+FUNC_START engine_call_n2i
+// Frame layout (offsets from FP):
+// +------------------------------------+
+// | Return Address                     |
+// +------------------------------------+
+// | Saved Frame Pointer (Old FP)       | <-- FP
+// +------------------------------------+
+// | Saved unwind state                 | -0x08
+// | Saved native PC                    | -0x10
+// | Saved native FA                    | -0x18
+// | Left saferegion flag               | -0x20
+// | Saved rbx (ECTYPE_REG)             | -0x28
+// | Saved r12                          | -0x30
+// | Saved r13                          | -0x38
+// | Saved r14                          | -0x40
+// | Saved r15 (TLS_REG)                | -0x48
+// | FunctionHandle                     | -0x50
+// | Argument buffer                    | -0x58
+// | Buffer size in bytes               | -0x60
+// | Result                             | -0x68
+// | Saved TR                           | -0x70 <-- SP
+// +------------------------------------+
+// Saved PC/FA are read by N2IGetUnwind to skip native frames below this boundary.
+  push  rbp
+  mov   rbp, rsp
+  sub   rsp, 0x70
+
+  mov   [rbp - 0x28], rbx
+  mov   [rbp - 0x30], r12
+  mov   [rbp - 0x38], r13
+  mov   [rbp - 0x40], r14
+  mov   [rbp - 0x48], r15
+  mov   [rbp - 0x50], rdi
+  mov   [rbp - 0x58], rsi
+  mov   [rbp - 0x60], rdx
+
+  // Leave the native saferegion and save the published unwind context.
+  call  [rip + engine_leave_saferegion]
+  movzx eax, al
+  mov   [rbp - 0x20], rax
+
+  lea   rdi, [rbp - 0x18] // DYN_UnwindContext: FA, PC, state
+  call  [rip + engine_get_published_unwind_context]
+
+  // Native frames and the caller's buffer must not move during interpretation.
+  xor   edi, edi
+  call  [rip + engine_set_stack_grow]
+  xor   edi, edi
+  xor   esi, esi
+  mov   edx, UNWIND_STATE_NORMAL
+  call  [rip + engine_set_published_unwind_context]
+
+  // Set TLS register
+  call  [rip + engine_tls_function]
+  mov   TLS_REG, rax
+
+  // Find the current fiber's Ectype, creating it on first entry.
+  mov   rax, [rip + engine_carrier_specific_offset]
+  mov   r12, [TLS_REG + rax]
+  mov   rax, [rip + engine_cjthread_specific_offset]
+  add   r12, rax // address of the Ectype slot in fiber data
+  mov   ECTYPE_REG, [r12]
+  test  ECTYPE_REG, ECTYPE_REG
+  jnz   .Ln2i_ectype_ready
+  mov   rdi, r12
+  call  engine_fiber_data_init
+  mov   ECTYPE_REG, rax
+
+.Ln2i_ectype_ready:
+  mov   rax, [ECTYPE_REG + TAIL_REG_OFFS]
+  mov   [rbp - 0x70], rax
+
+  // Copy min(buffer slots, integer argument registers) into IR1-IR6.
+  mov   rsi, [rbp - 0x58]
+  mov   rcx, [rbp - 0x60]
+  shr   rcx, 3 // convert byte size to slot count
+  cmp   rcx, IREG_PARAM_PASSING_AMOUNT
+  jbe   .Ln2i_copy_args
+  mov   ecx, IREG_PARAM_PASSING_AMOUNT
+
+.Ln2i_copy_args:
+  xor   eax, eax
+.Ln2i_copy_loop:
+  cmp   rax, rcx
+  je    .Ln2i_args_ready
+  mov   rdx, [rsi + rax * 8]
+  mov   [ECTYPE_REG + ECTYPE_IREGS_OFFSET + ECTYPE_REG_SIZE + rax * 8], rdx
+  inc   rax
+  jmp   .Ln2i_copy_loop
+
+.Ln2i_args_ready:
+  // The remaining slots stay in the caller's buffer and are addressed by TR.
+  lea   rax, [rsi + rcx * 8]
+  mov   [ECTYPE_REG + TAIL_REG_OFFS], rax
+  mov   rdi, [rbp - 0x50]
+  call  perform_2i_call
+
+  // Keep the result across runtime calls and restore the caller's TR.
+  mov   rax, [ECTYPE_REG + ECTYPE_IREGS_OFFSET + ECTYPE_REG_SIZE]
+  mov   [rbp - 0x68], rax
+  mov   rax, [rbp - 0x70]
+  mov   [ECTYPE_REG + TAIL_REG_OFFS], rax
+  mov   rdi, [rbp - N2I_SAVED_FA_OFFSET]
+  mov   rsi, [rbp - N2I_SAVED_PC_OFFSET]
+  mov   rdx, [rbp - 0x08]
+  call  [rip + engine_set_published_unwind_context]
+  mov   edi, 1
+  call  [rip + engine_set_stack_grow]
+  cmp   QWORD PTR [rbp - 0x20], 0
+  je    .Ln2i_restore_regs
+  xor   edi, edi
+  call  [rip + engine_enter_saferegion]
+
+.Ln2i_restore_regs:
+  mov   rax, [rbp - 0x68]
+  mov   rbx, [rbp - 0x28]
+  mov   r12, [rbp - 0x30]
+  mov   r13, [rbp - 0x38]
+  mov   r14, [rbp - 0x40]
+  mov   r15, [rbp - 0x48]
+  mov   rsp, rbp
+  pop   rbp
+  ret
+FUNC_END engine_call_n2i
+engine_n2i_call_pc_end:
 
 .macro push_lst regs:vararg
   .irp reg, \regs
