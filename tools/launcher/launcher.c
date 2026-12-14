@@ -284,9 +284,6 @@ static int start_with_engine(int arg_count) {
         if (dlopen(LIB("stdFFI"), RTLD_GLOBAL | RTLD_LAZY) == NULL) {
             fprintf(stderr, "Warning: cannot load %s: %s\n", LIB("stdFFI"), dlerror());
         }
-        if (dlopen(LIB("cangjie-runtime"), RTLD_GLOBAL | RTLD_LAZY) == NULL) {
-            fprintf(stderr, "Warning: cannot load %s: %s\n", LIB("cangjie-runtime"), dlerror());
-        }
         status = engine_preset_cbc_builtins();
     } else {
         load_stdlibs();
