@@ -291,8 +291,8 @@ OPTIONS_CONSTRUCTOR void Init() { Options::AddTable(&g_tables, &optTable); }
 
 Engine& Loader::Build()
 {
-    Dependencies deps;
-    Dependencies foreignLibs;
+    Dependencies deps({}, loader->resolverCtx, loader->resolverFn);
+    Dependencies foreignLibs({}, loader->resolverCtx, loader->resolverFn);
 
     if (!cbc_only) {
         // FIXME: remove aot/foreign libs handling entirely with .cbc format changes.
