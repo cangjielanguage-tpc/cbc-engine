@@ -150,11 +150,12 @@ void VisitGCFrameRoots(
         VisitRoot(rootVisitor, refLocation);
     }
 
-    const auto& argArea = NOTNULL(positionalInfo)->stackArgAreas[0];
-    for (auto paramSlot : argArea.refSlots) {
-        auto refLocation = reinterpret_cast<Placeholder>(stackBottom + argArea.baseOffset + STACK_SLOT_SIZE * paramSlot);
-        LOG_TRACE(RTSupport::Log::gc, [&](Output& out) { out << paramSlot << " (param ref): "; });
-        VisitRoot(rootVisitor, refLocation);
+    for (const auto& argArea : positionalInfo->stackArgAreas) {
+        for (auto paramSlot : argArea.refSlots) {
+            auto refLocation = reinterpret_cast<Placeholder>(stackBottom + argArea.baseOffset + STACK_SLOT_SIZE * paramSlot);
+            LOG_TRACE(RTSupport::Log::gc, [&](Output& out) { out << paramSlot << " (param ref): "; });
+            VisitRoot(rootVisitor, refLocation);
+        }
     }
 
     const auto visitTypedRoot = [&](uint32_t refOffset) {

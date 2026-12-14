@@ -161,11 +161,12 @@ void VisitFrameRootsForStackPtrs(
             VisitLogicalRegisterLevels(bc->inlineInfo, curPos, gcPosInfo->levels.Size(),
                 stackBottomWithoutParams + bc->staticFrameSize, *regTable, visitPairs);
 
-            const auto& argArea = gcPosInfo->stackArgAreas[0];
-            for (auto paramSlot : argArea.recSlots) {
-                auto loc = stackBottom + argArea.baseOffset + STACK_SLOT_SIZE * paramSlot;
-                LOG_TRACE(RTSupport::Log::gc, "paramslot {}, loc={}", Stream::Hex(paramSlot), Stream::Hex(loc));
-                visitRoot(reinterpret_cast<Placeholder>(loc));
+            for (const auto& argArea : gcPosInfo->stackArgAreas) {
+                for (auto paramSlot : argArea.recSlots) {
+                    auto loc = stackBottom + argArea.baseOffset + STACK_SLOT_SIZE * paramSlot;
+                    LOG_TRACE(RTSupport::Log::gc, "paramslot {}, loc={}", Stream::Hex(paramSlot), Stream::Hex(loc));
+                    visitRoot(reinterpret_cast<Placeholder>(loc));
+                }
             }
         }
 
