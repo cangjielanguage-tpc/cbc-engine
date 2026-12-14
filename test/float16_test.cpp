@@ -181,18 +181,20 @@ TEST(Float16, NumericRoundTrips)
 
 TEST(Float16, DirectDoubleCast)
 {
-#if defined(__x86_64__) || defined(_M_X64)
-    // TODO: https://git.excelsior.internal/cbc/kanban/issues/265
-    GTEST_SKIP() << "direct F64 to F16 rounding is not implemented on amd64";
-#endif
-    for (auto entry : { std::pair<double, uint16_t> { 1.0004882812500002, 0x3c01 },
-                        { 1.0014648437499998, 0x3c01 },
-                        { 65504, 0x7bff },
-                        { 65520, 0x7c00 },
-                        { 0x1p-24, 1 },
-                        { 0x1p-25, 0 },
-                        { -0.0, 0x8000 } }) {
-        EXPECT_EQ(Value::F16Bits(CastPrim(CastOp::Make(CastType::F64, CastType::F16), F64(entry.first))), entry.second);
+    const auto op = CastOp::Make(CastType::F64, CastType::F16);
+    for (const auto& [input, expected] : { std::pair<double, uint16_t> { 1.0004882812500002, 0x3c01 },
+                                           { 1.0014648437499998, 0x3c01 },
+                                           { 65504, 0x7bff },
+                                           { 65520, 0x7c00 },
+                                           { 0x1p-24, 1 },
+                                           { 0x1p-25, 0 },
+                                           { -0.0, 0x8000 },
+                                           { 1.00048828125, 0x3c00 },
+                                           { 1.00146484375, 0x3c02 },
+                                           { 65519.99999999999, 0x7bff },
+                                           { 2.980232238769532e-8, 0x0001 } }) {
+        EXPECT_EQ(Value::F16Bits(CastPrim(op, F64(input))), expected);
+        EXPECT_EQ(Value::F16Bits(CastPrim(op, F64(-input))), expected ^ 0x8000);
     }
 }
 
