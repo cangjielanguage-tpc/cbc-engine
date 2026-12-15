@@ -208,7 +208,9 @@ static char const* std_libraries[] = {
     LIB("cangjie-std-posix"),
     LIB("cangjie-std-process"),
     LIB("cangjie-std-random"),
+#ifndef __APPLE__
     LIB("cangjie-std-reflect"),
+#endif
     LIB("cangjie-std-ref"),
     LIB("cangjie-std-regex"),
     LIB("cangjie-std-runtime"),
