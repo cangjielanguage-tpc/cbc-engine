@@ -219,7 +219,7 @@ FUNC_START engine_call_n2i
 // | Float argument register count      | -0x68
 // | Integer result                     | -0x70
 // | Float result                       | -0x78
-// | Saved TR                           | -0x80 <-- SP
+// | Alignment                          | -0x80 <-- SP
 // +------------------------------------+
 // Saved PC/FA are read by N2IGetUnwind to skip native frames below this boundary.
   push  rbp
@@ -269,9 +269,6 @@ FUNC_START engine_call_n2i
   mov   ECTYPE_REG, rax
 
 .Ln2i_ectype_ready:
-  mov   rax, [ECTYPE_REG + TAIL_REG_OFFS]
-  mov   [rbp - 0x80], rax
-
   // Buffer layout: integer register slots, float register slots, stack slots.
   mov   rsi, [rbp - 0x58]
   mov   rcx, [rbp - 0x60]
@@ -313,8 +310,6 @@ FUNC_START engine_call_n2i
   call  [rip + engine_set_stack_grow]
 
 .Ln2i_restore_context:
-  mov   rax, [rbp - 0x80]
-  mov   [ECTYPE_REG + TAIL_REG_OFFS], rax
   mov   rdi, [rbp - N2I_SAVED_FA_OFFSET]
   mov   rsi, [rbp - N2I_SAVED_PC_OFFSET]
   mov   rdx, [rbp - 0x08]

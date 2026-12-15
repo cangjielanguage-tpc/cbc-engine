@@ -244,13 +244,12 @@ CFI_LABEL engine_n2i_call_pc_start
 // | Saved x27, x28                     | -0x70
 // | FunctionHandle, argument buffer    | -0x80
 // | Integer count, float count         | -0x90
-// | Integer result, float result       | -0xa0
-// | Saved TR, alignment                | -0xb0 <-- SP
+// | Integer result, float result       | -0xa0 <-- SP
   stp   x29, x30, [sp, #-16]!
   UNWIND_HINT_PROLOGUE
   mov   x29, sp
   .cfi_def_cfa_register 29
-  sub   sp, sp, #0xb0
+  sub   sp, sp, #0xa0
   stp   x19, x20, [x29, #-0x30]
   stp   x21, x22, [x29, #-0x40]
   stp   x23, x24, [x29, #-0x50]
@@ -297,8 +296,6 @@ CFI_LABEL engine_n2i_call_pc_start
   bl    engine_fiber_data_init
   mov   ECTYPE_REG, x0
 CFI_LABEL .Ln2i_ectype_ready
-  ldr   x9, [ECTYPE_REG, #TAIL_REG_OFFS]
-  str   x9, [x29, #-0xb0]
   ldr   x1, [x29, #-0x78] // argument buffer
   ldp   x2, x3, [x29, #-0x90]
   add   x10, ECTYPE_REG, #(ECTYPE_IREGS_OFFSET + ECTYPE_REG_SIZE)
@@ -334,8 +331,6 @@ CFI_LABEL .Ln2i_args_ready
   ldr   x10, [x10, PageOff(engine_set_stack_grow)]
   blr   x10
 CFI_LABEL .Ln2i_restore_context
-  ldr   x9, [x29, #-0xb0]
-  str   x9, [ECTYPE_REG, #TAIL_REG_OFFS]
   ldp   x0, x1, [x29, #-N2I_SAVED_FA_OFFSET]
   ldr   x2, [x29, #-8]
   adrp  x10, Page(engine_set_published_unwind_context)
