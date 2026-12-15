@@ -52,16 +52,21 @@ std::optional<std::vector<BranchPatch>> PrepareBranchPatches(
 void ApplyBranchPatches(uint8_t* bytecode, uint32_t bytecodeSize, const std::vector<BranchPatch>& patches);
 
 // Check for a nonempty body ending in RET or THROW with instructions that can use the inline frame.
-bool IsSupportedBody(
-    const Interpretation::ExecBytecodeInfo& callee, const std::vector<RuntimeInstruction>& instructions
-);
-
-// Check that the callee GC maps do not refer to outgoing argument slots.
-bool HasSupportedInlineGC(const Interpretation::ExecBytecodeInfo& callee);
+bool IsSupportedBody(const std::vector<RuntimeInstruction>& instructions);
 
 struct RelocatedInlineBody {
     Utils::Vector<uint8_t> bytecode;
     std::vector<RewrittenCodeEdit> edits;
+};
+
+struct StackArgumentRelocation {
+    // Arguments for real calls keep their offsets in the scratch area.
+    // setupBase redirects only the setup of the call being inlined.
+    uint32_t scratchSize = 0;
+    uint32_t inlineShift = 0;
+    uint32_t setupBase = 0;
+    uint32_t sourceSize = UINT16_MAX + 1U;
+    uint32_t setupSize = 0;
 };
 
 // Relocate the callee's RT bytecode to its assigned frame area and rebase its
@@ -74,17 +79,20 @@ std::optional<RelocatedInlineBody> RelocateInlineBody(
     const std::vector<RuntimeInstruction>& instructions,
     uint32_t frameShift,
     uint32_t literalBase,
-    std::vector<Interpretation::Literal>& literals
+    std::vector<Interpretation::Literal>& literals,
+    StackArgumentRelocation args = {}
 );
 
 // Rebase frame operands and ordinary literal indices, widening frame access
-// instructions as needed. Branch displacements are patched after assembly.
-void EmitRelocatedInstruction(
+// instructions as needed. Return false if a stack argument operand cannot
+// be encoded. Branch displacements are patched after assembly.
+bool EmitRelocatedInstruction(
     Emitter::Segment& output,
     const Interpretation::Code& code,
     const RuntimeInstruction& instruction,
     uint32_t frameShift,
-    uint32_t literalBase
+    uint32_t literalBase,
+    StackArgumentRelocation args = {}
 );
 
 } // namespace Cbc

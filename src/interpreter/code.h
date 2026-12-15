@@ -225,6 +225,12 @@ struct InlineInfo {
     std::vector<InlinePositionalInfo> positionalInfo;
 };
 
+struct StackCallSite {
+    uint32_t setupBegin;
+    uint32_t callPos;
+    uint32_t argumentSize;
+};
+
 #endif
 struct ExecBytecodeInfo {
     Code code;
@@ -242,6 +248,7 @@ struct ExecBytecodeInfo {
     std::vector<InlineTraceFrame> inlineTraceFrames;
     InlineInfo inlineInfo;
     uint32_t inlineAreaSize = 0;
+    std::vector<StackCallSite> stackCallSites;
 
     // for profiling
     uint64_t version = 0;

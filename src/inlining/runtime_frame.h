@@ -34,10 +34,14 @@ struct InlineFramePlacement {
     uint32_t localsSize;
 };
 
-struct InlineFramePlan {
+struct PhysicalFramePlan {
     ExpandedFrameLayout layout;
     uint16_t savedIMask;
     uint16_t savedFMask;
+};
+
+struct InlineFramePlan {
+    PhysicalFramePlan physicalFrame;
     std::vector<InlineFramePlacement> placements; // In call-site order.
 };
 

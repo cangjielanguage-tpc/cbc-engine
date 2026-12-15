@@ -128,7 +128,7 @@ std::optional<InlineFramePlan> PlanInlineFrames(
         return std::nullopt;
     }
 
-    InlineFramePlan plan { .layout = *layout, .savedIMask = mergedIMask, .savedFMask = mergedFMask };
+    InlineFramePlan plan { .physicalFrame = { .layout = *layout, .savedIMask = mergedIMask, .savedFMask = mergedFMask } };
     plan.placements.reserve(sites.size());
     const auto inlineIMask = promoteCallerSaves ? callerIMask : std::numeric_limits<uint16_t>::max();
     const auto inlineFMask = promoteCallerSaves ? callerFMask : std::numeric_limits<uint16_t>::max();

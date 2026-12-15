@@ -58,7 +58,7 @@ void InlineContext::Relocate(const std::vector<RewrittenCodeEdit>& edits, uint32
 void InlineContext::ShiftSaveOffsets(uint32_t frameShift)
 {
     for (auto& frame : frames) {
-        for (auto* offsets : { &frame.iRegSaveOffsets, &frame.fRegSaveOffsets }) {
+        for (auto* offsets : { &frame.saves.iRegSaveOffsets, &frame.saves.fRegSaveOffsets }) {
             for (auto& offset : *offsets) {
                 if (offset != 0) {
                     offset -= static_cast<int32_t>(frameShift);
@@ -76,6 +76,17 @@ void InlineContext::AttachSubtree(InlineFrame frame, InlineContext children)
     for (auto& child : children.frames) {
         child.parent = child.parent ? rootIndex + 1 + *child.parent : rootIndex;
         frames.push_back(std::move(child));
+    }
+}
+
+void InlineContext::ShiftArgumentBases(uint32_t shift)
+{
+    for (auto& frame : frames) {
+        if (frame.incomingArgBase) {
+            const auto offset = *frame.incomingArgBase + shift;
+            ASSERT(offset <= UINT16_MAX);
+            frame.incomingArgBase = static_cast<uint16_t>(offset);
+        }
     }
 }
 

@@ -1,19 +1,13 @@
 #pragma once
 
 #include "cbc/offsets_index.h"
+#include "interpreter/code.h"
 
 #include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <utility>
 #include <vector>
-
-namespace Interpretation {
-
-struct DynamicFunctionHandle;
-struct ExecBytecodeInfo;
-
-} // namespace Interpretation
 
 namespace Cbc {
 
@@ -27,8 +21,8 @@ struct InlineFrame {
     std::optional<uint32_t> callerSourcePos;
     InstructionOffsetsIndex offsetsIndex;
     std::vector<std::pair<uint32_t, uint32_t>> sourcePositions;
-    std::vector<int32_t> iRegSaveOffsets;
-    std::vector<int32_t> fRegSaveOffsets;
+    Interpretation::InlineRegisterSaves saves;
+    std::optional<uint16_t> incomingArgBase; // From the physical frame bottom.
 };
 
 class InlineContext {
@@ -43,7 +37,10 @@ public:
     std::optional<uint32_t> FindSourcePosition(const Interpretation::ExecBytecodeInfo& bytecode, uint32_t rtPos) const;
     void Relocate(const std::vector<RewrittenCodeEdit>& edits, uint32_t rtBase);
     void ShiftSaveOffsets(uint32_t frameShift);
+    void ShiftArgumentBases(uint32_t shift);
     void AttachSubtree(InlineFrame frame, InlineContext children);
+
+    uint32_t inlineArgumentSize = 0;
 
 private:
     // Parents precede their children. Siblings have disjoint body ranges.
