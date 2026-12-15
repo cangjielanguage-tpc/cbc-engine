@@ -207,6 +207,7 @@ set(ADDITIONAL_COMPILER_WARNINGS
   -Wtentative-definition-incomplete-type
   -Wundefined-internal-type
   -Wunevaluated-expression
+  -Wuninitialized
   -Wuninitialized-const-reference
   -Wunused-but-set-parameter
   -Wunused-comparison
