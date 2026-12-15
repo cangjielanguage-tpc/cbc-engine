@@ -497,7 +497,12 @@ FUNC_START perform_2i_call
   // Unconditionally update `fuh` with returned value, almost always it is the same as old value,
   // except cases of failures during preparation procedure.
   str x0, [x29, #-FUH_SLOT_OFFSET]
+#ifdef CBC_ENGINE_ENABLE_INLINER
+  add   x9, x0, #FUNCTION_HANDLE_BYTECODE_OFFSET
+  ldar  x9, [x9]
+#else
   ldr   x9, [x0, #FUNCTION_HANDLE_BYTECODE_OFFSET]
+#endif
 
 CFI_LABEL .Lhave_bytecode
 #ifdef CBC_ENGINE_ENABLE_INLINER

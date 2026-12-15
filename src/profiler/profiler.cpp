@@ -226,7 +226,8 @@ private:
     {
         Engine::Session session(Engine::GetEngineInstance());
         const auto& manager = Interpretation::FunctionHandleManager::Of(session);
-        std::vector<ProfiledCall> callsFoLog;
+        const bool logPass = Log::profiler.GetLogLevel() >= Logging::Level::DEBUG;
+        std::vector<ProfiledCall> callsForLog;
         std::vector<InlineRequest> callsForInline;
         for (const auto& [edge, count] : counters) {
             auto call = ResolveCall(manager, edge, count);
@@ -234,12 +235,16 @@ private:
                 continue;
             }
 
-            callsFoLog.emplace_back(ParseProfiledCall(session, *call));
+            if (logPass) {
+                callsForLog.emplace_back(ParseProfiledCall(session, *call));
+            }
             if (count >= hotThreshold) {
                 callsForInline.emplace_back(*call);
             }
         }
-        LogProfilerPass(callsFoLog, recordedCallCount, scanTimeUs);
+        if (logPass) {
+            LogProfilerPass(callsForLog, recordedCallCount, scanTimeUs);
+        }
         ApplyInlinePlans(session, BuildInlinePlans(session, callsForInline));
     }
 
