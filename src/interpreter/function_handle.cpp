@@ -1,6 +1,8 @@
 #include <array>
 #include <atomic>
+#ifdef CBC_ENGINE_ENABLE_INLINER
 #include <limits>
+#endif
 #include <mutex>
 #include <new>
 #include <string>
@@ -10,13 +12,17 @@
 
 #include "adapters.h"
 #include "cbc/isa_rewriter.h"
+#ifdef CBC_ENGINE_ENABLE_INLINER
 #include "engine/decode/reader.h"
+#endif
 #include "engine/engine.h"
 #include "engine/image/flags.h"
 #include "engine/resolving_output.h"
 #include "function_handle.h"
+#ifdef CBC_ENGINE_ENABLE_INLINER
 #include "inlining/inline_plan.h"
 #include "inlining/runtime_inliner.h"
+#endif
 #include "interpreter/code.h"
 #include "interpreter/loggers.h"
 #include "resolution/resolution.h"
@@ -41,7 +47,9 @@ class FunctionHandleManager::Impl {
 public:
     using Ident = Image::Identifier<MethodDefinition>;
     std::mutex lock;
+#ifdef CBC_ENGINE_ENABLE_INLINER
     Cbc::RuntimeInliner inliner;
+#endif
     std::unordered_map<Ident::Packed, TaggedFunctionHandle> fuhMap;
     std::array<DynamicFunctionHandle*, static_cast<size_t>(Helper::Count)> helpers;
 };
@@ -214,6 +222,7 @@ ExecBytecodeInfo* FunctionHandleManager::Prepare(Session& session, DynamicFuncti
         return nullptr;
     }
 
+#ifdef CBC_ENGINE_ENABLE_INLINER
     auto ownedBytecode = std::unique_ptr<ExecBytecodeInfo>(
         new(std::nothrow) ExecBytecodeInfo(std::move(bytecode.value()))
     );
@@ -222,6 +231,11 @@ ExecBytecodeInfo* FunctionHandleManager::Prepare(Session& session, DynamicFuncti
     auto* bc = ownedBytecode.get();
 
     fuh->bytecodeVersions.emplace_back(std::move(ownedBytecode));
+#else
+    auto bc = new (std::nothrow) ExecBytecodeInfo(bytecode.value());
+    if (bc == nullptr)
+        FATAL("Out of memory");
+#endif
 
     // ensure `bc` content writes completes before publication.
     std::atomic_thread_fence(std::memory_order_seq_cst);
@@ -229,6 +243,7 @@ ExecBytecodeInfo* FunctionHandleManager::Prepare(Session& session, DynamicFuncti
     return bc;
 }
 
+#ifdef CBC_ENGINE_ENABLE_INLINER
 namespace {
 
 bool CodeRangesOverlap(const ExecBytecodeInfo& lhs, const ExecBytecodeInfo& rhs)
@@ -292,6 +307,7 @@ ExecBytecodeInfo* FunctionHandleManager::RebuildAndPublish(Session& session, con
     return published;
 }
 
+#endif
 void* FunctionHandleManager::GetFunctionPtrForDirectCall(TaggedFunctionHandle fuh)
 {
     if (auto* staticFuh = std::get_if<StaticFunctionHandle*>(&fuh)) {
@@ -302,6 +318,7 @@ void* FunctionHandleManager::GetFunctionPtrForDirectCall(TaggedFunctionHandle fu
     }
 }
 
+#ifdef CBC_ENGINE_ENABLE_INLINER
 std::string ResolveFunctionName(Session& session, const DynamicFunctionHandle& function)
 {
     const auto definition = Decode::Read(session, function.methodDef);
@@ -316,4 +333,5 @@ std::string ResolveFunctionName(Session& session, const DynamicFunctionHandle& f
     return result;
 }
 
+#endif
 } // namespace Interpretation

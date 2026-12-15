@@ -57,12 +57,20 @@ static Type g_lastImplicitThrow = Type::Successful;
 constexpr auto STACK_ARG_SLOT_COUNT = 100;
 static void DoInterpretationLoop(
     Ectype* ectype, Frame frame, ThreadHandle th, Decoder::ByteReader& reader,
+#ifdef CBC_ENGINE_ENABLE_INLINER
     uintptr_t frameBot, FunctionHandle* fuh = nullptr
+#else
+    uintptr_t frameBot
+#endif
 )
 {
     LOG_DEBUG(Log::interpretation, "Started interpration of mock method");
     while (true) {
+#ifdef CBC_ENGINE_ENABLE_INLINER
         auto thunk = InterpretationLoop(ectype, frame, th, reader, frameBot, fuh);
+#else
+        auto thunk = InterpretationLoop(ectype, frame, th, reader, frameBot);
+#endif
         if (thunk.op == ThunkOp::None) {
             break;
         }
@@ -155,7 +163,9 @@ static void InterpreterI2CallTest(
     // slot N is located at frame.start + N * STACK_SLOT_SIZE - frameSize.
     auto frameStart = reinterpret_cast<uintptr_t>(frameSlots + stackSlotCount);
     Interpretation::Frame frame { frameStart };
+#ifdef CBC_ENGINE_ENABLE_INLINER
     const auto frameBot = frameStart - bytecode->frameSize;
+#endif
 
     IRegContainer iregs[IReg::COUNT];
     FRegContainer fregs[FReg::COUNT];
@@ -172,7 +182,11 @@ static void InterpreterI2CallTest(
     // volatile, so the caller never relies on its previous value.
     ectype->Put(IReg::TAIL_REG, Value::Primitive { .u64 = callerFrameBot });
     InterpretationStart(fuh, ectype);
+#ifdef CBC_ENGINE_ENABLE_INLINER
     DoInterpretationLoop(ectype, frame, handle, s, frameStart - bytecode->frameSize, &fuh->base);
+#else
+    DoInterpretationLoop(ectype, frame, handle, s, frameStart - bytecode->frameSize);
+#endif
     InterpretationEnd(fuh, ectype);
 
     for (auto i = 8; i != IReg::COUNT; i++) {
@@ -495,8 +509,10 @@ TypeInfoUUID MetaInfo::GetUUID(TypeInfo ti) { return 0; }
 
 TypeInfo MetaInfo::GetElementTypeInfo(TypeInfo ti) { return TypeInfo(nullptr); }
 
+#ifdef CBC_ENGINE_ENABLE_INLINER
 bool MetaInfo::IsClass(TypeInfo ti) { return false; }
 
+#endif
 TypeInfo Execution::TypeArg(TypeInfo ti, uint32_t idx) { return TypeInfo(nullptr); }
 
 using OffsetVisitor = Utils::Function<void(uint32_t)>;

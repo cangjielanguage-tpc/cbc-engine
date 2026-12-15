@@ -1,7 +1,10 @@
 cmake_minimum_required(VERSION 3.16)
 project(cbc-engine CXX ASM)
 
-find_package(Threads REQUIRED)
+option(CBC_ENGINE_ENABLE_INLINER "Build the RT bytecode inliner and profiler" ON)
+if(CBC_ENGINE_ENABLE_INLINER)
+  find_package(Threads REQUIRED)
+endif()
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
@@ -276,6 +279,9 @@ option(CBC_ENGINE_ENABLE_ISA_FORMATTING "Build ISA disassembly and runtime instr
 file(GLOB_RECURSE COMMON_LIB_SOURCES CONFIGURE_DEPENDS "src/*.cpp")
 list(FILTER COMMON_LIB_SOURCES EXCLUDE REGEX "src/runtimesupport/.*")
 list(FILTER COMMON_LIB_SOURCES EXCLUDE REGEX "src/arch_os/.*")
+if(NOT CBC_ENGINE_ENABLE_INLINER)
+  list(FILTER COMMON_LIB_SOURCES EXCLUDE REGEX "src/(inlining|profiler)/.*")
+endif()
 
 add_subdirectory(src/arch_os/)
 
@@ -291,7 +297,10 @@ endif()
 
 function(configure_cbc_core target enable_isa_formatting)
   add_library(${target} OBJECT ${LIB_SOURCES})
-  target_link_libraries(${target} PUBLIC Threads::Threads)
+  if(CBC_ENGINE_ENABLE_INLINER)
+    target_link_libraries(${target} PUBLIC Threads::Threads)
+    target_compile_definitions(${target} PUBLIC CBC_ENGINE_ENABLE_INLINER=1)
+  endif()
 
   set_target_properties(${target} PROPERTIES
     CXX_VISIBILITY_PRESET hidden

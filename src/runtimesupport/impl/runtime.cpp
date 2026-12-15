@@ -421,12 +421,14 @@ TypeInfo MetaInfo::GetElementTypeInfo(TypeInfo ti)
     return TypeInfo(typeInfo->componentTypeInfo);
 }
 
+#ifdef CBC_ENGINE_ENABLE_INLINER
 bool MetaInfo::IsClass(TypeInfo ti)
 {
     const auto* typeInfo = UnpackTypeInfo(ti);
     return typeInfo != nullptr && typeInfo->type == TYPE_KIND_CLASS;
 }
 
+#endif
 TypeInfo Execution::LoadTypeInfo(Engine::GlobalTerm term, Interpretation::Ectype* ectype, void* stackSlots)
 {
     // FIXME: optimize!

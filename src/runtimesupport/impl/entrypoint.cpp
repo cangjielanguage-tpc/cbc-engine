@@ -21,10 +21,14 @@
 #include "engine/options.h"
 #include "engine/resolving_output.h"
 #include "interpreter/ectype.h"
+#ifdef CBC_ENGINE_ENABLE_INLINER
 #include "interpreter/frame.h"
+#endif
 #include "interpreter/function_handle.h"
 #include "rt_interface.h"
+#ifdef CBC_ENGINE_ENABLE_INLINER
 #include "profiler/profiler.h"
+#endif
 #include "runtimesupport/adapters.h"
 #include "runtimesupport/impl/rt_syms.h"
 #include "runtimesupport/typeinfo_factory.h"
@@ -214,10 +218,12 @@ extern "C" Interpretation::Ectype* engine_fiber_data_init(DYN_CJThreadSpecificDa
         FATAL("Ectype allocation error");
     }
 
+#ifdef CBC_ENGINE_ENABLE_INLINER
     if (Cbc::Profiler::enabled) {
         ectype->profile = Cbc::Profiler::CreateFiberProfile();
     }
 
+#endif
     *data = ectype;
 
     LOG_INFO(RTSupport::Log::rt, "fiber init, fsd: {}, ectype: {}", Stream::Hex(data), Stream::Hex(ectype));
@@ -366,7 +372,12 @@ static void* GetLandingPad(void* fa, void* pc)
         return nullptr;
     }
     auto* reader = reinterpret_cast<Decoder::ByteReader*>(static_cast<uint8_t*>(fa) - READER_SLOT_OFFSET);
+#ifdef CBC_ENGINE_ENABLE_INLINER
     if (reader->Cursor() == Interpretation::GetPinnedBytecode(fa)->code.bytecode) {
+#else
+    auto* fuh = *reinterpret_cast<Interpretation::DynamicFunctionHandle**>(static_cast<uint8_t*>(fa) - FUH_SLOT_OFFSET);
+    if (reader->Cursor() == fuh->bytecode.load()->code.bytecode) {
+#endif
         if (pc != reinterpret_cast<void*>(&Asm::engine_after_stack_grow)) {
             return nullptr;
         }

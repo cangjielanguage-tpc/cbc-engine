@@ -6,12 +6,15 @@
 #include "platform_traits.h"
 #include "utils/assertion.h"
 #include "utils/ostream.h"
+#ifdef CBC_ENGINE_ENABLE_INLINER
 #include <algorithm>
+#endif
 #include <cstdint>
 #include <string_view>
 
 namespace Interpretation {
 
+#ifdef CBC_ENGINE_ENABLE_INLINER
 // Until stack expansion walks logical levels, visit each physical location once.
 Utils::Vector<Resource> StackPtrsPositionalInfo::PhysicalResources() const
 {
@@ -70,6 +73,7 @@ std::vector<StackTraceFrame> ExecBytecodeInfo::GetStackTraceFrames(uint32_t rtPo
     frames.push_back({ ownerFuh, sourcePos });
     return frames;
 }
+#endif
 
 Stream::Output& operator<<(Stream::Output& out, const ExecBytecodeInfo& bc)
 {
@@ -78,6 +82,7 @@ Stream::Output& operator<<(Stream::Output& out, const ExecBytecodeInfo& bc)
     Stream::Indented out4(out, 4);
 
     out << "ExecBytecodeInfo {" << endl;
+#ifdef CBC_ENGINE_ENABLE_INLINER
     out2 << "version: " << bc.version << endl
          << "ownerFuh: " << Hex(bc.ownerFuh) << endl
          << "bytecodeSize: " << bc.code.bytecodeSize << endl
@@ -144,6 +149,24 @@ Stream::Output& operator<<(Stream::Output& out, const ExecBytecodeInfo& bc)
         separator = ", ";
     }
     out2 << "]" << endl;
+#else
+    out2 << "untypedSlotsCount: " << bc.untypedSlotCount << endl
+         << "typedSlotsCount: " << bc.gcInfo.refOffsets.Size() << endl
+         << "frameSize: " << bc.frameSize << endl;
+
+    out2 << "GCMap {" << endl;
+    for (const auto& entry : bc.gcInfo.positionalInfo) {
+        out4 << "rtPos: " << entry.rewrittenPos << ", regMask: " << entry.regMask << ", ";
+        Std::Vector::Print(out4, entry.untypedRefSlots);
+        Std::Vector::Print(out4, entry.paramRefSlots);
+        Std::Vector::Print(out4, entry.paramRecSlots);
+        Std::Vector::Print(out4, entry.mutPairs, [](Stream::Output& out, std::pair<Resource, Resource> p) {
+            out.Print("({}, {})", p.first.idx, p.second.idx);
+        });
+        out4 << endl;
+    }
+    out2 << "}" << endl;
+#endif
 
     return out << "}" << endl;
 }
@@ -187,7 +210,11 @@ AbiInfo BuildAbiInfo(Engine::Session& session, Engine::Term signature, AbiInfoFl
         visit
     );
 
+#ifdef CBC_ENGINE_ENABLE_INLINER
     const bool hasTailReg = abi.MaxStackSlot() != 0;
+#else
+    bool hasTailReg = (totalIntArgs > IREG_PARAM_PASSING_AMOUNT || totalFloatArgs > FREG_ABI_AMOUNT);
+#endif
     if (hasTailReg) {
         stackPtrParams |= (1u << IReg::TAIL_REG);
     }

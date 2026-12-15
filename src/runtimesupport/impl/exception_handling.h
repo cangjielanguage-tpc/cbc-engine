@@ -8,9 +8,13 @@
 namespace EHSupport {
 
 extern "C" uint64_t engine_get_exception_handler(
+#ifdef CBC_ENGINE_ENABLE_INLINER
     Interpretation::DynamicFunctionHandle* handle,
     Decoder::ByteReader& reader,
     Interpretation::ExecBytecodeInfo* bytecode
+#else
+    Interpretation::DynamicFunctionHandle* handle, Decoder::ByteReader& reader
+#endif
 );
 
 void FrameInfoProvider(DYN_InstructionPointer ip, DYN_FramePointer fp, INT_InterpretedFrameInfo* info);

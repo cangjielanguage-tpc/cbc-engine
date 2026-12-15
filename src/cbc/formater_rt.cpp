@@ -583,6 +583,7 @@ void Log(Stream::Output& stream, ConstIndexGeneric args)
     formatter.Format();
 }
 
+#ifdef CBC_ENGINE_ENABLE_INLINER
 void Log(Stream::Output& stream, FrameRange args)
 {
     Operand operands[] = { static_cast<uint32_t>(args.offset), args.size };
@@ -590,6 +591,7 @@ void Log(Stream::Output& stream, FrameRange args)
     formatter.Format();
 }
 
+#endif
 void LogInstruction(Stream::Output& stream, Decoder::ByteReader& reader, uint8_t* start)
 {
     stream.PrintFmt("0x%03lx: ", reader.Cursor() - start);

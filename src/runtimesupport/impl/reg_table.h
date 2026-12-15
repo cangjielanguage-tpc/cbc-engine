@@ -9,7 +9,9 @@
 
 #include <bitset>
 #include <cstdint>
+#ifdef CBC_ENGINE_ENABLE_INLINER
 #include <algorithm>
+#endif
 
 namespace GCSupport {
 
@@ -35,6 +37,7 @@ private:
 
 Placeholder GetResourceLocation(Interpretation::Resource resource, uint8_t* slotsStartAddr, RegistersTable* regTable);
 
+#ifdef CBC_ENGINE_ENABLE_INLINER
 // Walk a copy so independent visits can start from the innermost level.
 // The result describes register locations at the outermost logical level.
 template <typename Visitor>
@@ -64,4 +67,5 @@ RegistersTable VisitLogicalRegisterLevels(
     return table;
 }
 
+#endif
 } // namespace GCSupport

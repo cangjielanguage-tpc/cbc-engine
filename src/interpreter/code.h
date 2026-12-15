@@ -16,8 +16,10 @@
 
 namespace Interpretation {
 
+#ifdef CBC_ENGINE_ENABLE_INLINER
 struct DynamicFunctionHandle;
 
+#endif
 struct Code {
     std::size_t const bytecodeSize;
     uint8_t* const bytecode;
@@ -42,6 +44,7 @@ struct Resource {
     }
 };
 
+#ifdef CBC_ENGINE_ENABLE_INLINER
 struct StackArgArea {
     int32_t baseOffset = 0; // Bytes from the physical frame bottom.
     Utils::Vector<uint32_t> refSlots;
@@ -87,6 +90,21 @@ struct StackPtrsPositionalInfo {
         return true;
     }
 };
+#else
+struct GCPositionalInfo {
+    uint32_t rewrittenPos;
+    uint16_t regMask;
+    Utils::Vector<uint32_t> untypedRefSlots;
+    Utils::Vector<uint32_t> paramRefSlots;
+    Utils::Vector<uint32_t> paramRecSlots;
+    Utils::Vector<std::pair<Resource, Resource>> mutPairs;
+};
+
+struct StackPtrsPositionalInfo {
+    uint32_t rewrittenPos;
+    Utils::Vector<Resource> resources;
+};
+#endif
 
 struct GcInfo {
     Utils::Vector<GCPositionalInfo> positionalInfo;
@@ -134,6 +152,7 @@ struct NonVolatileRegs {
     }
 
     bool IsEmpty() { return value == 0; }
+#ifdef CBC_ENGINE_ENABLE_INLINER
 
     uint16_t Mask() const
     {
@@ -143,6 +162,7 @@ struct NonVolatileRegs {
         }
         return mask;
     }
+#endif
 };
 
 // Call arguments use register indices, or IReg::COUNT + outgoing stack-slot index.
@@ -173,6 +193,7 @@ struct AbiInfo {
     bool hasTailReg;
 };
 
+#ifdef CBC_ENGINE_ENABLE_INLINER
 struct StackTraceFrame {
     const DynamicFunctionHandle* function;
     std::optional<uint32_t> sourcePos;
@@ -204,6 +225,7 @@ struct InlineInfo {
     std::vector<InlinePositionalInfo> positionalInfo;
 };
 
+#endif
 struct ExecBytecodeInfo {
     Code code;
     NonVolatileRegs savedIRegs;
@@ -216,6 +238,7 @@ struct ExecBytecodeInfo {
     StackPtrsInfo stackPtrsInfo;
     Cbc::InstructionOffsetsIndex offsetsIndex; // TODO: remove, use bcPositionsForExceptions
     std::vector<std::pair<uint32_t, uint32_t>> bcPositionsForExceptions;
+#ifdef CBC_ENGINE_ENABLE_INLINER
     std::vector<InlineTraceFrame> inlineTraceFrames;
     InlineInfo inlineInfo;
     uint32_t inlineAreaSize = 0;
@@ -227,6 +250,7 @@ struct ExecBytecodeInfo {
     // rtPos is the cursor just after the current instruction.
     std::optional<size_t> FindInlineTraceFrame(uint32_t rtPos) const;
     std::vector<StackTraceFrame> GetStackTraceFrames(uint32_t rtPos) const;
+#endif
 
     friend Stream::Output& operator<<(Stream::Output& out, const ExecBytecodeInfo& bc);
 };

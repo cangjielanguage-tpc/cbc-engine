@@ -2130,6 +2130,7 @@ static Utils::Vector<Interpretation::GCPositionalInfo> CalculatePositionalGCInfo
         auto& info = it->second;
 
         posInfo.PushBack({ .rewrittenPos    = (uint32_t)rewrittenPos,
+#ifdef CBC_ENGINE_ENABLE_INLINER
                            .levels          = { { .regMask = info.regMask } },
                            .untypedRefSlots = info.refSlotNums });
 
@@ -2144,6 +2145,20 @@ static Utils::Vector<Interpretation::GCPositionalInfo> CalculatePositionalGCInfo
                 Interpretation::Resource { .idx = pair.first }, Interpretation::Resource { .idx = pair.second }
             );
             map.levels[0].mutPairs.PushBack(mutRes);
+#else
+                           .regMask         = info.regMask,
+                           .untypedRefSlots = info.refSlotNums,
+                           .paramRefSlots   = point.paramRefSlots,
+                           .paramRecSlots   = point.paramRecSlots,
+                           .mutPairs        = {} });
+
+        posInfo.Back().mutPairs.Reserve(info.mutPairs.Size());
+        for (const auto& pair : info.mutPairs) {
+            auto mutRes = std::pair(
+                Interpretation::Resource { .idx = pair.first }, Interpretation::Resource { .idx = pair.second }
+            );
+            posInfo.Back().mutPairs.PushBack(mutRes);
+#endif
         }
     }
 
@@ -2180,11 +2195,19 @@ static Utils::Vector<Interpretation::StackPtrsPositionalInfo> CalculateStackPtrs
         }
         auto& info = it->second;
 
+#ifdef CBC_ENGINE_ENABLE_INLINER
         Interpretation::StackPtrsPositionalInfo newInfo = { .rewrittenPos = (uint32_t)rewrittenPos };
 
         newInfo.resourcesByLevel[0].Reserve(info.resources.Size());
         for (const auto& res : info.resources) {
             newInfo.resourcesByLevel[0].PushBack(Interpretation::Resource { .idx = res });
+#else
+        Interpretation::StackPtrsPositionalInfo newInfo = { .rewrittenPos = (uint32_t)rewrittenPos, .resources = {} };
+
+        newInfo.resources.Reserve(info.resources.Size());
+        for (const auto& res : info.resources) {
+            newInfo.resources.PushBack(Interpretation::Resource { .idx = res });
+#endif
         }
         posInfo.EmplaceBack(std::move(newInfo));
     }
@@ -2313,7 +2336,9 @@ std::optional<Interpretation::ExecBytecodeInfo> Rewrite(
     );
 
     auto rewrittenCode = emitter.Build(heap);
+#ifdef CBC_ENGINE_ENABLE_INLINER
     auto offsetsIndex = rewriter.BuildOffsetsIndex();
+#endif
 
     return Interpretation::ExecBytecodeInfo {
         .code             = rewrittenCode,
@@ -2331,9 +2356,14 @@ std::optional<Interpretation::ExecBytecodeInfo> Rewrite(
             },
         .stackPtrsInfo =
             Interpretation::StackPtrsInfo {
+#ifdef CBC_ENGINE_ENABLE_INLINER
                 .positionalInfo = CalculateStackPtrsPositionalInfo(session, code, emitter, rewriter.statePoints),
             },
         .offsetsIndex             = std::move(offsetsIndex),
+#else
+                .positionalInfo = CalculateStackPtrsPositionalInfo(session, code, emitter, rewriter.statePoints) },
+        .offsetsIndex             = rewriter.BuildOffsetsIndex(), // TODO remove, reuse bcPositionsForExceptions
+#endif
         .bcPositionsForExceptions = CalculateBcPositionsForExceptions(session, code, emitter, rewriter.statePoints),
     };
 }
