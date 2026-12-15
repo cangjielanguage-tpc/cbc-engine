@@ -13,6 +13,25 @@
 
 namespace Cbc {
 
+using Interpretation::ExecBytecodeInfo;
+using Interpretation::StackCallSite;
+
+const StackCallSite* FindStackCall(const ExecBytecodeInfo& bytecode, uint32_t callPos)
+{
+    const auto& sites = bytecode.stackCallSites;
+    const auto it = std::lower_bound(sites.begin(), sites.end(), callPos, [](const auto& site, uint32_t pos) {
+        return site.callPos < pos;
+    });
+    return it != sites.end() && it->callPos == callPos ? &*it : nullptr;
+}
+
+uint32_t GetScratchSize(const ExecBytecodeInfo& bytecode, const InlineContext& context)
+{
+    ASSERT(bytecode.staticFrameSize <= bytecode.frameSize);
+    ASSERT(context.inlineArgumentSize <= bytecode.frameSize - bytecode.staticFrameSize);
+    return bytecode.frameSize - bytecode.staticFrameSize - context.inlineArgumentSize;
+}
+
 namespace {
 
 InlineFramePlacement PlaceInlineFrame(
@@ -53,6 +72,57 @@ InlineFramePlacement PlaceInlineFrame(
     };
 }
 
+std::optional<ArgumentLayout> PlanArguments(
+    const ExecBytecodeInfo& source, const InlineContext& callerContext,
+    const std::vector<InlineCallSite>& sites, const RuntimeInliner& inliner, ExpandedFrameLayout& layout
+)
+{
+    const auto oldScratch = GetScratchSize(source, callerContext);
+    uint64_t scratch = oldScratch;
+    uint32_t inlineGrowth = 0;
+    for (const auto& site : sites) {
+        const auto& callee = *site.expectedCalleeBytecode;
+        const auto calleeContext = inliner.GetContext(callee);
+        if (!calleeContext) {
+            return std::nullopt;
+        }
+        scratch = std::max(scratch, uint64_t(GetScratchSize(callee, *calleeContext)));
+        const auto* call = FindStackCall(source, site.runtimeCallSiteOffset);
+        const auto incomingSize = call ? call->argumentSize : 0;
+        const auto areaSize = uint64_t(calleeContext->inlineArgumentSize) + incomingSize;
+        if (areaSize > UINT16_MAX + 1U) {
+            return std::nullopt;
+        }
+        const auto requiredSize = MathUtils::AlignUp(static_cast<uint32_t>(areaSize), FRAME_ALIGNMENT);
+        auto reusableSize = callerContext.inlineArgumentSize;
+        // Earlier insertions on other paths may reuse these slots. Active
+        // ancestors determine the upper end of the area available here.
+        auto owner = callerContext.FindOwner(site.runtimeCallSiteOffset);
+        while (owner) {
+            const auto& frame = callerContext.Get(*owner);
+            if (frame.incomingArgBase) {
+                ASSERT(*frame.incomingArgBase >= oldScratch);
+                reusableSize = std::min(reusableSize, *frame.incomingArgBase - oldScratch);
+            }
+            owner = frame.parent;
+        }
+        inlineGrowth = std::max(inlineGrowth, std::max(requiredSize, reusableSize) - reusableSize);
+    }
+    // Keep a common outgoing area at sp for real calls. Previously inserted
+    // argument areas stay above the shared space needed by this batch.
+    const auto remainder = (uint64_t(layout.staticFrameSize) + scratch) % FRAME_ALIGNMENT;
+    scratch += (FRAME_ALIGNMENT - remainder) % FRAME_ALIGNMENT;
+    const auto inlineSize = uint64_t(callerContext.inlineArgumentSize) + inlineGrowth;
+    const auto dynamicSize = scratch + inlineSize;
+    if (dynamicSize > UINT16_MAX + 1U ||
+        dynamicSize > std::numeric_limits<uint32_t>::max() - layout.staticFrameSize) {
+        return std::nullopt;
+    }
+    layout.frameSize = layout.staticFrameSize + static_cast<uint32_t>(dynamicSize);
+    return ArgumentLayout { oldScratch, source.frameSize - source.staticFrameSize, static_cast<uint32_t>(scratch),
+                           static_cast<uint32_t>(inlineSize), static_cast<uint32_t>(scratch - oldScratch + inlineGrowth) };
+}
+
 } // namespace
 
 std::optional<ExpandedFrameLayout> ExpandFrame(
@@ -88,7 +158,8 @@ std::optional<ExpandedFrameLayout> ExpandFrame(
 std::optional<InlineFramePlan> PlanInlineFrames(
     const Interpretation::ExecBytecodeInfo& caller,
     const InlineContext& callerContext,
-    const std::vector<InlineCallSite>& sites
+    const std::vector<InlineCallSite>& sites,
+    const RuntimeInliner& inliner
 )
 {
     const auto callerIMask  = caller.savedIRegs.Mask();
@@ -117,7 +188,7 @@ std::optional<InlineFramePlan> PlanInlineFrames(
     using RegMask = std::bitset<Interpretation::NonVolatileRegs::REGS_MAX_NUM>;
     const auto addedSaveSize =
         (RegMask(mergedIMask ^ callerIMask).count() + RegMask(mergedFMask ^ callerFMask).count()) * STACK_SLOT_SIZE;
-    const auto layout = ExpandFrame(caller, requiredGrowth, addedSaveSize);
+    auto layout = ExpandFrame(caller, requiredGrowth, addedSaveSize);
     if (!layout) {
         return std::nullopt;
     }
@@ -128,7 +199,14 @@ std::optional<InlineFramePlan> PlanInlineFrames(
         return std::nullopt;
     }
 
-    InlineFramePlan plan { .physicalFrame = { .layout = *layout, .savedIMask = mergedIMask, .savedFMask = mergedFMask } };
+    const auto arguments = PlanArguments(caller, callerContext, sites, inliner, *layout);
+    if (!arguments) {
+        return std::nullopt;
+    }
+    InlineFramePlan plan {
+        .arguments = *arguments,
+        .physicalFrame = { .layout = *layout, .savedIMask = mergedIMask, .savedFMask = mergedFMask },
+    };
     plan.placements.reserve(sites.size());
     const auto inlineIMask = promoteCallerSaves ? callerIMask : std::numeric_limits<uint16_t>::max();
     const auto inlineFMask = promoteCallerSaves ? callerFMask : std::numeric_limits<uint16_t>::max();
