@@ -177,8 +177,9 @@ private:
 
         for (const auto& request : requests) {
             auto* expectedCalleeBytecode = request.calleeFuh->bytecode.load();
-            const auto rejection =
-                CheckInlineEligibility(session, request.callerFuh, request.calleeFuh, expectedCalleeBytecode);
+            const auto rejection = CheckInlineEligibility(
+                session, *request.expectedBytecode, request.runtimeCallSiteOffset, request.calleeFuh, expectedCalleeBytecode
+            );
             if (rejection != InlineRejectionReason::NONE) {
                 Log::profiler.Log(Logging::Level::DEBUG, [&](Stream::Output& out) {
                     out.PrintLn(

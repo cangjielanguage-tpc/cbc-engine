@@ -27,10 +27,15 @@ enum class InlineRejectionReason {
     UNSUPPORTED_INSTRUCTION,
 };
 
+bool WouldInlineRecursively(
+    const Interpretation::ExecBytecodeInfo& caller, uint32_t callPos, const Interpretation::ExecBytecodeInfo& callee
+);
+
 // Filter out callees that this inliner cannot handle before building the plan.
 InlineRejectionReason CheckInlineEligibility(
     Engine::Session& session,
-    Interpretation::DynamicFunctionHandle* callerFuh,
+    const Interpretation::ExecBytecodeInfo& caller,
+    uint32_t callPos,
     Interpretation::DynamicFunctionHandle* calleeFuh,
     Interpretation::ExecBytecodeInfo* expectedCalleeBytecode
 );
