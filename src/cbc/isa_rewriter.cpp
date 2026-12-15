@@ -212,6 +212,10 @@ struct IsaRewriter : public IsaParser {
     Utils::Vector<uint32_t> pendingParamRefSlots;
     Utils::Vector<uint32_t> pendingParamRecSlots;
     std::optional<int> pendingDerived;
+#ifdef CBC_ENGINE_ENABLE_INLINER
+    uint32_t managedStackBytes = 0;
+    std::vector<std::tuple<Emitter::Label, Emitter::Label, uint32_t>> stackCalls;
+#endif
 
     size_t startPosition;
     std::unordered_map<ssize_t, Emitter::Label> instructionLabel;
@@ -235,6 +239,19 @@ struct IsaRewriter : public IsaParser {
     Utils::Vector<FailureMessage> failureMessages;
 
     InstructionOffsetsIndex BuildOffsetsIndex() { return InstructionOffsetsIndex::Create(emit, instructionLabel); }
+
+#ifdef CBC_ENGINE_ENABLE_INLINER
+    std::vector<Interpretation::StackCallSite> BuildStackCallSites()
+    {
+        std::vector<Interpretation::StackCallSite> sites;
+        sites.reserve(stackCalls.size());
+        for (const auto& [setup, call, bytes] : stackCalls) {
+            sites.push_back({ static_cast<uint32_t>(emit.LabelPosition(setup)),
+                              static_cast<uint32_t>(emit.LabelPosition(call)), bytes });
+        }
+        return sites;
+    }
+#endif
 
     Emitter::Label InstructionLabel(ssize_t position)
     {
@@ -355,6 +372,9 @@ struct IsaRewriter : public IsaParser {
     )
     {
         ASSERT(!sig.isVarArg);
+#ifdef CBC_ENGINE_ENABLE_INLINER
+        managedStackBytes = 0;
+#endif
         pendingParamRefSlots.Clear();
         pendingParamRecSlots.Clear();
         pendingDerived    = std::nullopt;
@@ -408,6 +428,9 @@ struct IsaRewriter : public IsaParser {
         if (thisTiLoc)
             *thisTiLoc = thisTi;
         maxParamPassingSize = std::max(maxParamPassingSize, *stackBytes);
+#ifdef CBC_ENGINE_ENABLE_INLINER
+        managedStackBytes = *stackBytes;
+#endif
     }
 
     void Bcc(Format::Width width, Format::CC cc, AnyReg l, AnyReg r, int64_t delta) override
@@ -1474,6 +1497,13 @@ public:
             EmitLogCall("call.2i", method);
             auto fuh = std::get<Interpretation::DynamicFunctionHandle*>(method->data);
             auto sym = emit.NewAddressSym(reinterpret_cast<uintptr_t>(fuh));
+#ifdef CBC_ENGINE_ENABLE_INLINER
+            if (managedStackBytes != 0) {
+                auto call = emit.NewLabel();
+                emit.Bind(call);
+                stackCalls.emplace_back(InstructionLabel(startPosition), call, managedStackBytes);
+            }
+#endif
             emit.DirectCall2i(sym);
             BindStatePoint();
         }
@@ -2374,6 +2404,9 @@ std::optional<Interpretation::ExecBytecodeInfo> Rewrite(
         .offsetsIndex             = rewriter.BuildOffsetsIndex(), // TODO remove, reuse bcPositionsForExceptions
 #endif
         .bcPositionsForExceptions = CalculateBcPositionsForExceptions(session, code, emitter, rewriter.statePoints),
+#ifdef CBC_ENGINE_ENABLE_INLINER
+        .stackCallSites           = rewriter.BuildStackCallSites(),
+#endif
     };
 }
 

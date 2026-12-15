@@ -34,11 +34,8 @@ InlineRejectionReason CheckInlineEligibility(
         return InlineRejectionReason::TOO_LARGE;
     }
     const auto instructions = DecodeRuntimeBytecode(calleeCode);
-    if (!IsSupportedBody(*expectedCalleeBytecode, instructions)) {
+    if (!IsSupportedBody(instructions)) {
         return InlineRejectionReason::UNSUPPORTED_INSTRUCTION;
-    }
-    if (!HasSupportedInlineGC(*expectedCalleeBytecode)) {
-        return InlineRejectionReason::LIVENESS_INFO;
     }
     return InlineRejectionReason::NONE;
 }
@@ -50,7 +47,6 @@ Stream::Output& operator<<(Stream::Output& out, InlineRejectionReason reason)
         case InlineRejectionReason::RECURSION:               return out << "recursion";
         case InlineRejectionReason::MISSING_BYTECODE:        return out << "missing bytecode";
         case InlineRejectionReason::TOO_LARGE:               return out << "callee is too large";
-        case InlineRejectionReason::LIVENESS_INFO:           return out << "callee GC maps use outgoing parameter slots";
         case InlineRejectionReason::UNSUPPORTED_INSTRUCTION: return out << "callee instruction is unsupported for its frame";
     }
     return out << "unknown";

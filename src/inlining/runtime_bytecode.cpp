@@ -2,6 +2,7 @@
 
 #include "cbc/emitter/encoding_rt.h"
 #include "cbc/emitter/segment.h"
+#include "cbc/frame.h"
 #include "engine/decode/decoder.h"
 #include "interpreter/literals.h"
 #include "utils/assertion.h"
@@ -29,16 +30,10 @@ void DecodeAndAdvance(RT::Opcode opcode, Decoder::ByteReader& reader)
 #undef DECODE_INSTRUCTION
 }
 
-bool IsSupportedInstruction(RT::Opcode opcode, bool canRetainManagedCalls)
+bool IsSupportedInstruction(RT::Opcode opcode)
 {
     using Opcode = RT::Opcode;
     switch (opcode) {
-        case Opcode::DIRECT_CALL_2I:
-        case Opcode::DIRECT_CALL_2C:
-        case Opcode::VIRTUAL_CALL:
-        case Opcode::CALL_CLOSURE:
-        case Opcode::CALL_CLOSURE_SRET:
-        case Opcode::CALL_CLOSURE_GENERIC:   return canRetainManagedCalls;
         case Opcode::SPAWN:
         case Opcode::SPAWN_FUTURE:
         case Opcode::LOAD_GENERIC:
@@ -47,12 +42,6 @@ bool IsSupportedInstruction(RT::Opcode opcode, bool canRetainManagedCalls)
         case Opcode::CALL_CFUNC:
         case Opcode::INTERFACE_CALL:
         case Opcode::INTERFACE_CALL_GENERIC: return false;
-        // Frame operands whose relocation or ABI semantics still need support.
-        case Opcode::STK_PARAM:
-        case Opcode::STK_PARAM_F:
-        case Opcode::STK_PARAM_S16:
-        case Opcode::STK_PARAM_S32:
-        case Opcode::LEA_STACK_PARAM:        return false;
         case Opcode::HALT:
         case Opcode::OPCODE_NUM:             return false;
         default:                             return true;
@@ -121,6 +110,23 @@ BranchDestination BranchTarget(const Interpretation::Code& code, const RuntimeIn
     return BranchDestination { branchEnd + delta, std::nullopt };
 }
 
+// Darwin AArch64 packs small arguments into the same eight-byte slot.
+uint32_t StackStoreBytes(Format::StoreAccessKind kind)
+{
+    using Kind = Format::StoreAccessKind;
+    switch (kind) {
+        case Kind::ST_8:   return 1;
+        case Kind::ST_16:
+        case Kind::ST_F16: return 2;
+        case Kind::ST_32:
+        case Kind::ST_F32: return 4;
+        case Kind::ST_REF:
+        case Kind::ST_64:
+        case Kind::ST_F64: return 8;
+        default:           FATAL("Unexpected stack argument store kind");
+    }
+}
+
 RT::Opcode LongFrameOpcode(RT::Opcode opcode)
 {
     switch (opcode) {
@@ -134,12 +140,13 @@ RT::Opcode LongFrameOpcode(RT::Opcode opcode)
 
 } // namespace
 
-void EmitRelocatedInstruction(
+bool EmitRelocatedInstruction(
     Emitter::Segment& output,
     const Interpretation::Code& code,
     const RuntimeInstruction& instruction,
     uint32_t frameShift,
-    uint32_t literalBase
+    uint32_t literalBase,
+    StackArgumentRelocation args
 )
 {
     auto* begin = code.bytecode + instruction.offset;
@@ -153,6 +160,16 @@ void EmitRelocatedInstruction(
         operand.imm = static_cast<uint32_t>(relocateOffset(static_cast<int32_t>(operand.imm)));
     };
     using Opcode = RT::Opcode;
+    const auto relocateArgument = [&](uint16_t& offset, uint32_t size) {
+        const bool scratch = offset < args.scratchSize;
+        const auto limit = scratch ? (args.setupBase ? args.setupSize : args.scratchSize) : args.sourceSize;
+        const auto relocated = uint64_t(offset) + (scratch ? args.setupBase : args.inlineShift);
+        if (offset + size > limit || relocated + size > UINT16_MAX + 1U) {
+            return false;
+        }
+        offset = static_cast<uint16_t>(relocated);
+        return true;
+    };
     switch (instruction.opcode) {
         case Opcode::DIRECT_CALL_2I:
         case Opcode::DIRECT_CALL_2C: {
@@ -276,8 +293,35 @@ void EmitRelocatedInstruction(
             Encode(output, op);
             break;
         }
+        case Opcode::STK_PARAM: {
+            auto op = RT::StackParam::Decode(reader);
+            if (!relocateArgument(op.dst, StackStoreBytes(op.stk))) {
+                return false;
+            }
+            Encode(output, op);
+            break;
+        }
+        case Opcode::STK_PARAM_F: {
+            auto op = RT::StackParamF::Decode(reader);
+            if (!relocateArgument(op.dst, StackStoreBytes(op.stk))) {
+                return false;
+            }
+            Encode(output, op);
+            break;
+        }
+        case Opcode::LEA_STACK_PARAM: {
+            auto op = RT::LeaStackParam::Decode(reader);
+            if (!relocateArgument(op.offset, 1)) {
+                return false;
+            }
+            Encode(output, op);
+            break;
+        }
         case Opcode::STK_PARAM_S16: {
             auto op        = RT::StackParamS16::Decode(reader);
+            if (!relocateArgument(op.dst, StackStoreBytes(op.stk))) {
+                return false;
+            }
             const auto src = relocateOffset(op.src);
             if (MathUtils::IsNBitsSigned(src, 16)) {
                 op.src = static_cast<int16_t>(src);
@@ -289,6 +333,9 @@ void EmitRelocatedInstruction(
         }
         case Opcode::STK_PARAM_S32: {
             auto op = RT::StackParamS32::Decode(reader);
+            if (!relocateArgument(op.dst, StackStoreBytes(op.stk))) {
+                return false;
+            }
             op.src  = relocateOffset(op.src);
             Encode(output, op);
             break;
@@ -305,6 +352,7 @@ void EmitRelocatedInstruction(
             }
             break;
     }
+    return true;
 }
 
 std::vector<RuntimeInstruction> DecodeRuntimeBytecode(const Interpretation::Code& code)
@@ -456,27 +504,13 @@ void ApplyBranchPatches(uint8_t* bytecode, uint32_t bytecodeSize, const std::vec
     }
 }
 
-bool IsSupportedBody(
-    const Interpretation::ExecBytecodeInfo& callee, const std::vector<RuntimeInstruction>& instructions
-)
+bool IsSupportedBody(const std::vector<RuntimeInstruction>& instructions)
 {
-    // A retained managed call can use the physical outgoing area or clobber TAIL_REG.
-    const bool canRetainManagedCalls = callee.frameSize == callee.staticFrameSize && !callee.abiInfo.hasTailReg;
-    return !instructions.empty() &&
-           (instructions.back().opcode == RT::Opcode::RET || instructions.back().opcode == RT::Opcode::THROW) &&
+    ASSERT(!instructions.empty());
+    return (instructions.back().opcode == RT::Opcode::RET || instructions.back().opcode == RT::Opcode::THROW) &&
            std::all_of(instructions.begin(), instructions.end(), [&](const auto& instruction) {
-               return IsSupportedInstruction(instruction.opcode, canRetainManagedCalls);
+               return IsSupportedInstruction(instruction.opcode);
            });
-}
-
-bool HasSupportedInlineGC(const Interpretation::ExecBytecodeInfo& callee)
-{
-    for (const auto& map : callee.gcInfo.positionalInfo) {
-        if (!map.stackArgAreas.Empty()) {
-            return false;
-        }
-    }
-    return true;
 }
 
 std::optional<RelocatedInlineBody> RelocateInlineBody(
@@ -484,7 +518,8 @@ std::optional<RelocatedInlineBody> RelocateInlineBody(
     const std::vector<RuntimeInstruction>& instructions,
     uint32_t frameShift,
     uint32_t literalBase,
-    std::vector<Interpretation::Literal>& literals
+    std::vector<Interpretation::Literal>& literals,
+    StackArgumentRelocation args
 )
 {
     ASSERT(!instructions.empty() &&
@@ -500,8 +535,8 @@ std::optional<RelocatedInlineBody> RelocateInlineBody(
         if (instruction.opcode == RT::Opcode::RET) {
             earlyReturns.push_back(static_cast<uint32_t>(begin));
             Encode(output, RT::B5i32 { .opc = RT::Opcode::JMP32, .imm32 = { .imm = 0 } });
-        } else {
-            EmitRelocatedInstruction(output, code, instruction, frameShift, literalBase);
+        } else if (!EmitRelocatedInstruction(output, code, instruction, frameShift, literalBase, args)) {
+            return std::nullopt;
         }
         const auto size = static_cast<uint32_t>(output.Pos() - begin);
         if (size != instruction.size) {
