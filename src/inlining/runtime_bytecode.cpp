@@ -472,7 +472,7 @@ bool IsSupportedBody(
 bool HasSupportedInlineGC(const Interpretation::ExecBytecodeInfo& callee)
 {
     for (const auto& map : callee.gcInfo.positionalInfo) {
-        if (!map.stackArgAreas[0].refSlots.Empty() || !map.stackArgAreas[0].recSlots.Empty()) {
+        if (!map.stackArgAreas.Empty()) {
             return false;
         }
     }

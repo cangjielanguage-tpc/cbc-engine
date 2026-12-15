@@ -347,8 +347,8 @@ GCPositionalInfo BuildInlineGCPoint(
         map.inlineRefOffsets.PushBack(offset + callerByteShift);
     }
 
-    // The caller's outgoing arguments are the callee's incoming arguments.
-    // Their ABI slot indices are still relative to the physical frame bottom.
+    // Keep all caller areas live across the inline body. Expanding the static
+    // frame leaves their offsets from the physical frame bottom unchanged.
     map.stackArgAreas = callerRoots.stackArgAreas;
 
     // Both logical frames are live here and their roots are now expressed in the same frame.
@@ -417,9 +417,7 @@ bool AppendInlineStatePoints(
     const auto callerMap   = std::find_if(callerMaps.begin(), callerMaps.end(), [callEnd](const auto& map) {
         return map.rewrittenPos == callEnd;
     });
-    if (callerMap == callerMaps.end() ||
-        (!callee.abiInfo.hasTailReg &&
-         (!callerMap->stackArgAreas[0].refSlots.Empty() || !callerMap->stackArgAreas[0].recSlots.Empty()))) {
+    if (callerMap == callerMaps.end() || (!callee.abiInfo.hasTailReg && !callerMap->stackArgAreas.Empty())) {
         return false;
     }
 

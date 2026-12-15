@@ -69,7 +69,7 @@ struct GCPositionalInfo {
         return mask;
     }
     Utils::Vector<uint32_t> untypedRefSlots;
-    Utils::Vector<StackArgArea> stackArgAreas { StackArgArea {} };
+    Utils::Vector<StackArgArea> stackArgAreas; // Areas with live REF or REC slots.
     Utils::Vector<uint32_t> inlineRefOffsets; // Byte offsets from the static bottom.
 };
 
