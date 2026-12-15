@@ -303,19 +303,23 @@ FUNC_START engine_call_n2i
   mov   rdi, [rbp - 0x50]
   call  perform_2i_call
 
-  // Keep the result across runtime calls and restore the caller's TR.
+  // Keep the result across next runtime calls.
   mov   rax, [ECTYPE_REG + ECTYPE_IREGS_OFFSET + ECTYPE_REG_SIZE]
   mov   [rbp - 0x70], rax
   mov   rax, [ECTYPE_REG + ECTYPE_FREGS_OFFSET]
   mov   [rbp - 0x78], rax
+
+  mov   edi, 1
+  call  [rip + engine_set_stack_grow]
+
+.Ln2i_restore_context:
   mov   rax, [rbp - 0x80]
   mov   [ECTYPE_REG + TAIL_REG_OFFS], rax
   mov   rdi, [rbp - N2I_SAVED_FA_OFFSET]
   mov   rsi, [rbp - N2I_SAVED_PC_OFFSET]
   mov   rdx, [rbp - 0x08]
   call  [rip + engine_set_published_unwind_context]
-  mov   edi, 1
-  call  [rip + engine_set_stack_grow]
+
   cmp   QWORD PTR [rbp - 0x20], 0
   je    .Ln2i_restore_regs
   xor   edi, edi
@@ -332,6 +336,14 @@ FUNC_START engine_call_n2i
   mov   rsp, rbp
   pop   rbp
   ret
+
+.Lhandle_n2i_exception:
+  // The runtime thrower removes the N2I stack-growth restriction.
+  // Keep the runtime throw call inside the N2I range so EH stops at this boundary.
+  call  [rip + engine_throw_out_of_interpreter]
+  mov   QWORD PTR [rbp - 0x70], 0 // result is unspecified on exceptional return
+  mov   QWORD PTR [rbp - 0x78], 0
+  jmp   .Ln2i_restore_context
 FUNC_END engine_call_n2i
 engine_n2i_call_pc_end:
 
@@ -1089,6 +1101,15 @@ engine_soe_landing_pad:
   pop rbp
   pop rsi // ret addr
 
+.Lcheck_n2i_exception_boundary:
+  lea   rax, [rip + engine_n2i_call_pc_start]
+  cmp   rsi, rax
+  jb    .Lcheck_c2i_exception_boundary
+  lea   rax, [rip + engine_n2i_call_pc_end]
+  cmp   rsi, rax
+  jb    .Lhandle_n2i_exception
+
+.Lcheck_c2i_exception_boundary:
   // Check if next method is C2I adapter
   lea   rax, [rip + engine_c2i_call_pc_start]
   cmp   rsi, rax

@@ -182,13 +182,10 @@ typedef struct CbcFunction {
 /// enough storage for the register sections and all stack arguments.
 typedef void* ArgsBuffer;
 
-/// Invoke an interpreted function on the current registered Cangjie thread (x86-64).
-/// The buffer contains integer register slots, float register slots, then stack slots.
-/// Counts specify register slots only (at most six integer and eight float slots).
-/// Float slots contain raw bits; Float32 uses the low 32 bits. TR addresses the stack slots.
-/// The buffer stays valid until return. Exceptions crossing the native boundary are unsupported.
-/// Returns IR1 in rax and FR0 in xmm0. Float-returning wrappers use a matching
-/// float/double-returning function pointer to this assembly entry.
+/// Invoke a dynamic interpreted handle on an initialized, registered Cangjie thread.
+/// Register counts: up to 6 integers on x86-64, 8 on AArch64 (9 with IR9 sret), and 8 floats.
+/// Returns IR1 and FR0; float results require a float/double-returning function pointer.
+/// Escaping exceptions return to native code with an unspecified result, then rethrow at I2N.
 CBC_EXPORT int64_t
 engine_call_n2i(struct FunctionHandle* fuh, ArgsBuffer buffer, size_t iregArgsCount, size_t fregArgsCount);
 
