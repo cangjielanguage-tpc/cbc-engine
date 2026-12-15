@@ -2131,15 +2131,19 @@ static Utils::Vector<Interpretation::GCPositionalInfo> CalculatePositionalGCInfo
 
         posInfo.PushBack({ .rewrittenPos    = (uint32_t)rewrittenPos,
                            .levels          = { { .regMask = info.regMask } },
-                           .untypedRefSlots = info.refSlotNums,
-                           .stackArgAreas   = { { .refSlots = point.paramRefSlots, .recSlots = point.paramRecSlots } } });
+                           .untypedRefSlots = info.refSlotNums });
 
-        posInfo.Back().levels[0].mutPairs.Reserve(info.mutPairs.Size());
+        auto& map = posInfo.Back();
+        if (!point.paramRefSlots.Empty() || !point.paramRecSlots.Empty()) {
+            map.stackArgAreas.PushBack({ .refSlots = point.paramRefSlots, .recSlots = point.paramRecSlots });
+        }
+
+        map.levels[0].mutPairs.Reserve(info.mutPairs.Size());
         for (const auto& pair : info.mutPairs) {
             auto mutRes = std::pair(
                 Interpretation::Resource { .idx = pair.first }, Interpretation::Resource { .idx = pair.second }
             );
-            posInfo.Back().levels[0].mutPairs.PushBack(mutRes);
+            map.levels[0].mutPairs.PushBack(mutRes);
         }
     }
 

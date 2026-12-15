@@ -107,8 +107,13 @@ Stream::Output& operator<<(Stream::Output& out, const ExecBytecodeInfo& bc)
     for (const auto& entry : bc.gcInfo.positionalInfo) {
         out4 << "rtPos: " << entry.rewrittenPos << ", regMask: " << entry.LiveRegisterMask() << ", ";
         Std::Vector::Print(out4, entry.untypedRefSlots);
-        Std::Vector::Print(out4, entry.stackArgAreas[0].refSlots);
-        Std::Vector::Print(out4, entry.stackArgAreas[0].recSlots);
+        Std::Vector::Print(out4, entry.stackArgAreas, [](Stream::Output& out, const StackArgArea& area) {
+            out << "{baseOffset: " << area.baseOffset << ", refSlots: ";
+            Std::Vector::Print(out, area.refSlots);
+            out << ", recSlots: ";
+            Std::Vector::Print(out, area.recSlots);
+            out << "}";
+        });
         Utils::Vector<std::pair<Resource, Resource>> pairs;
         for (const auto& level : entry.levels) {
             for (const auto& pair : level.mutPairs) {
