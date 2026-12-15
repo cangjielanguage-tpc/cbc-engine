@@ -5,21 +5,49 @@
 #include "interpreter/function_handle.h"
 #include "utils/ostream.h"
 
+#include <algorithm>
+
 namespace Cbc {
+
+bool WouldInlineRecursively(
+    const Interpretation::ExecBytecodeInfo& caller, uint32_t callPos, const Interpretation::ExecBytecodeInfo& callee
+)
+{
+    const auto hasInlined = [&](const auto* function) {
+        return std::any_of(
+            callee.inlineTraceFrames.begin(), callee.inlineTraceFrames.end(),
+            [function](const auto& frame) { return frame.function == function; });
+    };
+    // Trace lookup takes a cursor after an instruction, not its start.
+    auto owner = caller.FindInlineTraceFrame(callPos + RT::B3xi12::SIZE);
+    // Allow one direct self-call in the physical body. Copying an already
+    // expanded version would import another copy of the caller as well.
+    if (hasInlined(caller.ownerFuh) || (owner && callee.ownerFuh == caller.ownerFuh)) {
+        return true;
+    }
+    while (owner) {
+        const auto& frame = caller.inlineTraceFrames[*owner];
+        if (callee.ownerFuh == frame.function || hasInlined(frame.function)) {
+            return true;
+        }
+        owner = frame.parent;
+    }
+    return false;
+}
 
 InlineRejectionReason CheckInlineEligibility(
     Engine::Session& session,
-    Interpretation::DynamicFunctionHandle* callerFuh,
+    const Interpretation::ExecBytecodeInfo& caller,
+    uint32_t callPos,
     Interpretation::DynamicFunctionHandle* calleeFuh,
     Interpretation::ExecBytecodeInfo* expectedCalleeBytecode
 )
 {
-    if (callerFuh == calleeFuh) {
-        return InlineRejectionReason::RECURSION;
-    }
-
     if (expectedCalleeBytecode == nullptr) {
         return InlineRejectionReason::MISSING_BYTECODE;
+    }
+    if (WouldInlineRecursively(caller, callPos, *expectedCalleeBytecode)) {
+        return InlineRejectionReason::RECURSION;
     }
 
     const auto definition = Decode::Read(session, calleeFuh->methodDef);
