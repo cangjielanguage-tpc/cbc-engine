@@ -43,7 +43,11 @@ void InterpretationEnd(DynamicFunctionHandle* handle, Ectype* ectype);
 
 Thunk InterpretationLoop(
     Ectype* ectype, Frame frame, RTSupport::ThreadHandle handle, LiteralTable* literals, Decoder::ByteReader& reader0,
+#ifdef CBC_ENGINE_ENABLE_INLINER
     uintptr_t frameBot, FunctionHandle* function = nullptr
+#else
+    uintptr_t frameBot
+#endif
 );
 
 } // namespace Interpretation

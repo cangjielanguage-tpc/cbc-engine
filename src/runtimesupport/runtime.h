@@ -129,7 +129,9 @@ struct Execution {
 };
 
 struct MetaInfo {
+#ifdef CBC_ENGINE_ENABLE_INLINER
     static bool IsClass(TypeInfo ti);
+#endif
     static const char* GetName(TypeInfo ti);
     static uint32_t GetTypeSize(TypeInfo ti);
     static uint32_t GetAlignedSize(TypeInfo ti);

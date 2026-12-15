@@ -9,7 +9,9 @@
 #include "interpreter/implicit_exceptions.h"
 #include "interpreter/loggers.h"
 #include "interpreter/platform_traits.h"
+#ifdef CBC_ENGINE_ENABLE_INLINER
 #include "profiler/fiber_profile.h"
+#endif
 #include "runtimesupport/adapters.h"
 #include "runtimesupport/runtime.h"
 #include "utils/assertion.h"
@@ -133,8 +135,12 @@ Interpretation::Thunk engine_interpretation_loop(
     RTSupport::ThreadHandle handle,
     LiteralTable* literals,
     Decoder::ByteReader& reader0,
+#ifdef CBC_ENGINE_ENABLE_INLINER
     uintptr_t frameBot,
     FunctionHandle* fuh
+#else
+    uintptr_t frameBot
+#endif
 )
 {
 #define NEXT goto* MAIN_TABLE[reader.PeekOpcode()]
@@ -1241,10 +1247,16 @@ LABEL(BFXZ) {
     NEXT;
 }
 LABEL(DIRECT_CALL_2I) {
+#ifdef CBC_ENGINE_ENABLE_INLINER
     auto* callSite = reader.Cursor();
     auto args = B3xi12::Decode(reader);
     uint16_t imm = args.xi12.imm12;
     auto newFuh = reinterpret_cast<FunctionHandle*>(literals->at(imm).uintptr);
+#else
+    auto args = B3xi12::Decode(reader);
+    uint16_t imm = args.xi12.imm12;
+    auto fuh     = reinterpret_cast<FunctionHandle*>(literals->at(imm).uintptr);
+#endif
     // For proper support of fibers, the following call MUST drop the current frame.
     // This can not be guaranteed by C++ compiler consistently, because TCO
     // is not guaranteed and `mustcall` attribute is not supported
@@ -1253,6 +1265,7 @@ LABEL(DIRECT_CALL_2I) {
     // Instead, the following call will drop the current frame manually
     // (outside of unit-test framework).
 
+#ifdef CBC_ENGINE_ENABLE_INLINER
     if (ectype->profile) {
         ectype->profile->RecordCall(
             reinterpret_cast<uintptr_t>(fuh), reinterpret_cast<uintptr_t>(callSite)
@@ -1262,6 +1275,11 @@ LABEL(DIRECT_CALL_2I) {
     reader0 = reader; // save current pc
 
     return { ThunkOp::I2ICall, reinterpret_cast<void*>(newFuh) };
+#else
+    reader0 = reader; // save current pc
+
+    return { ThunkOp::I2ICall, reinterpret_cast<void*>(fuh) };
+#endif
 }
 LABEL(DIRECT_CALL_2C) {
     auto args = B3xi12::Decode(reader);
@@ -1586,11 +1604,13 @@ LABEL(ATOMIC_STORE) {
     NEXT;
 }
 
+#ifdef CBC_ENGINE_ENABLE_INLINER
 LABEL(ZERO_FRAME) {
     auto args = RT::FrameRange::Decode(reader);
     std::memset(reinterpret_cast<void*>(frame.start + args.offset), 0, args.size);
     NEXT;
 }
+#endif
 #undef NEXT
 #undef NEXT_COND
 #undef LABEL
@@ -1618,11 +1638,18 @@ Thunk Interpretation::InterpretationLoop(
     RTSupport::ThreadHandle handle,
     LiteralTable* literals,
     Decoder::ByteReader& reader0,
+#ifdef CBC_ENGINE_ENABLE_INLINER
     uintptr_t frameBot,
     FunctionHandle* function
 )
 {
     return engine_interpretation_loop(ectype, frame, handle, literals, reader0, frameBot, function);
+#else
+    uintptr_t frameBot
+)
+{
+    return engine_interpretation_loop(ectype, frame, handle, literals, reader0, frameBot);
+#endif
 }
 
 void Interpretation::InterpretationStart(DynamicFunctionHandle* handle, Ectype* ectype)

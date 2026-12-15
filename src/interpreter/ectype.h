@@ -8,11 +8,13 @@
 #include "utils/logger.h"
 #include <cstddef>
 #include <cstdint>
+#ifdef CBC_ENGINE_ENABLE_INLINER
 #include <memory>
 
 namespace Cbc::Profiler {
 struct FiberProfile;
 }
+#endif
 
 #define MAGIC_WORD 0xCBC0C0DE
 
@@ -126,7 +128,9 @@ public:
 
     int64_t funcCtr { 0 };
     uint32_t magic = MAGIC_WORD;
+#ifdef CBC_ENGINE_ENABLE_INLINER
     std::shared_ptr<Cbc::Profiler::FiberProfile> profile;
+#endif
 };
 
 class EctypeInvariants {

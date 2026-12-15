@@ -3,7 +3,9 @@
 #include "emitter/emitter.h"
 
 #include <algorithm>
+#ifdef CBC_ENGINE_ENABLE_INLINER
 #include <limits>
+#endif
 
 namespace Cbc {
 
@@ -62,6 +64,7 @@ std::optional<Offset> InstructionOffsetsIndex::FindMappedOffset(InstructionType 
     return resultVec[std::distance(searchVec.begin(), it)];
 }
 
+#ifdef CBC_ENGINE_ENABLE_INLINER
 std::optional<Offset> InstructionOffsetsIndex::FindContainingCbcOffset(Offset rtOffset) const
 {
     auto it = std::upper_bound(rtOffsets.begin(), rtOffsets.end(), rtOffset);
@@ -115,6 +118,7 @@ InstructionOffsetsIndex InstructionOffsetsIndex::RelocateRewrittenOffsets(
     return relocated;
 }
 
+#endif
 bool InstructionOffsetsIndex::OffsetsAreInAscendingOrder(Utils::Vector<Offset> const& offsets)
 {
     return std::is_sorted(offsets.begin(), offsets.end());

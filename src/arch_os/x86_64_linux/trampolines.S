@@ -436,8 +436,10 @@ FUNC_START perform_2i_call
 // +------------------------------------+ <-- FP
 // | FuH (rdi)                          |
 // +------------------------------------+
+#ifdef CBC_ENGINE_ENABLE_INLINER
 // | Pinned ExecBytecodeInfo            |
 // +------------------------------------+
+#endif
 // | ECTYPE_REG                         |
 // +------------------------------------+
 // | LITERALS_REG                       |
@@ -454,12 +456,20 @@ FUNC_START perform_2i_call
 // +------------------------------------+ <-- SP
   push  rbp
   mov   rbp, rsp
+#ifdef CBC_ENGINE_ENABLE_INLINER
   push  rdi          // rbp - 0x08: FunctionHandle for frame scanning
   push  rdi          // rbp - 0x10: reserved for pinned ExecBytecodeInfo
   push  ECTYPE_REG   // rbp - 0x18
   push  LITERALS_REG // rbp - 0x20
   push  EXTRA_REG    // rbp - 0x28
   push  rdi          // rbp - 0x30: check sum
+#else
+  push  rdi          // rbp - 0x8 : FunctionHandle for frame scanning
+  push  ECTYPE_REG   // rbp - 0x10
+  push  LITERALS_REG // rbp - 0x18
+  push  EXTRA_REG    // rbp - 0x20
+  push  rdi          // rbp - 0x28 : check sum
+#endif
 
   // reserve slots and align stack
   sub   rsp, LOCAL_SLOTS_OFFSET - CHECK_SUM_OFFSET
@@ -489,7 +499,9 @@ FUNC_START perform_2i_call
   mov   rax, [rax + FUNCTION_HANDLE_BYTECODE_OFFSET]
 
 .Lhave_bytecode:
+#ifdef CBC_ENGINE_ENABLE_INLINER
   mov   [rbp - PINNED_BYTECODE_SLOT_OFFSET], rax
+#endif
 
   mov   LITERALS_REG, [rax + EXEC_BYTECODE_INFO_LITERALS_OFFSET]
   mov   rsi, [rax + EXEC_BYTECODE_INFO_BYTECODE_OFFSET]
@@ -511,7 +523,12 @@ FUNC_START perform_2i_call
 #endif
 
 .Lcontinue_after_stack_expand: // just repeat stack overflow check again after stack expansion
+#ifdef CBC_ENGINE_ENABLE_INLINER
   mov   rax, [rbp - PINNED_BYTECODE_SLOT_OFFSET]
+#else
+  mov   rax, [rbp - FUH_SLOT_OFFSET] // load Function Handle
+  mov   rax, [rax + FUNCTION_HANDLE_BYTECODE_OFFSET]
+#endif
 
   // current rsp is 16-byte aligned
   mov   r8d, [rax + EXEC_BYTECODE_INFO_FRAME_SIZE_OFFSET]
@@ -547,11 +564,15 @@ FUNC_START perform_2i_call
   lea   r8, [rbp - READER_SLOT_OFFSET]
   mov   r9, rsp
 
+#ifdef CBC_ENGINE_ENABLE_INLINER
   sub   rsp, 16
   mov   rax, [rbp - FUH_SLOT_OFFSET]
   mov   [rsp], rax
   call  engine_interpretation_loop
   add   rsp, 16
+#else
+  call  engine_interpretation_loop
+#endif
 
   // Thunk is returned on rax: op (low byte), rdx: arg.
   // If usual return is needed, interpretation_loop returns op == None (0).
@@ -572,7 +593,12 @@ FUNC_START perform_2i_call
   call  engine_log_int_end
 #endif
 
+#ifdef CBC_ENGINE_ENABLE_INLINER
   mov   rax, [rbp - PINNED_BYTECODE_SLOT_OFFSET]
+#else
+  mov   rax, [rbp - FUH_SLOT_OFFSET]
+  mov   rax, [rax + FUNCTION_HANDLE_BYTECODE_OFFSET]
+#endif
 
   mov   edx, [rax + EXEC_BYTECODE_INFO_FRAME_SIZE_OFFSET]
   mov   r8d, edx
@@ -896,7 +922,9 @@ engine_soe_landing_pad:
 
   mov   rdi, QWORD PTR [rbp - FUH_SLOT_OFFSET]
   lea   rsi, QWORD PTR [rbp - READER_SLOT_OFFSET] // reader
+#ifdef CBC_ENGINE_ENABLE_INLINER
   mov   rdx, QWORD PTR [rbp - PINNED_BYTECODE_SLOT_OFFSET]
+#endif
   call  engine_get_exception_handler
 
   lea   rcx, [rip + .Lexception_handlers]
@@ -915,7 +943,12 @@ engine_soe_landing_pad:
 
 .Lunwind_top_frame:
   // Restore spilled non-volatile regs before clearing the frame
+#ifdef CBC_ENGINE_ENABLE_INLINER
   mov   rax, QWORD PTR [rbp - PINNED_BYTECODE_SLOT_OFFSET]
+#else
+  mov   rax, QWORD PTR [rbp - FUH_SLOT_OFFSET]
+  mov   rax, [rax + FUNCTION_HANDLE_BYTECODE_OFFSET]
+#endif
   mov   edx, [rax + EXEC_BYTECODE_INFO_FRAME_SIZE_OFFSET]
   add   rdx, rsp // start of saved regs area
 

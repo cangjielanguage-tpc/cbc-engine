@@ -6,7 +6,9 @@
 #include "cjnative.h"
 #include "engine/statics_manager.h"
 #include "interpreter/ectype.h"
+#ifdef CBC_ENGINE_ENABLE_INLINER
 #include "interpreter/frame.h"
+#endif
 #include "interpreter/function_handle.h"
 #include "runtimesupport/runtime.h"
 #include "utils/logger.h"
@@ -82,7 +84,11 @@ void VisitGCFrameRoots(
 
     auto fuh    = *reinterpret_cast<DynamicFunctionHandle**>((uint8_t*)frame_desc.fp - FUH_SLOT_OFFSET);
     auto reader = reinterpret_cast<Decoder::ByteReader*>((uint8_t*)frame_desc.fp - READER_SLOT_OFFSET);
+#ifdef CBC_ENGINE_ENABLE_INLINER
     auto bc     = NOTNULL(GetPinnedBytecode(frame_desc.fp));
+#else
+    auto bc     = NOTNULL(fuh->bytecode.load());
+#endif
 
     uint32_t curPos = reinterpret_cast<uintptr_t>(reader->Cursor()) - reinterpret_cast<uintptr_t>(bc->code.bytecode);
 
@@ -127,6 +133,7 @@ void VisitGCFrameRoots(
     if (derivedPtrVisitorOpt.has_value()) {
         // Heap adjusting is in process
         auto derivedPtrVisitor = *derivedPtrVisitorOpt;
+#ifdef CBC_ENGINE_ENABLE_INLINER
         const auto visitPairs = [&](size_t index, RegistersTable* regTable) {
             const auto& level = positionalInfo->levels[index];
             for (auto& pair : level.mutPairs) {
@@ -142,6 +149,18 @@ void VisitGCFrameRoots(
         };
         VisitLogicalRegisterLevels(bc->inlineInfo, curPos, positionalInfo->levels.Size(), slotsStartAddr,
                                    *regsLocationTable, visitPairs);
+#else
+        for (auto& pair : positionalInfo->mutPairs) {
+            auto basePh    = GetResourceLocation(pair.first, stackBottomWithoutParams, regsLocationTable);
+            auto derivedPh = GetResourceLocation(pair.second, stackBottomWithoutParams, regsLocationTable);
+
+            auto baseRef = Value::Reference { .value = *basePh };
+            auto locKind = RTSupport::Execution::GetStructLocationKind(baseRef, *derivedPh);
+            if (locKind == RTSupport::HEAP) {
+                VisitMutPair(derivedPtrVisitor, basePh, derivedPh); // Adjust derived pointer
+            }
+        }
+#endif
     }
 
     for (auto& refSlotNum : NOTNULL(positionalInfo)->untypedRefSlots) {
@@ -150,6 +169,7 @@ void VisitGCFrameRoots(
         VisitRoot(rootVisitor, refLocation);
     }
 
+#ifdef CBC_ENGINE_ENABLE_INLINER
     for (const auto& argArea : positionalInfo->stackArgAreas) {
         for (auto paramSlot : argArea.refSlots) {
             auto refLocation = reinterpret_cast<Placeholder>(stackBottom + argArea.baseOffset + STACK_SLOT_SIZE * paramSlot);
@@ -186,6 +206,28 @@ void VisitGCFrameRoots(
 
     // Physical saves override inline saves where both describe the same register.
     // Without a physical save, the outermost inline save can hold the caller's value.
+#else
+    for (auto& paramSlot : NOTNULL(positionalInfo)->paramRefSlots) {
+        auto refLocation = reinterpret_cast<Placeholder>(stackBottom + STACK_SLOT_SIZE * paramSlot);
+        LOG_TRACE(RTSupport::Log::gc, [&](Output& out) { out << paramSlot << " (param ref): "; });
+        VisitRoot(rootVisitor, refLocation);
+    }
+
+    for (auto refOffset : bc->gcInfo.refOffsets) {
+        auto refLocation = reinterpret_cast<Placeholder>(stackBottomWithoutParams + refOffset);
+        LOG_TRACE(RTSupport::Log::gc, "found reference at {}", Hex(refLocation));
+        VisitRoot(rootVisitor, refLocation);
+    }
+
+    auto aliveRegsMap = std::bitset<ECTYPE_IREGS_COUNT>(NOTNULL(positionalInfo)->regMask);
+    {
+        LOG_TRACE(RTSupport::Log::gc, "visit alive regs, alive regs: {}", aliveRegsMap.to_string().c_str());
+
+        auto visitReg = [&](Placeholder ph) { VisitRoot(rootVisitor, ph); };
+        regsLocationTable->VisitAliveRegs(aliveRegsMap, visitReg);
+    }
+
+#endif
     auto savedRegsMap = bc->savedIRegs;
     {
         LOG_TRACE(RTSupport::Log::gc, [&](Output& out) {

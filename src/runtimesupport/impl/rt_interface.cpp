@@ -1,4 +1,6 @@
+#ifdef CBC_ENGINE_ENABLE_INLINER
 #include "profiler/profiler.h"
+#endif
 #include "rt_interface.h"
 
 #include "entrypoint.h"
@@ -21,9 +23,13 @@ void FiberDestroy(DYN_CJThreadSpecificData* data)
     }
 
     LOG_INFO(RTSupport::Log::rt, "fiber destroy, fsd: {}, ectype: {}", Stream::Hex(data), Stream::Hex(*data));
+#ifdef CBC_ENGINE_ENABLE_INLINER
     auto* ectype = static_cast<Interpretation::Ectype*>(*data)->Checked();
     Cbc::Profiler::DestroyFiberProfile(ectype->profile);
     delete ectype;
+#else
+    delete static_cast<Interpretation::Ectype*>(*data)->Checked();
+#endif
 }
 
 void IterateFramesWithState(

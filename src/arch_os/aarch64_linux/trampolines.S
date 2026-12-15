@@ -429,8 +429,10 @@ FUNC_START perform_2i_call
 // +------------------------------------+>\ <-- FP
 // | FuH (x0)                           |  \
 // +------------------------------------+  |
+#ifdef CBC_ENGINE_ENABLE_INLINER
 // | Pinned ExecBytecodeInfo            |  |
 // +------------------------------------+  |
+#endif
 // | ECTYPE_REG                         |  |
 // +------------------------------------+  |
 // | LITERALS_REG                       |  |
@@ -450,6 +452,7 @@ FUNC_START perform_2i_call
   mov   x29, sp
   .cfi_def_cfa_register 29
   // fp-0x8: FunctionHandle for frame scanning,
+#ifdef CBC_ENGINE_ENABLE_INLINER
   // fp-0x10: Pinned ExecBytecodeInfo
   // fp-0x18: Ectype
   // fp-0x20: Literals
@@ -458,6 +461,14 @@ FUNC_START perform_2i_call
   sub   sp, sp, LOCAL_SLOTS_OFFSET
   str   x0,                       [x29, #-FUH_SLOT_OFFSET]
   str   ECTYPE_REG,               [x29, #-ECTYPE_REG_SAVED_SLOT_OFFSET]
+#else
+  // fp-0x10: Ectype
+  // fp-0x18: Literals
+  // fp-0x20: Extra saved reg
+  // fp-0x28: Check sum (needed for debugging) TODO: support it for aarch64
+  sub   sp, sp, LOCAL_SLOTS_OFFSET
+  stp   ECTYPE_REG, x0,           [x29, #-ECTYPE_REG_SAVED_SLOT_OFFSET]
+#endif
   stp   EXTRA_REG,  LITERALS_REG, [x29, #-EXTRA_SAVED_REG_OFFSET]
   // FIXME: perform stack check here!
 
@@ -472,8 +483,12 @@ FUNC_START perform_2i_call
   // Instead, we will return Thunk { function, arg } from C++ code to decide
   // how to continue execution further.
 
+#ifdef CBC_ENGINE_ENABLE_INLINER
   add   x9, x0, #FUNCTION_HANDLE_BYTECODE_OFFSET
   ldar  x9, [x9]
+#else
+  ldr   x9, [x0, #FUNCTION_HANDLE_BYTECODE_OFFSET]
+#endif
   cbnz  x9, .Lhave_bytecode
 
   // function handle is already on x0
@@ -485,7 +500,9 @@ FUNC_START perform_2i_call
   ldr   x9, [x0, #FUNCTION_HANDLE_BYTECODE_OFFSET]
 
 CFI_LABEL .Lhave_bytecode
+#ifdef CBC_ENGINE_ENABLE_INLINER
   str   x9, [x29, #-PINNED_BYTECODE_SLOT_OFFSET]
+#endif
 
   ldr   LITERALS_REG, [x9, #EXEC_BYTECODE_INFO_LITERALS_OFFSET]
   ldr   x1, [x9, #EXEC_BYTECODE_INFO_BYTECODE_OFFSET]
@@ -505,7 +522,12 @@ CFI_LABEL .Lhave_bytecode
   mov   x1, ECTYPE_REG
   bl    engine_log_int_start
 
+#ifdef CBC_ENGINE_ENABLE_INLINER
   ldr   x9, [x29, #-PINNED_BYTECODE_SLOT_OFFSET]
+#else
+  ldr   x9, [x29, #-FUH_SLOT_OFFSET]
+  ldr   x9, [x9, #FUNCTION_HANDLE_BYTECODE_OFFSET]
+#endif
 #endif
 
 CFI_LABEL .Lcontinue_after_stack_expand
@@ -542,7 +564,9 @@ CFI_LABEL .Lrestart_interpretation
   mov   x3, LITERALS_REG
   sub   x4, x29, #READER_SLOT_OFFSET
   mov   x5, sp
+#ifdef CBC_ENGINE_ENABLE_INLINER
   ldr   x6, [x29, #-FUH_SLOT_OFFSET]
+#endif
 
   bl    engine_interpretation_loop
 
@@ -595,7 +619,12 @@ CFI_LABEL engine_after_stack_grow
   add   sp, sp, #STACK_OVERFLOW_REGDUMP_SIZE
 
   // Restore ExecBytecodeInfo
+#ifdef CBC_ENGINE_ENABLE_INLINER
   ldr   x9, [x29, #-PINNED_BYTECODE_SLOT_OFFSET]
+#else
+  ldr   x9, [x29, #-FUH_SLOT_OFFSET]
+  ldr   x9, [x9, #FUNCTION_HANDLE_BYTECODE_OFFSET]
+#endif
 
   b     .Lcontinue_after_stack_expand
 
@@ -834,7 +863,12 @@ CFI_LABEL .Lend_interpretation
   bl    engine_log_int_end
 #endif
 
+#ifdef CBC_ENGINE_ENABLE_INLINER
   ldr   x9, [x29, #-PINNED_BYTECODE_SLOT_OFFSET]
+#else
+  ldr   x9, [x29, #-FUH_SLOT_OFFSET] // load Function Handle
+  ldr   x9, [x9, #FUNCTION_HANDLE_BYTECODE_OFFSET]
+#endif
 
   ldr   w1, [x9, #EXEC_BYTECODE_INFO_FRAME_SIZE_OFFSET]
   mov   x2, sp
@@ -910,7 +944,9 @@ engine_soe_landing_pad:
 
   ldr   x0, [x29, #-FUH_SLOT_OFFSET]
   sub   x1, x29, #READER_SLOT_OFFSET // reader
+#ifdef CBC_ENGINE_ENABLE_INLINER
   ldr   x2, [x29, #-PINNED_BYTECODE_SLOT_OFFSET]
+#endif
   bl    engine_get_exception_handler
 
   mov   x12, EXTRA_REG // use x12 (volatile) as temporary exception holder
@@ -931,7 +967,12 @@ engine_soe_landing_pad:
 
 .Lunwind_top_frame:
   // Restore spilled non-volatile regs before clearing the frame
+#ifdef CBC_ENGINE_ENABLE_INLINER
   ldr   x9, [x29, #-PINNED_BYTECODE_SLOT_OFFSET]
+#else
+  ldr   x9, [x29, #-FUH_SLOT_OFFSET]
+  ldr   x9, [x9, #FUNCTION_HANDLE_BYTECODE_OFFSET]
+#endif
   ldr   w1, [x9, #EXEC_BYTECODE_INFO_FRAME_SIZE_OFFSET]
   mov   x2, sp
   add   x1, x1, x2            // start of saved regs area

@@ -241,6 +241,12 @@ using CheckedCastOp = CastCode<CheckedCasts>;
 } // namespace Cbc
 
 // X parameters: opcode, encoding format, string format
+#ifdef CBC_ENGINE_ENABLE_INLINER
+#define CBC_RT_INLINE_OPCODES(X) X(ZERO_FRAME, FrameRange, "zero.frame $0I32 $1U32")
+#else
+#define CBC_RT_INLINE_OPCODES(X)
+#endif
+
 #define CBC_RT_OPCODES(X)                                                                                              \
     X(HALT, B1, "halt")                                                                                                \
     X(RET, B1, "ret")                                                                                                  \
@@ -464,8 +470,8 @@ using CheckedCastOp = CastCode<CheckedCasts>;
     X(STORE_FRAME_IMM_4, StoreFrameImm, "st.frame.imm.4 $0stk $1U32 $2U32")                                            \
     X(STORE_FRAME_IMM_8, StoreFrameImm, "st.frame.imm.8 $0stk $1U64 $2U32")                                            \
     X(TYPESIZE, B2rr, "size.g $0ir $1ir")                                                                             \
-    X(TYPEALIGN, B2rr, "align.g $0ir $1ir")                                                                         \
-    X(ZERO_FRAME, FrameRange, "zero.frame $0I32 $1U32")
+    X(TYPEALIGN, B2rr, "align.g $0ir $1ir")                                                                             \
+    CBC_RT_INLINE_OPCODES(X)
 
 namespace Cbc {
 namespace RT {
@@ -1367,6 +1373,7 @@ struct LeaStackParam {
     }
 };
 
+#ifdef CBC_ENGINE_ENABLE_INLINER
 struct FrameRange {
     Opcode opc;
     int32_t offset;
@@ -1380,6 +1387,7 @@ struct FrameRange {
         return { opc, offset, size };
     }
 };
+#endif
 
 } // namespace RT
 } // namespace Cbc

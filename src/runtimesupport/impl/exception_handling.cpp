@@ -2,22 +2,37 @@
 
 #include <algorithm>
 #include <cstring>
+#include <optional>
 
 #include "engine/image/reader.h"
 #include "engine/terms.h"
+#ifdef CBC_ENGINE_ENABLE_INLINER
 #include "interpreter/frame.h"
+#else
+#include "interpreter/ectype.h"
+#endif
 #include "interpreter/function_handle.h"
 
 namespace EHSupport {
 
+#ifdef CBC_ENGINE_ENABLE_INLINER
 uint64_t engine_get_exception_handler(
     Interpretation::DynamicFunctionHandle* handle,
     Decoder::ByteReader& reader,
     Interpretation::ExecBytecodeInfo* bytecode
 )
+#else
+uint64_t engine_get_exception_handler(Interpretation::DynamicFunctionHandle* handle, Decoder::ByteReader& reader)
+#endif
 {
     Engine::Session session(Engine::GetEngineInstance());
+#ifdef CBC_ENGINE_ENABLE_INLINER
     const auto& offsetsIndex = bytecode->offsetsIndex;
+#else
+    auto bytecode     = handle->bytecode.load();
+    auto offsetsIndex = bytecode->offsetsIndex;
+#endif
+
     auto methodDef = Decode::Read(session, handle->methodDef);
     if (!methodDef.MethodCode().has_value()) {
         return EXC_HANDLER_FOUND;
@@ -30,12 +45,14 @@ uint64_t engine_get_exception_handler(
     const auto bcPos = reader.Cursor() - bcStart;
     ASSERT(bcPos > 0);
 
+#ifdef CBC_ENGINE_ENABLE_INLINER
     // The pinned bytecode owns both the cursor and the inline body ranges.
     if (bytecode->FindInlineTraceFrame(bcPos)) {
         FATAL("exception is unsupport with inline");
     }
 
-    const auto throwPos = bcPos - 1;
+#endif
+    const auto exPos = bcPos - 1;
     auto methodCode = Decode::Read(session, methodDef.MethodCode().value());
     auto regions    = Decode::GetExceptionRegions(session, methodCode);
     auto it         = std::find_if(regions.begin(), regions.end(), [&](const Image::ExceptionRegion& region) {
@@ -47,7 +64,7 @@ uint64_t engine_get_exception_handler(
             return false;
         }
 
-        return regStart.value() <= throwPos && throwPos <= regEnd.value();
+        return regStart.value() <= exPos && exPos <= regEnd.value();
     });
 
     if (it == regions.end()) {
@@ -67,15 +84,24 @@ uint64_t engine_get_exception_handler(
 
 void FrameInfoProvider(DYN_InstructionPointer ip, DYN_FramePointer fp, INT_InterpretedFrameInfo* info)
 {
-    auto reader   = reinterpret_cast<Decoder::ByteReader*>((uint8_t*)fp - READER_SLOT_OFFSET);
+    auto reader = reinterpret_cast<Decoder::ByteReader*>((uint8_t*)fp - READER_SLOT_OFFSET);
+#ifdef CBC_ENGINE_ENABLE_INLINER
     auto bytecode = Interpretation::GetPinnedBytecode(fp);
+#else
+    auto fuh      = *reinterpret_cast<Interpretation::DynamicFunctionHandle**>((uint8_t*)fp - FUH_SLOT_OFFSET);
+    auto bytecode = fuh->bytecode.load();
+#endif
 
     uint8_t* bcStart = bytecode->code.bytecode;
     uint8_t* bcEnd   = bcStart + bytecode->code.bytecodeSize;
     ASSERT(bcStart <= reader->Cursor() && reader->Cursor() <= bcEnd);
 
     info->bcPos = reinterpret_cast<INT_BytecodePos>(reader->Cursor() - bcStart);
+#ifdef CBC_ENGINE_ENABLE_INLINER
     info->fuh   = bytecode;
+#else
+    info->fuh   = fuh;
+#endif
 }
 
 static char* AllocateString(std::string_view sv)
@@ -95,11 +121,20 @@ static void FreeStrings(char* methodName, char* className, char* fileName)
 }
 
 // TODO print "<...>" if type or method arity is > 1
-static void DescribeFrame(const Interpretation::StackTraceFrame& frame, INT_InterpretedFrameDesc* frameDesc)
+static void VisitFrameDescription(
+    const Interpretation::DynamicFunctionHandle* dynFuh,
+#ifdef CBC_ENGINE_ENABLE_INLINER
+    std::optional<uint32_t> sourcePos,
+#else
+    uint32_t rtPos,
+#endif
+    void* ctx,
+    void (*callback)(void* ctx, INT_InterpretedFrameDesc* desc)
+)
 {
+    INT_InterpretedFrameDesc description {};
+    auto* frameDesc = &description;
     Engine::Session session(Engine::GetEngineInstance());
-    auto dynFuh = frame.function;
-    ASSERT(dynFuh != nullptr);
 
     auto methodDef = Decode::Read(session, dynFuh->methodDef);
     if (!methodDef.MethodCode().has_value()) {
@@ -107,14 +142,23 @@ static void DescribeFrame(const Interpretation::StackTraceFrame& frame, INT_Inte
         return;
     }
 
+#ifndef CBC_ENGINE_ENABLE_INLINER
+    std::optional<uint32_t> sourcePos;
+    for (const auto& [rewritten, original] : dynFuh->bytecode.load()->bcPositionsForExceptions) {
+        if (rewritten == rtPos) {
+            sourcePos = original;
+            break;
+        }
+    }
+#endif
     frameDesc->lineNumber = 0;
-    if (frame.sourcePos) {
+    if (sourcePos) {
         auto code = Decode::Read(session, methodDef.MethodCode().value());
         auto sourceCodeInfo = Decode::GetSourceCodeInfo(session, code);
         auto& cbcBcPositions = sourceCodeInfo.cbcBcPositions;
         auto& cbcSourceLineNumbers = sourceCodeInfo.sourceLineNumbers;
         for (size_t i = 0; i < cbcBcPositions.Size(); ++i) {
-            if (cbcBcPositions[i] == *frame.sourcePos) {
+            if (cbcBcPositions[i] == *sourcePos) {
                 frameDesc->lineNumber = cbcSourceLineNumbers[i];
                 break;
             }
@@ -172,19 +216,25 @@ static void DescribeFrame(const Interpretation::StackTraceFrame& frame, INT_Inte
         frameDesc->fileName = AllocateString("unknown"); // should it be possible?
     }
 
+    callback(ctx, frameDesc);
+    FreeStrings(frameDesc->methodName, frameDesc->className, frameDesc->fileName);
 }
 
 void VisitFrameDescriptionsProvider(
     INT_FunctionHandle fuh, void* pos, void* ctx, void (*callback)(void* ctx, INT_InterpretedFrameDesc* desc)
 )
 {
+    const auto rtPos = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(pos));
+#ifdef CBC_ENGINE_ENABLE_INLINER
     const auto* bytecode = static_cast<const Interpretation::ExecBytecodeInfo*>(fuh);
-    for (const auto& frame : bytecode->GetStackTraceFrames(reinterpret_cast<uintptr_t>(pos))) {
-        INT_InterpretedFrameDesc description {};
-        DescribeFrame(frame, &description);
-        callback(ctx, &description);
-        FreeStrings(description.methodName, description.className, description.fileName);
+    for (const auto& frame : bytecode->GetStackTraceFrames(rtPos)) {
+        ASSERT(frame.function != nullptr);
+        VisitFrameDescription(frame.function, frame.sourcePos, ctx, callback);
     }
+#else
+    const auto* dynFuh = static_cast<const Interpretation::DynamicFunctionHandle*>(fuh);
+    VisitFrameDescription(dynFuh, rtPos, ctx, callback);
+#endif
 }
 
 } // namespace EHSupport

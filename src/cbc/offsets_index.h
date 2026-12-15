@@ -8,7 +8,9 @@
 #include <unistd.h>
 #include <unordered_map>
 #include <variant>
+#ifdef CBC_ENGINE_ENABLE_INLINER
 #include <vector>
+#endif
 
 namespace Cbc {
 
@@ -22,6 +24,7 @@ enum InstructionType {
     REWRITTEN
 };
 
+#ifdef CBC_ENGINE_ENABLE_INLINER
 struct RewrittenCodeEdit {
     uint32_t oldBegin;
     uint32_t oldEnd;
@@ -30,6 +33,7 @@ struct RewrittenCodeEdit {
 
 std::optional<uint32_t> RelocateRewrittenPosition(uint32_t oldPosition, const std::vector<RewrittenCodeEdit>& edits);
 
+#endif
 class InstructionOffsetsIndex {
     using Offset = uint32_t;
 
@@ -44,11 +48,13 @@ public:
 
     std::optional<Offset> FindMappedOffset(InstructionType type, Offset srcOffset) const;
 
+#ifdef CBC_ENGINE_ENABLE_INLINER
     std::optional<Offset> FindContainingCbcOffset(Offset rtOffset) const;
 
     InstructionOffsetsIndex RelocateRewrittenOffsets(const std::vector<RewrittenCodeEdit>& edits, uint32_t base = 0)
         const;
 
+#endif
 private:
     Utils::Vector<Offset> cbcOffsets = {};
     Utils::Vector<Offset> rtOffsets  = {};

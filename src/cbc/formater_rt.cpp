@@ -578,6 +578,7 @@ void Log(Interpretation::LiteralTable* table, Stream::Output& stream, ConstIndex
     formatter.Format();
 }
 
+#ifdef CBC_ENGINE_ENABLE_INLINER
 void Log(Interpretation::LiteralTable* table, Stream::Output& stream, FrameRange args)
 {
     Operand operands[] = { static_cast<uint32_t>(args.offset), args.size };
@@ -585,6 +586,7 @@ void Log(Interpretation::LiteralTable* table, Stream::Output& stream, FrameRange
     formatter.Format();
 }
 
+#endif
 void LogInstruction(
     Interpretation::LiteralTable* table, Stream::Output& stream, Decoder::ByteReader& reader, uint8_t* start
 )

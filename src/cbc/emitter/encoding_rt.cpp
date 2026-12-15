@@ -382,6 +382,7 @@ void Encode(ByteBuffer& buf, RT::LeaStackParam command)
     buf.AddW16(command.offset);
 }
 
+#ifdef CBC_ENGINE_ENABLE_INLINER
 void Encode(ByteBuffer& buf, RT::FrameRange command)
 {
     Encode(buf, command.opc);
@@ -389,5 +390,6 @@ void Encode(ByteBuffer& buf, RT::FrameRange command)
     buf.AddW32(command.size);
 }
 
+#endif
 } // namespace Emitter
 } // namespace Cbc

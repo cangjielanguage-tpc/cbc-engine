@@ -5,7 +5,9 @@
 #include "cbc/isa.h"
 #include "gc_support.h"
 #include "interpreter/function_handle.h"
+#ifdef CBC_ENGINE_ENABLE_INLINER
 #include "interpreter/frame.h"
+#endif
 #include "reg_table.h"
 #include "utils/assertion.h"
 #include "utils/ostream.h"
@@ -67,7 +69,11 @@ void VisitFrameRootsForStackPtrs(
 
     auto regTable = reinterpret_cast<GCSupport::RegistersTable*>(state);
     auto fuh      = *reinterpret_cast<DynamicFunctionHandle**>((uint8_t*)frameDesc.fp - FUH_SLOT_OFFSET);
+#ifdef CBC_ENGINE_ENABLE_INLINER
     auto bc       = NOTNULL(GetPinnedBytecode(frameDesc.fp));
+#else
+    auto bc       = NOTNULL(fuh->bytecode.load());
+#endif
     auto slotsStartAddr = ((uint8_t*)frameDesc.fp) - LOCAL_SLOTS_OFFSET;
 
     auto stackBottom              = slotsStartAddr - bc->frameSize;
@@ -149,6 +155,7 @@ void VisitFrameRootsForStackPtrs(
 
         auto [gcPosInfo, stackPtrsInfo] = FindPositionalInfo(bc, curPos);
 
+#ifdef CBC_ENGINE_ENABLE_INLINER
         const auto visitPairs = [&](size_t level, RegistersTable* regTable) {
                 for (const auto& pair : gcPosInfo->levels[level].mutPairs) {
                     auto basePh    = GetResourceLocation(pair.first, stackBottomWithoutParams, regTable);
@@ -181,6 +188,28 @@ void VisitFrameRootsForStackPtrs(
             VisitLogicalRegisterLevels(bc->inlineInfo, curPos, stackPtrsInfo->resourcesByLevel.Size(),
                 stackBottomWithoutParams + bc->staticFrameSize, *regTable, visitStackPtrs);
         }
+#else
+        if (gcPosInfo != nullptr) {
+            for (auto& pair : gcPosInfo->mutPairs) {
+                auto basePh    = GetResourceLocation(pair.first, stackBottomWithoutParams, regTable);
+                auto derivedPh = GetResourceLocation(pair.second, stackBottomWithoutParams, regTable);
+
+                VisitMutPair(derivedPtrVisitor, basePh, derivedPh);
+            }
+
+            for (auto& paramSlot : gcPosInfo->paramRecSlots) {
+                auto loc = stackBottom + STACK_SLOT_SIZE * paramSlot;
+                LOG_TRACE(RTSupport::Log::gc, "paramslot {}, loc={}", Stream::Hex(paramSlot), Stream::Hex(loc));
+                visitRoot(reinterpret_cast<Placeholder>(loc));
+            }
+        }
+
+        if (stackPtrsInfo != nullptr) {
+            for (auto& resource : stackPtrsInfo->resources) {
+                visitRoot(GetResourceLocation(resource, stackBottomWithoutParams, regTable));
+            }
+        }
+#endif
 
         GCSupport::VisitGCFrameRoots(state, frameDesc, stackAllocVisitor);
     }
@@ -188,7 +217,12 @@ void VisitFrameRootsForStackPtrs(
 
 uint32_t GetFrameSize(DYN_FramePointer fp)
 {
+#ifdef CBC_ENGINE_ENABLE_INLINER
     return GetPinnedBytecode(fp)->frameSize + ADDITIONAL_STACK_SPACE;
+#else
+    auto fuh = *reinterpret_cast<DynamicFunctionHandle**>((uint8_t*)fp - FUH_SLOT_OFFSET);
+    return fuh->bytecode.load()->frameSize + ADDITIONAL_STACK_SPACE;
+#endif
 }
 
 } // namespace StackExpansion

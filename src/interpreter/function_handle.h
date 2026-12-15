@@ -1,14 +1,20 @@
 #pragma once
 
 #include <atomic>
+#ifdef CBC_ENGINE_ENABLE_INLINER
 #include <cstdint>
+#endif
 #include <memory>
 #include <mutex>
+#ifdef CBC_ENGINE_ENABLE_INLINER
 #include <optional>
 #include <string>
+#endif
 #include <string_view>
 #include <variant>
+#ifdef CBC_ENGINE_ENABLE_INLINER
 #include <vector>
+#endif
 
 #include "code.h"
 #include "engine/engine.h"
@@ -21,10 +27,12 @@ namespace API {
 class Resolver;
 } // namespace API
 
+#ifdef CBC_ENGINE_ENABLE_INLINER
 namespace Cbc {
 struct InlinePlan;
 }
 
+#endif
 namespace Interpretation {
 
 struct FunctionHandle;
@@ -62,8 +70,12 @@ struct DynamicFunctionHandle {
           bytecode(nullptr),
           methodDef(methodDef),
           debugName(debugName),
+#ifdef CBC_ENGINE_ENABLE_INLINER
           lock(),
           bytecodeVersions()
+#else
+          lock()
+#endif
     {}
 
     // Can not use inheritance because of standard layout rules.
@@ -79,9 +91,11 @@ struct DynamicFunctionHandle {
     char* debugName;
 
     std::mutex lock;
+#ifdef CBC_ENGINE_ENABLE_INLINER
 
     // Guarded by lock. Published versions stay alive for the lifetime of this handle.
     std::vector<std::unique_ptr<ExecBytecodeInfo>> bytecodeVersions;
+#endif
 };
 
 /// Represents AOT compiled function.
@@ -136,12 +150,14 @@ public:
 
     void FindAndPrepareHelpers(Engine::Session& session);
 
+#ifdef CBC_ENGINE_ENABLE_INLINER
     std::optional<uint32_t> FindInlineCallOffset(const ExecBytecodeInfo& bytecode, uint32_t instructionPos) const;
 
     /// Applies the runtime inline plan and publishes the resulting bytecode if the
     /// expected caller version is still current.
     ExecBytecodeInfo* RebuildAndPublish(Engine::Session& session, const Cbc::InlinePlan& plan);
 
+#endif
     // Acquires a function pointer that could be invoked from compiled code
     // to invoke the method referenced by `fuh`.
     //
@@ -160,6 +176,8 @@ private:
     std::unique_ptr<Impl> impl;
 };
 
+#ifdef CBC_ENGINE_ENABLE_INLINER
 std::string ResolveFunctionName(Engine::Session& session, const DynamicFunctionHandle& function);
 
+#endif
 } // namespace Interpretation
