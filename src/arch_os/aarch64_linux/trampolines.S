@@ -130,6 +130,7 @@ declare_hidden engine_leave_saferegion
 declare_hidden engine_get_published_unwind_context
 declare_hidden engine_set_published_unwind_context
 declare_hidden engine_set_stack_grow
+declare_hidden engine_call_n2i
 declare_hidden engine_trampolines_dyn_start
 declare_hidden engine_trampolines_dyn_end
 declare_hidden engine_trampolines_dyn_sret_start
@@ -224,9 +225,8 @@ engine_set_stack_grow:
 .section .text
 #endif
 
-.global engine_call_n2i
 .balign 16
-// expects: (x0: fuh, x1: argument buffer, x2: ireg count, x3: freg count)
+// expects: (x0: fuh, x1: ectype, x2: TLS, x3: tail, x4: result registers)
 // Preserves the native ABI callee-saved registers, including TLS_REG.
 engine_call_n2i:
 FUNC_START engine_call_n2i
@@ -238,130 +238,96 @@ CFI_LABEL engine_n2i_call_pc_start
 // | Saved native FA                    | -0x18
 // | Left saferegion flag               | -0x20
 // | Saved x19, x20                     | -0x30
-// | Saved x21, x22                     | -0x40
-// | Saved x23, x24                     | -0x50
-// | Saved x25, x26                     | -0x60
-// | Saved x27, x28                     | -0x70
-// | FunctionHandle, argument buffer    | -0x80
-// | Integer count, float count         | -0x90
-// | Integer result, float result       | -0xa0 <-- SP
+// | Saved x21, x28                     | -0x40
+// | FunctionHandle, tail storage       | -0x50
+// | Result registers pointer, padding  | -0x60 <-- SP
+// N2IGetUnwind uses saved FA/PC to skip native frames.
   stp   x29, x30, [sp, #-16]!
   UNWIND_HINT_PROLOGUE
   mov   x29, sp
   .cfi_def_cfa_register 29
-  sub   sp, sp, #0xa0
-  stp   x19, x20, [x29, #-0x30]
-  stp   x21, x22, [x29, #-0x40]
-  stp   x23, x24, [x29, #-0x50]
-  stp   x25, x26, [x29, #-0x60]
-  stp   x27, x28, [x29, #-0x70]
-  stp   x0, x1, [x29, #-0x80]
-  stp   x2, x3, [x29, #-0x90]
+  sub   sp, sp, #0x60
 
+  stp   x19, x20, [x29, #-0x30]
+  stp   x21, x28, [x29, #-0x40]
+  stp   x0, x3, [x29, #-0x50]
+  str   x4, [x29, #-0x60]
+  mov   ECTYPE_REG, x1
+  mov   TLS_REG, x2
+
+  // Leave saferegion and snapshot native context.
   adrp  x10, Page(engine_leave_saferegion)
   ldr   x10, [x10, PageOff(engine_leave_saferegion)]
   blr   x10
   and   x0, x0, #1
   str   x0, [x29, #-0x20]
-  sub   x0, x29, #0x18 // DYN_UnwindContext: FA, PC, state
+  sub   x0, x29, #N2I_SAVED_FA_OFFSET // DYN_UnwindContext: FA, PC, state
   adrp  x10, Page(engine_get_published_unwind_context)
   ldr   x10, [x10, PageOff(engine_get_published_unwind_context)]
   blr   x10
 
-  // Keep native frames and the caller's argument storage stationary.
+  // Prevent stack expansion.
   mov   x0, #0
   adrp  x10, Page(engine_set_stack_grow)
   ldr   x10, [x10, PageOff(engine_set_stack_grow)]
   blr   x10
+
+  // Update unwind context to normal.
   mov   x0, #0
   mov   x1, #0
   mov   x2, #UNWIND_STATE_NORMAL
   adrp  x10, Page(engine_set_published_unwind_context)
   ldr   x10, [x10, PageOff(engine_set_published_unwind_context)]
   blr   x10
-  adrp  x10, Page(engine_tls_function)
-  ldr   x10, [x10, PageOff(engine_tls_function)]
-  blr   x10
-  mov   TLS_REG, x0
 
-  adrp  x10, Page(engine_carrier_specific_offset)
-  ldr   x10, [x10, PageOff(engine_carrier_specific_offset)]
-  ldr   x21, [TLS_REG, x10]
-  adrp  x10, Page(engine_cjthread_specific_offset)
-  ldr   x10, [x10, PageOff(engine_cjthread_specific_offset)]
-  add   x21, x21, x10 // address of the Ectype slot in fiber data
-  ldr   ECTYPE_REG, [x21]
-  cbnz  ECTYPE_REG, .Ln2i_ectype_ready
-  mov   x0, x21
-  bl    engine_fiber_data_init
-  mov   ECTYPE_REG, x0
-CFI_LABEL .Ln2i_ectype_ready
-  ldr   x1, [x29, #-0x78] // argument buffer
-  ldp   x2, x3, [x29, #-0x90]
-  add   x10, ECTYPE_REG, #(ECTYPE_IREGS_OFFSET + ECTYPE_REG_SIZE)
-  mov   x9, #0
-CFI_LABEL .Ln2i_copy_iregs
-  cmp   x9, x2
-  b.eq  .Ln2i_prepare_fregs
-  ldr   x11, [x1, x9, lsl #3]
-  str   x11, [x10, x9, lsl #3]
-  add   x9, x9, #1
-  b     .Ln2i_copy_iregs
-CFI_LABEL .Ln2i_prepare_fregs
-  add   x1, x1, x2, lsl #3
-  add   x10, ECTYPE_REG, #ECTYPE_FREGS_OFFSET
-  mov   x9, #0
-CFI_LABEL .Ln2i_copy_fregs
-  cmp   x9, x3
-  b.eq  .Ln2i_args_ready
-  ldr   x11, [x1, x9, lsl #3]
-  str   x11, [x10, x9, lsl #3]
-  add   x9, x9, #1
-  b     .Ln2i_copy_fregs
-CFI_LABEL .Ln2i_args_ready
-  add   x1, x1, x3, lsl #3
+  // Set TR from prepared tail.
+  ldp   x0, x1, [x29, #-0x50]
   str   x1, [ECTYPE_REG, #TAIL_REG_OFFS]
-  ldr   x0, [x29, #-0x80]
+
   bl    perform_2i_call
+
+  // Set scalar results.
   ldr   x9, [ECTYPE_REG, #(ECTYPE_IREGS_OFFSET + ECTYPE_REG_SIZE)]
   ldr   x10, [ECTYPE_REG, #ECTYPE_FREGS_OFFSET]
-  stp   x9, x10, [x29, #-0xa0]
+  ldr   x11, [x29, #-0x60]
+  stp   x9, x10, [x11]
+
+  // Count down stack-growth restriction.
   mov   x0, #1
   adrp  x10, Page(engine_set_stack_grow)
   ldr   x10, [x10, PageOff(engine_set_stack_grow)]
   blr   x10
+
 CFI_LABEL .Ln2i_restore_context
+  // Restore native context before saferegion re-entry.
   ldp   x0, x1, [x29, #-N2I_SAVED_FA_OFFSET]
   ldr   x2, [x29, #-8]
   adrp  x10, Page(engine_set_published_unwind_context)
   ldr   x10, [x10, PageOff(engine_set_published_unwind_context)]
   blr   x10
+
   ldr   x9, [x29, #-0x20]
   cbz   x9, .Ln2i_restore_regs
   mov   x0, #0
   adrp  x10, Page(engine_enter_saferegion)
   ldr   x10, [x10, PageOff(engine_enter_saferegion)]
   blr   x10
+
 CFI_LABEL .Ln2i_restore_regs
-  ldr   x0, [x29, #-0xa0]
-  ldur  d0, [x29, #-0x98]
   ldp   x19, x20, [x29, #-0x30]
-  ldp   x21, x22, [x29, #-0x40]
-  ldp   x23, x24, [x29, #-0x50]
-  ldp   x25, x26, [x29, #-0x60]
-  ldp   x27, x28, [x29, #-0x70]
+  ldp   x21, x28, [x29, #-0x40]
   mov   sp, x29
   ldp   x29, x30, [sp], #16
   .cfi_def_cfa 31, 0
   ret
   .cfi_def_cfa 29, 16
 CFI_LABEL .Lhandle_n2i_exception
-  // The runtime thrower removes the N2I stack-growth restriction.
-  // EH must see a return PC inside the N2I range and leave the exception pending.
+  // The thrower releases the restriction; the N2I return PC keeps the exception pending.
   adrp  x10, Page(engine_throw_out_of_interpreter)
   ldr   x10, [x10, PageOff(engine_throw_out_of_interpreter)]
   blr   x10
-  stp   xzr, xzr, [x29, #-0xa0]
+  ldr   x9, [x29, #-0x60]
+  stp   xzr, xzr, [x9] // result is unspecified on exceptional return
   b     .Ln2i_restore_context
 FUNC_END engine_call_n2i
 engine_n2i_call_pc_end:

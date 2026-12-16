@@ -23,6 +23,7 @@ extern void engine_trampolines_dyn_sret_start();
 extern void engine_trampolines_dyn_sret_end();
 extern void engine_trampolines_dyn_static_start();
 extern void engine_trampolines_dyn_static_end();
+extern void engine_call_n2i(void* fuh, void* ectype, void* tls, void* tail, uint64_t* results);
 extern void engine_iregs_only_c2i_call();
 extern void engine_all_regs_c2i_call();
 extern void common_landing_pad();

@@ -132,6 +132,7 @@ declare_hidden engine_leave_saferegion
 declare_hidden engine_get_published_unwind_context
 declare_hidden engine_set_published_unwind_context
 declare_hidden engine_set_stack_grow
+declare_hidden engine_call_n2i
 
 // --- SECTION BSS ---
 #ifdef __APPLE__
@@ -191,9 +192,8 @@ engine_set_stack_grow:
 .section .text
 #endif
 
-.global engine_call_n2i
 .balign 16
-// expects: (rdi: fuh, rsi: argument buffer, rdx: ireg count, rcx: freg count)
+// expects: (rdi: fuh, rsi: ectype, rdx: TLS, rcx: tail, r8: result registers)
 // System-V ABI; preserves all callee-saved registers, including TLS_REG.
 engine_n2i_call_pc_start:
 engine_call_n2i:
@@ -209,107 +209,66 @@ FUNC_START engine_call_n2i
 // | Saved native FA                    | -0x18
 // | Left saferegion flag               | -0x20
 // | Saved rbx (ECTYPE_REG)             | -0x28
-// | Saved r12                          | -0x30
-// | Saved r13                          | -0x38
-// | Saved r14                          | -0x40
-// | Saved r15 (TLS_REG)                | -0x48
+// | Saved r13                          | -0x30
+// | Saved r14                          | -0x38
+// | Saved r15 (TLS_REG)                | -0x40
+// | Tail storage                       | -0x48
 // | FunctionHandle                     | -0x50
-// | Argument buffer                    | -0x58
-// | Integer argument register count    | -0x60
-// | Float argument register count      | -0x68
-// | Integer result                     | -0x70
-// | Float result                       | -0x78
-// | Alignment                          | -0x80 <-- SP
+// | Result registers pointer           | -0x58
+// | Alignment                          | -0x60 <-- SP
 // +------------------------------------+
-// Saved PC/FA are read by N2IGetUnwind to skip native frames below this boundary.
+// N2IGetUnwind uses saved FA/PC to skip native frames.
   push  rbp
   mov   rbp, rsp
-  sub   rsp, 0x80
+  sub   rsp, 0x60
 
   mov   [rbp - 0x28], rbx
-  mov   [rbp - 0x30], r12
-  mov   [rbp - 0x38], r13
-  mov   [rbp - 0x40], r14
-  mov   [rbp - 0x48], r15
+  mov   [rbp - 0x30], r13
+  mov   [rbp - 0x38], r14
+  mov   [rbp - 0x40], r15
+  mov   [rbp - 0x48], rcx
   mov   [rbp - 0x50], rdi
-  mov   [rbp - 0x58], rsi
-  mov   [rbp - 0x60], rdx
-  mov   [rbp - 0x68], rcx
+  mov   [rbp - 0x58], r8
+  mov   ECTYPE_REG, rsi
+  mov   TLS_REG, rdx
 
-  // Leave the native saferegion and save the published unwind context.
+  // Leave saferegion and snapshot native context.
   call  [rip + engine_leave_saferegion]
   movzx eax, al
   mov   [rbp - 0x20], rax
-
-  lea   rdi, [rbp - 0x18] // DYN_UnwindContext: FA, PC, state
+  lea   rdi, [rbp - N2I_SAVED_FA_OFFSET] // DYN_UnwindContext: FA, PC, state
   call  [rip + engine_get_published_unwind_context]
 
-  // Native frames and the caller's buffer must not move during interpretation.
+  // Prevent stack expansion.
   xor   edi, edi
   call  [rip + engine_set_stack_grow]
+
+  // Update unwind context to normal.
   xor   edi, edi
   xor   esi, esi
   mov   edx, UNWIND_STATE_NORMAL
   call  [rip + engine_set_published_unwind_context]
 
-  // Set TLS register
-  call  [rip + engine_tls_function]
-  mov   TLS_REG, rax
-
-  // Find the current fiber's Ectype, creating it on first entry.
-  mov   rax, [rip + engine_carrier_specific_offset]
-  mov   r12, [TLS_REG + rax]
-  mov   rax, [rip + engine_cjthread_specific_offset]
-  add   r12, rax // address of the Ectype slot in fiber data
-  mov   ECTYPE_REG, [r12]
-  test  ECTYPE_REG, ECTYPE_REG
-  jnz   .Ln2i_ectype_ready
-  mov   rdi, r12
-  call  engine_fiber_data_init
-  mov   ECTYPE_REG, rax
-
-.Ln2i_ectype_ready:
-  // Buffer layout: integer register slots, float register slots, stack slots.
-  mov   rsi, [rbp - 0x58]
-  mov   rcx, [rbp - 0x60]
-  xor   eax, eax
-.Ln2i_copy_loop:
-  cmp   rax, rcx
-  je    .Ln2i_copy_fregs
-  mov   rdx, [rsi + rax * 8]
-  mov   [ECTYPE_REG + ECTYPE_IREGS_OFFSET + ECTYPE_REG_SIZE + rax * 8], rdx
-  inc   rax
-  jmp   .Ln2i_copy_loop
-
-.Ln2i_copy_fregs:
-  lea   rsi, [rsi + rcx * 8]
-  mov   rcx, [rbp - 0x68]
-  xor   eax, eax
-.Ln2i_copy_fregs_loop:
-  cmp   rax, rcx
-  je    .Ln2i_args_ready
-  mov   rdx, [rsi + rax * 8]
-  mov   [ECTYPE_REG + ECTYPE_FREGS_OFFSET + rax * 8], rdx
-  inc   rax
-  jmp   .Ln2i_copy_fregs_loop
-
-.Ln2i_args_ready:
-  // The remaining slots stay in the caller's buffer and are addressed by TR.
-  lea   rax, [rsi + rcx * 8]
+  // Set TR from prepared tail.
+  mov   rax, [rbp - 0x48]
   mov   [ECTYPE_REG + TAIL_REG_OFFS], rax
+
   mov   rdi, [rbp - 0x50]
   call  perform_2i_call
 
-  // Keep the result across next runtime calls.
+  // Set scalar results.
+  mov   rcx, [rbp - 0x58]
   mov   rax, [ECTYPE_REG + ECTYPE_IREGS_OFFSET + ECTYPE_REG_SIZE]
-  mov   [rbp - 0x70], rax
+  mov   [rcx], rax
   mov   rax, [ECTYPE_REG + ECTYPE_FREGS_OFFSET]
-  mov   [rbp - 0x78], rax
+  mov   [rcx + 8], rax
 
+  // Count down stack-growth restriction.
   mov   edi, 1
   call  [rip + engine_set_stack_grow]
 
 .Ln2i_restore_context:
+  // Restore native context before saferegion re-entry.
   mov   rdi, [rbp - N2I_SAVED_FA_OFFSET]
   mov   rsi, [rbp - N2I_SAVED_PC_OFFSET]
   mov   rdx, [rbp - 0x08]
@@ -321,23 +280,20 @@ FUNC_START engine_call_n2i
   call  [rip + engine_enter_saferegion]
 
 .Ln2i_restore_regs:
-  mov   rax, [rbp - 0x70]
-  movq  xmm0, [rbp - 0x78]
   mov   rbx, [rbp - 0x28]
-  mov   r12, [rbp - 0x30]
-  mov   r13, [rbp - 0x38]
-  mov   r14, [rbp - 0x40]
-  mov   r15, [rbp - 0x48]
+  mov   r13, [rbp - 0x30]
+  mov   r14, [rbp - 0x38]
+  mov   r15, [rbp - 0x40]
   mov   rsp, rbp
   pop   rbp
   ret
 
 .Lhandle_n2i_exception:
-  // The runtime thrower removes the N2I stack-growth restriction.
-  // Keep the runtime throw call inside the N2I range so EH stops at this boundary.
+  // The thrower releases the restriction; the N2I return PC keeps the exception pending.
   call  [rip + engine_throw_out_of_interpreter]
-  mov   QWORD PTR [rbp - 0x70], 0 // result is unspecified on exceptional return
-  mov   QWORD PTR [rbp - 0x78], 0
+  mov   rcx, [rbp - 0x58]
+  mov   QWORD PTR [rcx], 0 // result is unspecified on exceptional return
+  mov   QWORD PTR [rcx + 8], 0
   jmp   .Ln2i_restore_context
 FUNC_END engine_call_n2i
 engine_n2i_call_pc_end:

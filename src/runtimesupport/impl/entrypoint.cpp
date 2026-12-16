@@ -1,5 +1,7 @@
 #include "runtimesupport/impl/entrypoint.h"
 
+#include <alloca.h>
+#include <cstdarg>
 #include <dlfcn.h>
 
 #include <cstring>
@@ -13,15 +15,18 @@
 #include "RTInterface.h"
 #include "asm_export.h"
 #include "asm_trampolines.h"
+#include "cbc/abi.h"
 #include "cbc_engine.h"
 #include "cbc_loader.h"
 #include "cjnative.h"
+#include "engine/decode/reader.h"
 #include "engine/engine.h"
 #include "engine/image/io/filesystem.h"
 #include "engine/options.h"
 #include "engine/resolving_output.h"
 #include "interpreter/ectype.h"
 #include "interpreter/function_handle.h"
+#include "resolution/resolution.h"
 #include "rt_interface.h"
 #include "runtimesupport/adapters.h"
 #include "runtimesupport/impl/rt_syms.h"
@@ -220,6 +225,41 @@ extern "C" Interpretation::Ectype* engine_fiber_data_init(DYN_CJThreadSpecificDa
 }
 
 namespace {
+
+static const Interpretation::CFuncInfo& GetCFuncInfo(Interpretation::DynamicFunctionHandle* fuh)
+{
+    using Engine::TermKind;
+    std::lock_guard guard(fuh->lock);
+    if (fuh->cfuncInfo) {
+        return **fuh->cfuncInfo;
+    }
+
+    Engine::Session session(Engine::GetEngineInstance());
+    Resolution::Resolver resolver(session, fuh->methodDef);
+    auto def       = Decode::Read(session, fuh->methodDef);
+    auto signature = Engine::TermManager::Resolve(session, def.Signature());
+
+    ASSERT(def->arity == 0);
+    ASSERT(def->abiKind == Image::MethodAbiKind::STATIC);
+
+    auto* info = new Interpretation::CFuncInfo();
+
+    Cbc::AbiAssigner abi;
+    info->resultKind     = resolver.Wrap(signature.Subterm(signature.GetLength() - 1)).GetKind();
+    info->resultLocation = def.GetABIFlags().Is(Image::MethodRefFlag::SRET) ? abi.ConsumeSret() : Cbc::Location::Nil();
+
+    for (uint32_t i = 0; i + 1 < signature.GetLength(); i++) {
+        auto term    = signature.Subterm(i);
+        auto kind    = resolver.Wrap(term).GetKind();
+        bool pointer = kind == Cbc::CbcTypeKind::REC || term.GetKind() == TermKind::C_POINTER ||
+                       term.GetKind() == TermKind::BSTRING;
+        info->arguments.PushBack({ kind, abi.Consume(kind), pointer });
+    }
+
+    info->tailSize = abi.MaxStackBytes();
+    fuh->cfuncInfo = info;
+    return *info;
+}
 
 CbcStatus SetTableOption(std::string_view key, std::string_view value)
 {
@@ -463,6 +503,77 @@ CBC_EXPORT CbcStatus engine_set_symbol_resolver(CbcDlsym dlsym)
 }
 
 CBC_EXPORT CbcStatus engine_load() { return LoadEngine(); }
+
+CBC_EXPORT void engine_invoke_function(FunctionHandle* handle, void* result, ...)
+{
+    using Cbc::CbcTypeKind;
+
+    auto* fuh        = reinterpret_cast<Interpretation::DynamicFunctionHandle*>(handle);
+    const auto& info = GetCFuncInfo(fuh);
+
+    auto& interface = g_CJNativeInterfaceInstance;
+    auto* tls       = interface.getThreadLocalData();
+    auto* carrier   = *reinterpret_cast<uint8_t**>(static_cast<uint8_t*>(tls) + interface.carrierSpecificOffset);
+    auto* slot      = reinterpret_cast<DYN_CJThreadSpecificData*>(carrier + interface.cjThreadSpecificOffset);
+    auto* ectype    = *slot ? static_cast<Interpretation::Ectype*>(*slot) : engine_fiber_data_init(slot);
+    auto* tail      = info.tailSize ? static_cast<uint8_t*>(alloca(info.tailSize)) : nullptr;
+
+    const auto desc = Cbc::AbiAssigner::PlatformDescription::FromTraits<Cbc::HOST_PLATFORM>();
+    auto put        = [&](Cbc::Location location, Interpretation::Value::Primitive value, CbcTypeKind kind) {
+        if (location.Kind() == Cbc::Location::IREG) {
+            ectype->Put(Cbc::IReg::From(location.IRegIdx()), value);
+        } else if (location.Kind() == Cbc::Location::FREG) {
+            ectype->Put(Cbc::FReg::From(location.FRegIdx()), value);
+        } else {
+            auto size = Cbc::StackArgSize(kind, desc.compactStackSlots);
+            std::memcpy(tail + location.StackOffset(), &value, size);
+        }
+    };
+
+    // Set SRET register.
+    if (info.resultLocation.Kind() != Cbc::Location::NIL) {
+        put(info.resultLocation,
+            Interpretation::Value::Primitive { .u64 = reinterpret_cast<uintptr_t>(result) },
+            CbcTypeKind::REC);
+    }
+
+    // Set argument registers.
+    va_list args;
+    va_start(args, result);
+    for (const auto& argument : info.arguments) {
+        Interpretation::Value::Primitive value { .u64 = 0 };
+        if (argument.pointer) {
+            value.u64 = reinterpret_cast<uintptr_t>(va_arg(args, void*));
+        } else {
+            switch (argument.kind) {
+                case CbcTypeKind::BOOL:
+                case CbcTypeKind::U8:
+                case CbcTypeKind::U16:  value.u64 = va_arg(args, unsigned); break;
+                case CbcTypeKind::I8:
+                case CbcTypeKind::I16:  value.u64 = va_arg(args, int); break;
+                case CbcTypeKind::I32:  value.u64 = va_arg(args, int32_t); break;
+                case CbcTypeKind::U32:  value.u64 = va_arg(args, uint32_t); break;
+                case CbcTypeKind::I64:  value.u64 = va_arg(args, int64_t); break;
+                case CbcTypeKind::U64:  value.u64 = va_arg(args, uint64_t); break;
+                case CbcTypeKind::F16:  value.f16 = va_arg(args, double); break;
+                case CbcTypeKind::F32:  value.f32 = va_arg(args, double); break;
+                case CbcTypeKind::F64:  value.f64 = va_arg(args, double); break;
+                default:                FATAL("Unsupported N2I argument kind: %d", argument.kind);
+            }
+        }
+        put(argument.location, value, argument.kind);
+    }
+    va_end(args);
+
+    uint64_t results[2];
+    Asm::engine_call_n2i(fuh, ectype, tls, tail, results);
+
+    // Set result if scalar value is returned.
+    if (result && info.resultLocation.Kind() == Cbc::Location::NIL && info.resultKind != CbcTypeKind::VOID) {
+        auto bits = results[Cbc::IsFloat(info.resultKind) ? 1 : 0];
+        std::memcpy(result, &bits, Cbc::StackArgSize(info.resultKind, true));
+    }
+}
 
 CBC_EXPORT CbcStatus engine_query_function(
     CbcFunction* rloc, char const* typeName, char const* funcName, int needTrampoline
