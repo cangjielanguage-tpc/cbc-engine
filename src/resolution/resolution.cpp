@@ -295,7 +295,9 @@ struct ResolverProxy {
                             if (ref.fieldType != actualFieldType) {
                                 LOG_ERROR(
                                     log,
-                                    "Field type mismatch expected:  {}, actual: {}",
+                                    "Field type mismatch in {}.{} expected: {}, actual: {}",
+                                    ref.refType.GetName(resolver.session),
+                                    name,
                                     ref.fieldType.GetName(resolver.session),
                                     actualFieldType.GetName(resolver.session)
                                 );
