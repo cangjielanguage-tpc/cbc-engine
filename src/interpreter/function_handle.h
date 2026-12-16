@@ -3,6 +3,7 @@
 #include <atomic>
 #include <memory>
 #include <mutex>
+#include <string>
 #include <string_view>
 #include <variant>
 
@@ -120,7 +121,13 @@ public:
     /// Performs lazy initialization of a DynamicFunctionHandle.
     ExecBytecodeInfo* Prepare(Engine::Session& session, DynamicFunctionHandle* fuh);
 
+    /// Returns the handle of the helper `helper`. Stops with a message if the helper package is not loaded.
     DynamicFunctionHandle* GetHelper(Helper helper);
+
+    /// Returns a handle with prepared bytecode to execute for a call of `fuh`: `fuh` itself, or the helper that throws
+    /// if the method cannot be prepared. Stops with a message if that helper is missing or cannot be prepared either,
+    /// so the caller never sees a handle without bytecode.
+    DynamicFunctionHandle* PrepareForCall(Engine::Session& session, DynamicFunctionHandle* fuh);
 
     void FindAndPrepareHelpers(Engine::Session& session);
 
@@ -138,6 +145,7 @@ private:
     friend class Impl;
 
     void SetHelper(Helper helper, DynamicFunctionHandle* handle);
+    ExecBytecodeInfo* Prepare(Engine::Session& session, DynamicFunctionHandle* fuh, std::string& error);
 
     std::unique_ptr<Impl> impl;
 };

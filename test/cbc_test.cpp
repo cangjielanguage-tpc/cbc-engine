@@ -88,7 +88,7 @@ static std::vector<Engine::Engine*>& BuiltEngines()
     return *engines;
 }
 
-static Interpretation::ExecBytecodeInfo* OpenAndRewrite(std::string name, std::string_view fileName)
+static Engine::Engine& LoadEngine(std::string_view fileName)
 {
     Engine::Loader loader;
 
@@ -98,6 +98,12 @@ static Interpretation::ExecBytecodeInfo* OpenAndRewrite(std::string name, std::s
 
     auto& engine = loader.Build();
     BuiltEngines().push_back(&engine);
+    return engine;
+}
+
+static Interpretation::ExecBytecodeInfo* OpenAndRewrite(std::string name, std::string_view fileName)
+{
+    auto& engine = LoadEngine(fileName);
     Engine::Session session(engine);
     auto methodId    = engine.FindMethod(session, fileName, "default", name);
     auto& fuhManager = Interpretation::FunctionHandleManager::Of(engine);
@@ -202,6 +208,39 @@ TEST_ASM(CbcTest, MethodWithoutGcMapHasEmptyRecordAtEveryStatePoint)
     EXPECT_EQ(records[0].regMask, 0);
     EXPECT_EQ(records[0].untypedRefSlots.Size(), 0u);
     EXPECT_EQ(records[0].mutPairs.Size(), 0u);
+}
+
+// Calls the method `default:Foo.bad`, which cannot be prepared, the way the trampoline does, and returns the name of
+// the method whose bytecode would be executed.
+static std::string CallUnresolvedMethod(std::string_view fileName)
+{
+    auto& engine = LoadEngine(fileName);
+    Engine::Session session(engine);
+    auto& manager = Interpretation::FunctionHandleManager::Of(session);
+    manager.FindAndPrepareHelpers(session);
+
+    auto type   = engine.FindType(session, "default:Foo");
+    auto method = engine.FindMethodInType(session, type.value(), "bad");
+    auto handle = std::get<Interpretation::DynamicFunctionHandle*>(manager.AcquireTagged(session, method.value()));
+
+    auto* target = manager.PrepareForCall(session, handle);
+    EXPECT_NE(target->bytecode.load(), nullptr);
+    return std::string(Decode::Read(session, Decode::Read(session, target->methodDef).Name()));
+}
+
+TEST_ASM(CbcTest, UnresolvedMethodCallRunsThrower)
+{
+    ASSERT_EQ(CallUnresolvedMethod("self-contained-intrinsics.asm"), "throwSymbolResolutionError");
+}
+
+TEST_ASM(CbcTest, UnresolvedMethodCallWithoutHelpers)
+{
+    EXPECT_DEATH(CallUnresolvedMethod("unresolved-method.asm"), "helper throwSymbolResolutionError is not available");
+}
+
+TEST_ASM(CbcTest, UnresolvedMethodCallWithBrokenThrower)
+{
+    EXPECT_DEATH(CallUnresolvedMethod("broken-intrinsics.asm"), "helper throwSymbolResolutionError cannot be prepared");
 }
 
 // The trailing arguments do not fit the IReg head area, so the rewriter stores

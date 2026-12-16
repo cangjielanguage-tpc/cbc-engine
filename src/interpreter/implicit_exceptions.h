@@ -46,4 +46,8 @@ enum class Type {
     // TODO: add other types when needed
 };
 
+/// Stores `thrower` into `slot`. A null `thrower` keeps the installed one; if there is none, `slot` gets a function
+/// that reports the missing helper package and aborts.
+void SetImplicitThrower(void (*&slot)(int), void* thrower);
+
 } // namespace Interpretation

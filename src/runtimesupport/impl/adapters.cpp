@@ -29,13 +29,7 @@ extern "C" Interpretation::DynamicFunctionHandle* engine_prepare_bytecode(
     Engine::Session session(Engine::GetEngineInstance());
     auto& manager = Interpretation::FunctionHandleManager::Of(session);
 
-    auto preparedBcInfo = manager.Prepare(session, fuh);
-    if (preparedBcInfo != nullptr) {
-        return fuh;
-    }
-    fuh = manager.GetHelper(Interpretation::Helper::ThrowSymbolResolutionError);
-    manager.Prepare(session, fuh);
-    return fuh;
+    return manager.PrepareForCall(session, fuh);
 }
 
 static void* GetAddressOfDirectCallTrampoline(int i)

@@ -2255,7 +2255,8 @@ std::optional<Interpretation::ExecBytecodeInfo> Rewrite(
     MethodCode& code,
     Resolver& resolver,
     Memory::Heap& heap,
-    Image::Identifier<Image::MethodDefinition> method
+    Image::Identifier<Image::MethodDefinition> method,
+    std::string& error
 )
 {
     using namespace Stream;
@@ -2307,11 +2308,13 @@ std::optional<Interpretation::ExecBytecodeInfo> Rewrite(
         MathUtils::AlignUp(frameLayout->frameSize + rewriter.maxParamPassingSize, Cbc::FRAME_ALIGNMENT);
 
     if (!rewriter.failureMessages.Empty()) {
-        LOG_ERROR(Interpretation::Log::preparation, [&](Stream::Output& out) {
-            out << "Failed to rewrite method at positions: ";
-            for (auto failure : rewriter.failureMessages) {
-                out << failure.position << ": " << failure.message << endl;
-            }
+        Stream::StringBuffer out;
+        for (auto failure : rewriter.failureMessages) {
+            out << "\n  at " << failure.position << ": " << failure.message;
+        }
+        error = out.ToString();
+        LOG_ERROR(Interpretation::Log::preparation, [&](Stream::Output& log) {
+            log << "Failed to rewrite method:" << error.c_str() << endl;
         });
         return std::nullopt;
     }
@@ -2353,7 +2356,7 @@ std::optional<Interpretation::ExecBytecodeInfo> Rewrite(
 }
 
 std::optional<Interpretation::ExecBytecodeInfo> Rewrite(
-    Engine::Session& session, Image::Identifier<Image::MethodDefinition> method, Memory::Heap& heap
+    Engine::Session& session, Image::Identifier<Image::MethodDefinition> method, Memory::Heap& heap, std::string& error
 )
 {
     using namespace Stream;
@@ -2374,7 +2377,7 @@ std::optional<Interpretation::ExecBytecodeInfo> Rewrite(
     }
 #endif
 
-    auto resOpt = Rewrite(session, code, resolver, heap, method);
+    auto resOpt = Rewrite(session, code, resolver, heap, method, error);
     if (!resOpt.has_value()) {
         return std::nullopt;
     }

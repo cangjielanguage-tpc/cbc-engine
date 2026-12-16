@@ -66,18 +66,22 @@ void FunctionHandleManager::SetHelper(Helper helper, DynamicFunctionHandle* hand
 DynamicFunctionHandle* FunctionHandleManager::GetHelper(Helper helper)
 {
     auto handle = impl->helpers[static_cast<size_t>(helper)];
-    ASSERT(handle != nullptr);
+    if (handle == nullptr) {
+        FATAL(
+            "helper %s is not available: the cbc image set has no $P$cbc-intrinsics type",
+            helperNames[static_cast<size_t>(helper)].second.c_str()
+        );
+    }
     return handle;
 }
 
 static DynamicFunctionHandle* FindAndPrepareHelper(
-    Session& session, FunctionHandleManager& fhm, std::string_view methodName
+    Session& session,
+    FunctionHandleManager& fhm,
+    Image::Identifier<Image::TypeDefinition> typeId,
+    std::string_view methodName
 )
 {
-    auto typeName = "$P$cbc-intrinsics";
-    auto type     = session.GetEngine().FindType(session, typeName);
-    UNWRAP_OPT_NORETURN(typeId, type, [&]() { HelperWasNotFound(methodName); });
-
     auto method = session.GetEngine().FindMethodInType(session, typeId, methodName);
     UNWRAP_OPT_NORETURN(methodId, method, [&]() { HelperWasNotFound(methodName); });
 
@@ -96,9 +100,14 @@ static DynamicFunctionHandle* FindAndPrepareHelper(
 
 void FunctionHandleManager::FindAndPrepareHelpers(Session& session)
 {
+    // Helpers are optional: `PrepareForCall` reports a missing one if it is ever needed.
+    auto type = session.GetEngine().FindType(session, "$P$cbc-intrinsics");
+    if (!type.has_value()) {
+        LOGS_INFO(Log::preparation, session, "cbc-intrinsics is not loaded, helpers are not prepared");
+        return;
+    }
     for (const auto& [helper, methodName] : helperNames) {
-        auto fuh = FindAndPrepareHelper(session, *this, methodName);
-        SetHelper(helper, fuh);
+        SetHelper(helper, FindAndPrepareHelper(session, *this, type.value(), methodName));
     }
 }
 
@@ -186,7 +195,33 @@ FunctionHandle* FunctionHandleManager::Acquire(Session& session, Image::Identifi
     }
 }
 
+DynamicFunctionHandle* FunctionHandleManager::PrepareForCall(Session& session, DynamicFunctionHandle* fuh)
+{
+    std::string error;
+    if (Prepare(session, fuh, error) != nullptr) {
+        return fuh;
+    }
+
+    auto* thrower = GetHelper(Helper::ThrowSymbolResolutionError);
+    std::string helperError;
+    if (thrower == fuh || Prepare(session, thrower, helperError) == nullptr) {
+        FATAL(
+            "cannot call method %s%s\nand helper throwSymbolResolutionError cannot be prepared%s",
+            MethodName(session, Decode::Read(session, fuh->methodDef)),
+            error.c_str(),
+            helperError.c_str()
+        );
+    }
+    return thrower;
+}
+
 ExecBytecodeInfo* FunctionHandleManager::Prepare(Session& session, DynamicFunctionHandle* fuh)
+{
+    std::string error;
+    return Prepare(session, fuh, error);
+}
+
+ExecBytecodeInfo* FunctionHandleManager::Prepare(Session& session, DynamicFunctionHandle* fuh, std::string& error)
 {
     std::lock_guard guard(fuh->lock);
 
@@ -203,7 +238,7 @@ ExecBytecodeInfo* FunctionHandleManager::Prepare(Session& session, DynamicFuncti
     Resolution::Resolver resolver(session, fuh->methodDef);
 
     auto& heap    = session.GetEngine().CodeHeap();
-    auto bytecode = Cbc::Rewrite(session, fuh->methodDef, heap);
+    auto bytecode = Cbc::Rewrite(session, fuh->methodDef, heap, error);
 
     if (!bytecode.has_value()) {
         return nullptr;
