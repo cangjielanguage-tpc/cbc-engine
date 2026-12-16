@@ -6,6 +6,10 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 enum {
     EXPR_ILLEGAL,
     EXPR_STRING,
@@ -89,5 +93,9 @@ Entity expr_intern_string(ExprUniverse* universe, char const* string, uint32_t s
 Entity expr_intern_inum(ExprUniverse* universe, uint64_t inum);
 Entity expr_intern_fnum(ExprUniverse* universe, double fnum);
 Entity expr_intern_list(ExprUniverse* universe, EntityList* list);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif // EXPRESSIONS_H

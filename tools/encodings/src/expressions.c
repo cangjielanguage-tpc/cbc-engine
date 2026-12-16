@@ -70,7 +70,7 @@ static int list_eq(FatExpression l, Expression r) {
 }
 
 static int fnum_eq(FatExpression l, Expression r) {
-    return l.expr.fnum == r.fnum;
+    return memcmp(&l.expr.fnum, &r.fnum, sizeof(r.fnum)) == 0;
 }
 
 static int inum_eq(FatExpression l, Expression r) {
@@ -103,7 +103,7 @@ static struct ExprInternEntry* expr_intern_find(ExprUniverse* table, FatExpressi
 
     struct ExprInternEntry* entries = table->intern_entries;
     for (;;) {
-        if (entries[slot].key_tag != EXPR_ILLEGAL) {
+        if (entries[slot].key_tag == EXPR_ILLEGAL) {
             return &entries[slot];
         } else if (entries[slot].key_tag == tag && eq(expr, entries[slot].key)) {
             return &entries[slot];
@@ -125,6 +125,9 @@ static FatExpression expr2fat(Expression expr, Tag tag) {
 
 static void expr_intern_grow(ExprUniverse* table) {
     uint32_t old_capacity = table->intern_capacity;
+    if (old_capacity > UINT32_MAX / 2 || (uint64_t) (old_capacity ? old_capacity * 2 : 16) * sizeof(struct ExprInternEntry) > SIZE_MAX) {
+        xdie("expression capacity overflow");
+    }
     uint32_t new_capacity = 2 * old_capacity;
     new_capacity = new_capacity == 0 ? 16 : new_capacity;
     uint32_t new_threshold = 0.8f * new_capacity;
@@ -138,7 +141,6 @@ static void expr_intern_grow(ExprUniverse* table) {
     };
 
     for (uint32_t i = 0; i < old_capacity; i++) {
-        Expression string = table->intern_entries[i].key;
         if (table->intern_entries[i].key_tag != EXPR_ILLEGAL) {
             struct ExprInternEntry* entry = expr_intern_find(
                 &new_table,
@@ -154,6 +156,9 @@ static void expr_intern_grow(ExprUniverse* table) {
 }
 
 static Entity expr_intern(ExprUniverse* universe, FatExpression expr, Tag tag) {
+    if (universe->expr_count >= universe->intern_threshold) {
+        expr_intern_grow(universe);
+    }
     struct ExprInternEntry* entry = expr_intern_find(universe, expr, tag);
     if (entry->key_tag != EXPR_ILLEGAL) {
         return entry->value;
@@ -161,27 +166,32 @@ static Entity expr_intern(ExprUniverse* universe, FatExpression expr, Tag tag) {
 
     uint32_t size = universe->expr_count;
     if (size >= universe->capacity) {
+        if (universe->capacity > UINT32_MAX / 2 || (uint64_t) (universe->capacity ? universe->capacity * 2 : 16) * sizeof(Expression) > SIZE_MAX) {
+            xdie("expression capacity overflow");
+        }
         uint32_t new_capacity = 2 * universe->capacity;
         new_capacity = new_capacity == 0 ? 16 : new_capacity;
         void* new_expressions = arena_alloc(universe->arena, sizeof(Expression) * new_capacity);
         void* new_tags        = arena_alloc(universe->arena, sizeof(Tag) * new_capacity);
-        memcpy(new_expressions, universe->expressions, sizeof(Expression) * size);
-        memcpy(new_tags, universe->tags, sizeof(Tag) * size);
+        if (size != 0) {
+            memcpy(new_expressions, universe->expressions, sizeof(Expression) * size);
+            memcpy(new_tags, universe->tags, sizeof(Tag) * size);
+        }
         universe->expressions = new_expressions;
         universe->tags        = new_tags;
-    }
-    if (size >= universe->intern_threshold) {
-        expr_intern_grow(universe);
-        entry = expr_intern_find(universe, expr, tag);
+        universe->capacity = new_capacity;
     }
     assert(entry->key_tag == EXPR_ILLEGAL);
     Entity entity = size;
 
     Expression interned_expr;
     if (tag == EXPR_STRING) {
+        if ((uint64_t) expr.string_size + sizeof(struct ExprString) + 1 > SIZE_MAX) {
+            xdie("string allocation overflow");
+        }
         struct ExprString* copy = arena_alloc(universe->arena, sizeof(*copy) + (size_t) expr.string_size + 1);
         copy->size = expr.string_size;
-        memcpy(copy->string, expr.string, expr.string_size);
+        if (expr.string_size != 0) memcpy(copy->string, expr.string, expr.string_size);
         copy->string[expr.string_size] = 0;
         interned_expr.string = copy;
     } else {
@@ -201,8 +211,9 @@ static void entity_buffer_realloc(EntityBuffer* buffer, uint32_t new_capacity) {
     if (!buffer->arena) {
         xdie("attempting to reallocate fixed-size buffer");
     }
+    if ((uint64_t) new_capacity * sizeof(Entity) > SIZE_MAX) xdie("buffer capacity overflow");
     Entity* new_arr = arena_alloc(buffer->arena, sizeof(Entity) * new_capacity);
-    memcpy(new_arr, buffer->arr, sizeof(Entity) * buffer->capacity);
+    if (buffer->size != 0) memcpy(new_arr, buffer->arr, sizeof(Entity) * buffer->size);
     buffer->arr = new_arr;
     buffer->capacity = new_capacity;
 }
@@ -223,7 +234,10 @@ EntityBuffer entity_buffer_new_fixed_size(Entity* array, uint32_t capacity) {
 void entity_buffer_expect(EntityBuffer* buffer, uint32_t size) {
     uint32_t new_capacity = buffer->capacity;
     if (new_capacity == 0) { new_capacity = 16; }
-    while (size >= new_capacity) { new_capacity *= 2; }
+    while (size > new_capacity) {
+        if (new_capacity > UINT32_MAX / 2) xdie("buffer capacity overflow");
+        new_capacity *= 2;
+    }
 
     if (new_capacity != buffer->capacity) {
         entity_buffer_realloc(buffer, new_capacity);
@@ -232,6 +246,7 @@ void entity_buffer_expect(EntityBuffer* buffer, uint32_t size) {
 
 void entity_buffer_pushback(EntityBuffer* buffer, Entity entity) {
     if (buffer->size >= buffer->capacity) {
+        if (buffer->capacity > UINT32_MAX / 2) xdie("buffer capacity overflow");
         uint32_t new_capacity = 2 * buffer->capacity;
         if (new_capacity == 0) { new_capacity = 16; }
         entity_buffer_realloc(buffer, new_capacity);
@@ -270,12 +285,15 @@ static EntityList** entity_table_find(EntityListInternTable* table, Entity entit
 
 static void entity_table_grow(EntityListInternTable* table) {
     uint32_t old_capacity = table->capacity;
+    if (old_capacity > UINT32_MAX / 2 || (uint64_t) (old_capacity ? old_capacity * 2 : 16) * sizeof(EntityList*) > SIZE_MAX) {
+        xdie("list capacity overflow");
+    }
     uint32_t new_capacity = 2 * old_capacity;
     new_capacity = new_capacity == 0 ? 16 : new_capacity;
     uint32_t new_threshold = 0.8f * new_capacity;
 
     EntityList** new_entries = arena_alloc(table->arena, sizeof(EntityList*) * new_capacity);
-    memset(new_entries, 0, sizeof(EntityList) * new_capacity);
+    memset(new_entries, 0, sizeof(*new_entries) * new_capacity);
 
     EntityListInternTable new_table = {
         .size      = 0,
@@ -290,9 +308,10 @@ static void entity_table_grow(EntityListInternTable* table) {
             EntityList** entry = entity_table_find(&new_table, list->entity, list->link);
             assert(!*entry);
             *entry = list;
+            new_table.size++;
         }
     }
-    assert(table->size == new_table->size);
+    assert(table->size == new_table.size);
     table->capacity  = new_capacity;
     table->threshold = new_threshold;
     table->entries   = new_entries;
@@ -316,19 +335,17 @@ EntityList* entity_cons_intern(EntityListInternTable* table, Entity entity, Enti
         EntityList* list = arena_alloc(table->arena, sizeof(EntityList));
         list->entity = entity;
         list->link = tail;
+        list->hash = entity_list_hash(entity, tail);
         *slot = list;
+        table->size++;
     }
     return *slot;
 }
 
 EntityList* entity_intern(EntityListInternTable* table, EntityBuffer* buffer) {
-    if (buffer->size == 0) return &entity_list_dummy;
-    Entity* begin = buffer->arr;
-    Entity* last = &begin[buffer->size - 1];
-
     EntityList* result = &entity_list_dummy;
-    while (begin >= last) {
-        result = entity_cons_intern(table, *last, result);
+    for (uint32_t index = buffer->size; index > 0; index--) {
+        result = entity_cons_intern(table, buffer->arr[index - 1], result);
     }
     return result;
 }

@@ -360,7 +360,7 @@ int decode_expressions(char const* data, uint32_t size, ExprUniverse* universe, 
         goto end;
     }
 
-    assert(top_sorted_idx == -1);
+    assert(sorted_cursor == -1);
     // Topologically sorted expressions would help with proper expr id (parsed) -> entity id (interned)
     // mapping of tree-like structures. We are always filling the mapping from leafs to roots.
 

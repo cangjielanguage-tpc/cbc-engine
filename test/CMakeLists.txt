@@ -45,3 +45,8 @@ if(ENABLE_SANITIZERS)
 endif()
 
 gtest_discover_tests(cbc_test NO_PRETTY_VALUES PROPERTIES "${CBC_TEST_ENV_PROPERTIES}")
+
+add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../tools/encodings" "${CMAKE_CURRENT_BINARY_DIR}/encodings")
+if(NOT ENCODINGS_BUILD_TESTS)
+  add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../tools/encodings/test" "${CMAKE_CURRENT_BINARY_DIR}/encodings-test")
+endif()

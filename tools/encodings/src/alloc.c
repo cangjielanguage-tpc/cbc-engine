@@ -33,16 +33,19 @@ static uintptr_t align_up(uintptr_t value, uintptr_t alignment) {
 // Memory is guaranteed to be aligned for any standard C type.
 // Fails on out of memory.
 void* arena_alloc(Arena* arena, size_t size) {
+    if (size > SIZE_MAX - CHUNK_HEADER_SIZE || arena->cursor > UINTPTR_MAX - ALIGNMENT) {
+        xdie("allocation size overflow");
+    }
+    if (size == 0) size = 1;
 retry:;
 
     uintptr_t mem_start = align_up(arena->cursor, ALIGNMENT);
-    uintptr_t mem_end = mem_start + size;
-    if (mem_end < arena->end) {
-        arena->end = mem_end;
+    if (mem_start <= arena->end && size <= arena->end - mem_start) {
+        arena->cursor = mem_start + size;
         return (void*) mem_start;
     }
     if (size >= MANUAL_ALLOC_SIZE) {
-        return new_chunk(&arena->chunks, size + CHUNK_HEADER_SIZE);
+        return new_chunk(&arena->chunks, size + CHUNK_HEADER_SIZE)->memory;
     }
     struct Chunk* chunk = new_chunk(&arena->chunks, ARENA_CHUNK_SIZE);
     arena->cursor = (uintptr_t) chunk->memory;
@@ -51,7 +54,11 @@ retry:;
 }
 
 void arena_free(Arena* arena) {
-    for (struct Chunk* chunk = arena->chunks; chunk; chunk = chunk->next) {
+    struct Chunk* chunk = arena->chunks;
+    while (chunk) {
+        struct Chunk* next = chunk->next;
         free(chunk);
+        chunk = next;
     }
+    *arena = (Arena) {0};
 }

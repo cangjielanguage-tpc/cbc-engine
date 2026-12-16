@@ -11,9 +11,20 @@ file(GLOB_RECURSE ENCODINGS_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DI
 if(ENCODINGS_SOURCES)
   add_library(encodings STATIC ${ENCODINGS_SOURCES})
   target_include_directories(encodings
-    PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include"
-    PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include" "${CMAKE_CURRENT_SOURCE_DIR}/src"
   )
 else()
   message(STATUS "No encodings C sources found in src/; library target will be added when sources are available")
+endif()
+
+option(ENCODINGS_BUILD_TESTS "Build standalone expression tests" OFF)
+if(ENCODINGS_BUILD_TESTS)
+  enable_language(CXX)
+  enable_testing()
+  include(FetchContent)
+  FetchContent_Declare(googletest
+    URL https://github.com/google/googletest/archive/refs/tags/v1.14.0.zip
+  )
+  FetchContent_MakeAvailable(googletest)
+  add_subdirectory(test)
 endif()

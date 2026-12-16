@@ -4,7 +4,11 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define ARENA_INITIALIZER {}
+#define ARENA_INITIALIZER {0}
+
+#ifdef __cplusplus
+extern "C" {
+#endif
 
 struct Chunk;
 
@@ -19,5 +23,9 @@ typedef struct {
 void* arena_alloc(Arena* arena, size_t size);
 
 void arena_free(Arena* arena);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif // ALLOC_H
