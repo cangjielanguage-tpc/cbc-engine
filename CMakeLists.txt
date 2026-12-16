@@ -353,6 +353,7 @@ set_target_properties(cbcengine_shared PROPERTIES
   OUTPUT_NAME cbcengine
   LINKER_LANGUAGE CXX)
 target_include_directories(cbcengine_shared PUBLIC include third_party/mrt/include)
+install(FILES include/cbc_engine.h DESTINATION include)
 if(APPLE)
   target_link_libraries(cbcengine_shared PRIVATE cbcengine_static)
   target_link_options(cbcengine_shared PRIVATE "LINKER:-force_load,$<TARGET_FILE:cbcengine_static>")
