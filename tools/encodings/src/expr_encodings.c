@@ -96,7 +96,7 @@ void encode_expressions(ExprUniverse* universe, Entity root, char** result, uint
     }
 
     uint32_t offs_acc  = 0;
-    char* header        = compute_offset(buffer, header_size, &offs_acc);
+    char* header       = compute_offset(buffer, header_size, &offs_acc);
     char* offset_table = compute_offset(buffer, offset_table_size, &offs_acc);
     char* payload      = compute_offset(buffer, payload_size, &offs_acc);
     assert(offs_acc == total_size);

@@ -287,7 +287,6 @@ Entity cbc_encode_cons_method_code(CbcEncoder* encoder, Entity segment, Entity u
 }
 
 Entity cbc_encode_cons_constant(CbcEncoder* encoder, Tag kind, uint64_t value) {
-    if (kind != CBC_CONST_SIGNED && kind != CBC_CONST_UNSIGNED) xdie("invalid constant kind");
     return NEW_SORTED_LIST(encoder,
         field(encoder, CBC_PROP_ETAG, encoder->tags[CBC_ETAG_CONSTANT]),
         field(encoder, CBC_PROP_KIND, encoder->tags[kind]),
@@ -295,8 +294,6 @@ Entity cbc_encode_cons_constant(CbcEncoder* encoder, Tag kind, uint64_t value) {
 }
 
 Entity cbc_encode_cons_named_typesig(CbcEncoder* encoder, Tag kind, Entity name, Entity typeargs) {
-    if (kind != CBC_TYPE_NAMED && kind != CBC_TYPE_AOT_NAMED && kind != CBC_TYPE_OPTION &&
-        kind != CBC_TYPE_PRIMITIVE_ENUM && kind != CBC_TYPE_UNION_ENUM) xdie("invalid named signature kind");
     return NEW_SORTED_LIST(encoder,
         field(encoder, CBC_PROP_ETAG, encoder->tags[CBC_ETAG_TYPESIG]),
         field(encoder, CBC_PROP_TYPE, encoder->tags[kind]),
@@ -313,8 +310,6 @@ Entity cbc_encode_cons_functional_typesig(CbcEncoder* encoder, Entity args, Enti
 }
 
 Entity cbc_encode_cons_unary_typesig(CbcEncoder* encoder, Tag kind, Entity signature) {
-    if (kind != CBC_TYPE_ARRAY && kind != CBC_TYPE_CPOINTER && kind != CBC_TYPE_BOX &&
-        kind != CBC_TYPE_FST) xdie("invalid unary signature kind");
     return NEW_SORTED_LIST(encoder,
         field(encoder, CBC_PROP_ETAG, encoder->tags[CBC_ETAG_TYPESIG]),
         field(encoder, CBC_PROP_TYPE, encoder->tags[kind]),
@@ -330,7 +325,6 @@ Entity cbc_encode_cons_varray_typesig(CbcEncoder* encoder, Entity signature, Ent
 }
 
 Entity cbc_encode_cons_type_variable(CbcEncoder* encoder, Tag kind, Entity id) {
-    if (kind != CBC_TYPE_FUNC_VARIABLE && kind != CBC_TYPE_CLASS_VARIABLE) xdie("invalid type variable kind");
     return NEW_SORTED_LIST(encoder,
         field(encoder, CBC_PROP_ETAG, encoder->tags[CBC_ETAG_TYPESIG]),
         field(encoder, CBC_PROP_TYPE, encoder->tags[kind]),
@@ -338,9 +332,6 @@ Entity cbc_encode_cons_type_variable(CbcEncoder* encoder, Tag kind, Entity id) {
 }
 
 Entity cbc_encode_cons_field_ref_multi(CbcEncoder* encoder, Entity list) {
-    if (encoder->exprs_universe.tags[list] != EXPR_LIST ||
-        encoder->exprs_universe.expressions[list].entities == &entity_list_dummy)
-        xdie("multi-field reference requires nonempty references");
     return NEW_SORTED_LIST(encoder,
         field(encoder, CBC_PROP_ETAG, encoder->tags[CBC_ETAG_FIELD_REF]),
         field(encoder, CBC_PROP_KIND, encoder->tags[CBC_FIELD_REF_MULTI]),
