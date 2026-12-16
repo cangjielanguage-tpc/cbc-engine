@@ -162,32 +162,12 @@ typedef struct CbcFunction {
     struct FunctionHandle* fuh;
 } CbcFunction;
 
-/// Caller-owned buffer of consecutive eight-byte argument slots for an N2I call:
-///
-///     | integer register values | float register values | stack arguments |
-///     | iregArgsCount slots     | fregArgsCount slots   | ABI-defined tail |
-///
-/// Register sections are packed independently in register order, not source argument order.
-/// On x86-64, they populate IR1-IR6 and FR0-FR7 respectively. Counts include only
-/// populated register slots, including hidden arguments such as a struct-result pointer.
-/// Either register section may be empty; no padding is inserted between sections.
-/// TR points immediately after both register sections, at the first stack argument.
-/// Stack arguments follow the Cangjie ABI tail layout and are not regrouped by type.
-///
-/// Float values are stored as raw bits, not converted to integers. Float64 occupies
-/// a full slot; Float32 occupies the low 32 bits of a slot. Struct arguments use
-/// pointers to their storage rather than the C ABI's pass-by-value representation.
-/// The caller keeps the buffer and any pointed-to argument/result storage valid
-/// until the call returns. No buffer length is passed; the caller must provide
-/// enough storage for the register sections and all stack arguments.
-typedef void* ArgsBuffer;
-
 /// Invoke a dynamic interpreted handle on an initialized, registered Cangjie thread.
-/// Register counts: up to 6 integers on x86-64, 8 on AArch64 (9 with IR9 sret), and 8 floats.
-/// Returns IR1 and FR0; float results require a float/double-returning function pointer.
+/// Arguments follow signature order with C default promotions;
+/// Structs can only be passed by value (in accordance with Cangjie ABI).
+/// Result points to storage of the declared return type, or is NULL for void.
 /// Escaping exceptions return to native code with an unspecified result, then rethrow at I2N.
-CBC_EXPORT int64_t
-engine_call_n2i(struct FunctionHandle* fuh, ArgsBuffer buffer, size_t iregArgsCount, size_t fregArgsCount);
+CBC_EXPORT void engine_invoke_function(struct FunctionHandle* fuh, void* result, ...);
 
 /// Query the function with the given type and function names.
 /// The type name is the full name of the enclosing type and may itself contain

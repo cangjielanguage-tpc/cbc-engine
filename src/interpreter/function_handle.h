@@ -6,8 +6,10 @@
 #include <string_view>
 #include <variant>
 
+#include "cbc/move_resolver.h"
 #include "code.h"
 #include "engine/engine.h"
+#include "utils/span.h"
 
 /// Exposed flag for debugging purposes.
 /// If set, `FunctionHandle` instances would store method names.
@@ -47,6 +49,18 @@ using C2Call = void*;
 struct FunctionHandle {
 };
 
+struct CFuncInfo {
+    struct Argument {
+        Cbc::CbcTypeKind kind;
+        Cbc::Location location;
+    };
+
+    Utils::Span<const Argument> arguments;
+    Cbc::CbcTypeKind resultKind;
+    Cbc::Location resultLocation; // NIL if function returns scalar
+    uint32_t tailSize;
+};
+
 /// Function handle of cbc-provided function.
 struct DynamicFunctionHandle {
     DynamicFunctionHandle(C2Call c2call, Image::Identifier<Image::MethodDefinition> methodDef, char* debugName)
@@ -70,6 +84,7 @@ struct DynamicFunctionHandle {
     char* debugName;
 
     std::mutex lock;
+    std::atomic<CFuncInfo*> cfuncInfo { nullptr };
 };
 
 /// Represents AOT compiled function.

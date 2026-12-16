@@ -1,5 +1,8 @@
 #include "runtimesupport/impl/entrypoint.h"
 
+#include <alloca.h>
+#include <cstdarg>
+#include <cstdlib>
 #include <dlfcn.h>
 
 #include <cstring>
@@ -13,15 +16,18 @@
 #include "RTInterface.h"
 #include "asm_export.h"
 #include "asm_trampolines.h"
+#include "cbc/abi.h"
 #include "cbc_engine.h"
 #include "cbc_loader.h"
 #include "cjnative.h"
+#include "engine/decode/reader.h"
 #include "engine/engine.h"
 #include "engine/image/io/filesystem.h"
 #include "engine/options.h"
 #include "engine/resolving_output.h"
 #include "interpreter/ectype.h"
 #include "interpreter/function_handle.h"
+#include "resolution/resolution.h"
 #include "rt_interface.h"
 #include "runtimesupport/adapters.h"
 #include "runtimesupport/impl/rt_syms.h"
@@ -220,6 +226,55 @@ extern "C" Interpretation::Ectype* engine_fiber_data_init(DYN_CJThreadSpecificDa
 }
 
 namespace {
+
+static const Interpretation::CFuncInfo* GetCFuncInfo(Interpretation::DynamicFunctionHandle* fuh)
+{
+    if (auto* info = fuh->cfuncInfo.load(std::memory_order_acquire)) {
+        return info;
+    }
+
+    std::lock_guard guard(fuh->lock);
+    if (auto* info = fuh->cfuncInfo.load(std::memory_order_relaxed)) {
+        return info;
+    }
+
+    using Cbc::CbcTypeKind;
+    using Engine::TermKind;
+    using Interpretation::CFuncInfo;
+    Engine::Session session(Engine::GetEngineInstance());
+    Resolution::Resolver resolver(session, fuh->methodDef);
+    auto def       = Decode::Read(session, fuh->methodDef);
+    auto signature = Engine::TermManager::Resolve(session, def.Signature());
+
+    ASSERT(def->arity == 0);
+    ASSERT(def->abiKind == Image::MethodAbiKind::STATIC);
+
+    auto count = signature.GetLength() - 1;
+    auto* args = static_cast<CFuncInfo::Argument*>(std::malloc(sizeof(CFuncInfo::Argument) * count));
+    if (args == nullptr && count != 0) {
+        FATAL("out of memory");
+    }
+
+    auto* info      = new CFuncInfo();
+    info->arguments = { args, count };
+
+    Cbc::AbiAssigner abi;
+    info->resultKind     = resolver.Wrap(signature.Subterm(count)).GetKind();
+    info->resultLocation = def.GetABIFlags().Is(Image::MethodRefFlag::SRET) ? abi.ConsumeSret() : Cbc::Location::Nil();
+
+    for (uint32_t i = 0; i < count; i++) {
+        auto term = signature.Subterm(i);
+        auto kind = resolver.Wrap(term).GetKind();
+        if (kind == CbcTypeKind::REC || term.GetKind() == TermKind::C_POINTER || term.GetKind() == TermKind::BSTRING) {
+            kind = sizeof(void*) == 8 ? CbcTypeKind::U64 : CbcTypeKind::U32;
+        }
+        args[i] = { kind, abi.Consume(kind) };
+    }
+
+    info->tailSize = abi.MaxStackBytes();
+    fuh->cfuncInfo.store(info, std::memory_order_release);
+    return info;
+}
 
 CbcStatus SetTableOption(std::string_view key, std::string_view value)
 {
@@ -464,6 +519,78 @@ CBC_EXPORT CbcStatus engine_set_symbol_resolver(CbcDlsym dlsym)
 
 CBC_EXPORT CbcStatus engine_load() { return LoadEngine(); }
 
+CBC_EXPORT void engine_invoke_function(FunctionHandle* handle, void* result, ...)
+{
+    using Cbc::CbcTypeKind;
+
+    auto* fuh        = reinterpret_cast<Interpretation::DynamicFunctionHandle*>(handle);
+    const auto* info = GetCFuncInfo(fuh);
+
+    auto& interface = g_CJNativeInterfaceInstance;
+    // Leave before touching Ectype; the carrier may change during the transition.
+    bool leftSaferegion = interface.leaveSaferegion();
+    auto* tls           = static_cast<RTSupport::ThreadLocalData*>(interface.getThreadLocalData());
+    auto& slot   = tls->cjthread->ectype;
+    auto* ectype = slot ? static_cast<Interpretation::Ectype*>(slot) : engine_fiber_data_init(&slot);
+    auto* tail   = info->tailSize ? static_cast<uint8_t*>(alloca(info->tailSize)) : nullptr;
+
+    const auto desc = Cbc::AbiAssigner::PlatformDescription::FromTraits<Cbc::HOST_PLATFORM>();
+    auto put        = [&](Cbc::Location location, Interpretation::Value::Primitive value, CbcTypeKind kind) {
+        if (location.Kind() == Cbc::Location::IREG) {
+            ectype->Put(Cbc::IReg::From(location.IRegIdx()), value);
+        } else if (location.Kind() == Cbc::Location::FREG) {
+            ectype->Put(Cbc::FReg::From(location.FRegIdx()), value);
+        } else {
+            auto size = Cbc::StackArgSize(kind, desc.compactStackSlots);
+            std::memcpy(tail + location.StackOffset(), &value, size);
+        }
+    };
+
+    // Set SRET register.
+    if (info->resultLocation.Kind() != Cbc::Location::NIL) {
+        put(info->resultLocation,
+            Interpretation::Value::Primitive { .u64 = reinterpret_cast<uintptr_t>(result) },
+            CbcTypeKind::REC);
+    }
+
+    // Set argument registers.
+    va_list args;
+    va_start(args, result);
+    for (const auto& argument : info->arguments) {
+        Interpretation::Value::Primitive value { .u64 = 0 };
+        switch (argument.kind) {
+            case CbcTypeKind::BOOL:
+            case CbcTypeKind::U8:
+            case CbcTypeKind::U16:  value.u64 = va_arg(args, unsigned); break;
+            case CbcTypeKind::I8:
+            case CbcTypeKind::I16:  value.u64 = va_arg(args, int); break;
+            case CbcTypeKind::I32:  value.u64 = va_arg(args, int32_t); break;
+            case CbcTypeKind::U32:  value.u64 = va_arg(args, uint32_t); break;
+            case CbcTypeKind::I64:  value.u64 = va_arg(args, int64_t); break;
+            case CbcTypeKind::U64:  value.u64 = va_arg(args, uint64_t); break;
+            case CbcTypeKind::F16:  value.f16 = va_arg(args, double); break;
+            case CbcTypeKind::F32:  value.f32 = va_arg(args, double); break;
+            case CbcTypeKind::F64:  value.f64 = va_arg(args, double); break;
+            default:                FATAL("Unsupported N2I argument kind: %d", argument.kind);
+        }
+        put(argument.location, value, argument.kind);
+    }
+    va_end(args);
+
+    uint64_t results[2];
+    Asm::engine_call_n2i(fuh, ectype, tls, tail, results);
+
+    if (leftSaferegion) {
+        interface.enterSaferegion(false); // The stub restored the native unwind context.
+    }
+
+    // Set result if scalar value is returned.
+    if (result && info->resultLocation.Kind() == Cbc::Location::NIL && info->resultKind != CbcTypeKind::VOID) {
+        auto bits = results[Cbc::IsFloat(info->resultKind) ? 1 : 0];
+        std::memcpy(result, &bits, Cbc::StackArgSize(info->resultKind, true));
+    }
+}
+
 CBC_EXPORT CbcStatus engine_query_function(
     CbcFunction* rloc, char const* typeName, char const* funcName, int needTrampoline
 )
@@ -598,6 +725,19 @@ CBC_EXPORT int interpreter_bridge_init(
         return 1;
     }
 
+    if (rtInterf->carrierSpecificOffset != TLS_FIBER_DATA_OFFSET ||
+        rtInterf->cjThreadSpecificOffset != FIBER_DATA_ECTYPE_OFFSET) {
+        LOG_ERROR(
+            RTSupport::Log::rt,
+            "Unexpected TLS offsets: carrier expected {}, actual {}; ectype expected {}, actual {}",
+            TLS_FIBER_DATA_OFFSET,
+            rtInterf->carrierSpecificOffset,
+            FIBER_DATA_ECTYPE_OFFSET,
+            rtInterf->cjThreadSpecificOffset
+        );
+        return 1;
+    }
+
     if (!RTSupport::Initialize(rtInterf)) {
         LOG_ERROR(RTSupport::Log::rt, "failed to initialize runtime symbols");
         return 1;
@@ -635,8 +775,6 @@ CBC_EXPORT int interpreter_bridge_init(
 
     Asm::engine_i2n_stub = g_CJNativeInterfaceInstance.i2nStub;
 
-    Asm::engine_enter_saferegion             = g_CJNativeInterfaceInstance.enterSaferegion;
-    Asm::engine_leave_saferegion             = g_CJNativeInterfaceInstance.leaveSaferegion;
     Asm::engine_get_published_unwind_context = g_CJNativeInterfaceInstance.getPublishedUnwindContext;
     Asm::engine_set_published_unwind_context = g_CJNativeInterfaceInstance.setPublishedUnwindContext;
     Asm::engine_set_stack_grow               = g_CJNativeInterfaceInstance.setStackGrow;
