@@ -192,6 +192,18 @@ TEST_ASM(CbcTest, DirectCall)
     ASSERT_EQ(res.u32, 28);
 }
 
+// `main` has a state point (the call), no typed slots and no @live annotations, so its GC map is omitted.
+TEST_ASM(CbcTest, MethodWithoutGcMapHasEmptyRecordAtEveryStatePoint)
+{
+    auto* info = OpenAndRewrite("main", "direct-call.asm");
+    ASSERT_NE(info, nullptr);
+    auto& records = info->gcInfo.positionalInfo;
+    ASSERT_EQ(records.Size(), 1u);
+    EXPECT_EQ(records[0].regMask, 0);
+    EXPECT_EQ(records[0].untypedRefSlots.Size(), 0u);
+    EXPECT_EQ(records[0].mutPairs.Size(), 0u);
+}
+
 // The trailing arguments do not fit the IReg head area, so the rewriter stores
 // them through st.stack.param relative to the caller's frame bot. The mock must
 // supply a real area for those stores.

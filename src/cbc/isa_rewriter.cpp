@@ -2120,33 +2120,42 @@ static Utils::Vector<Interpretation::GCPositionalInfo> CalculatePositionalGCInfo
     auto livenessInfo = Decode::GetLivenessInfo(session, code);
 
     Utils::Vector<Interpretation::GCPositionalInfo> posInfo;
-    posInfo.Reserve(livenessInfo.Size());
 
     std::unordered_map<ssize_t, Image::LivenessInfo const&> infos;
     for (const auto& info : livenessInfo) {
         infos.insert({ info.cbcPos, info });
     }
 
+    // A method without typed slots may omit its GC map. The GC readers need a record at every state point, so each
+    // one then gets an empty record. Otherwise a state point without a record is skipped.
+    const bool elided = livenessInfo.Size() == 0 && code.StackAllocSigsCount() == 0;
+    posInfo.Reserve(elided ? statePoints.Size() : livenessInfo.Size());
+
     for (auto& point : statePoints) {
         auto originalPos  = point.originalPos;
         auto rewrittenPos = emitter.LabelPosition(point.label);
         auto it           = infos.find(originalPos);
-        if (it == infos.end()) {
+        auto* info        = it == infos.end() ? nullptr : &it->second;
+        if (info == nullptr && !elided) {
             continue;
         } else if (rewrittenPos > UINT32_MAX) {
             FATAL("Position too big");
         }
-        auto& info = it->second;
 
-        posInfo.PushBack({ .rewrittenPos    = (uint32_t)rewrittenPos,
-                           .regMask         = info.regMask,
-                           .untypedRefSlots = info.refSlotNums,
-                           .paramRefSlots   = point.paramRefSlots,
-                           .paramRecSlots   = point.paramRecSlots,
-                           .mutPairs        = {} });
+        posInfo.PushBack(
+            { .rewrittenPos    = (uint32_t)rewrittenPos,
+              .regMask         = info != nullptr ? info->regMask : uint16_t(0),
+              .untypedRefSlots = info != nullptr ? info->refSlotNums : Utils::Vector<uint32_t> {},
+              .paramRefSlots   = point.paramRefSlots,
+              .paramRecSlots   = point.paramRecSlots,
+              .mutPairs        = {} }
+        );
+        if (info == nullptr) {
+            continue;
+        }
 
-        posInfo.Back().mutPairs.Reserve(info.mutPairs.Size());
-        for (const auto& pair : info.mutPairs) {
+        posInfo.Back().mutPairs.Reserve(info->mutPairs.Size());
+        for (const auto& pair : info->mutPairs) {
             auto mutRes = std::pair(
                 Interpretation::Resource { .idx = pair.first }, Interpretation::Resource { .idx = pair.second }
             );

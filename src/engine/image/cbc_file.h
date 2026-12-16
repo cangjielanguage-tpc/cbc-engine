@@ -444,7 +444,7 @@ public:
 
     uint32_t UntypedSlotCount() { return untypedSlotCount; }
 
-    uint32_t StackAllocSigsCount() { return stackAllocSigsCount; }
+    uint32_t StackAllocSigsCount() const { return stackAllocSigsCount; }
 
     uint32_t* StackAllocSigs() { return stackAllocSigs; }
 
