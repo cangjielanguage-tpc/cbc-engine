@@ -251,6 +251,7 @@ struct IsaParserImpl {
         }
         switch (opc) {
             ISA_OPCODES(PARSE_ONE_CASES)
+            default: FATAL("unknown CBC opcode 0x%02x", (unsigned)opc);
         }
     }
 
@@ -1193,7 +1194,7 @@ struct IsaParserImpl {
         &JumpWide,
     };
 
-    static void Unreachable(IsaParser& parser) {}
+    static void Unreachable(IsaParser& parser) { FATAL("invalid CBC opcode (stray prefix or _END)"); }
 };
 
 void IsaParser::ParseOne() { IsaParserImpl::ParseOne(*this); }
