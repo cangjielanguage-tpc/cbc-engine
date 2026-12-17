@@ -253,28 +253,21 @@ using CheckedCastOp = CastCode<CheckedCasts>;
     X(FMOVI16, B4xri16, "fmovi.16 $1fr bits=$2U16")                                                                    \
     X(FMOVI32, B6xri32, "fmovi.32 $1fr $2F32")                                                                         \
     X(FMOVI64, B10xri64, "fmovi.64 $1fr $2F64")                                                                        \
-    X(BCC16I, B4xi12rr, "fbcc.16 $0cc $2fr $3fr $1I12")                                                                \
-    X(BCC32I, B4xi12rr, "bcc.32 $0cc $2ir $3ir $1I12")                                                                 \
-    X(BCC64I, B4xi12rr, "bcc.64 $0cc $2ir $3ir $1I12")                                                                 \
-    X(BCC16L, B4xi12rr, "fbcc.16 $0cc $2fr $3fr $1I12L")                                                               \
-    X(BCC32L, B4xi12rr, "bcc.32 $0cc $2ir $3ir $1I12L")                                                                \
-    X(BCC64L, B4xi12rr, "bcc.64 $0cc $2ir $3ir $1I12L")                                                                \
-    X(BCCI32I, B5xi12ri12, "bcc.32 $0cc $2ir $3I12 $1I12")                                                             \
-    X(BCCI64I, B5xi12ri12, "bcc.64 $0cc $2ir $3I12 $1I12")                                                             \
-    X(BCCI32L, B5xi12ri12, "bcc.32 $0cc $2ir $3I12 $1I12L")                                                            \
-    X(BCCI64L, B5xi12ri12, "bcc.64 $0cc $2ir $3I12 $1I12L")                                                            \
-    X(BCCL32I, B5xi12ri12, "bcc.32 $0cc $2ir $3I12L $1I12")                                                            \
-    X(BCCL64I, B5xi12ri12, "bcc.64 $0cc $2ir $3I12L $1I12")                                                            \
-    X(BCCL32L, B5xi12ri12, "bcc.32 $0cc $2ir $3I12L $1I12L")                                                           \
-    X(BCCL64L, B5xi12ri12, "bcc.64 $0cc $2ir $3I12L $1I12L")                                                           \
+    X(BCC16, B7xrrri32, "fbcc.16 $0cc $2fr $3fr $4I32")                                                                \
+    X(BCC32, B7xrrri32, "bcc.32 $0cc $2ir $3ir $4I32")                                                                 \
+    X(BCC64, B7xrrri32, "bcc.64 $0cc $2ir $3ir $4I32")                                                                 \
+    X(BCCI32I, B8xi12ri32, "bcc.32 $0cc $2ir $1I12 $3I32")                                                             \
+    X(BCCI64I, B8xi12ri32, "bcc.64 $0cc $2ir $1I12 $3I32")                                                             \
+    X(BCCI32W, B14xri64i32, "bcc.32 $0cc $1ir $2I64 $3I32")                                                            \
+    X(BCCI64W, B14xri64i32, "bcc.64 $0cc $1ir $2I64 $3I32")                                                            \
     X(JMP32, B5i32, "jmp $0I32")                                                                                       \
     X(BRANCH_IS_REF, B3xi12, "branch.is.ref $0ir $1I12")                                                               \
     X(BIN32, B3xrrr, "$0bin.32 $1ir $2ir $3ir")                                                                        \
     X(BIN64, B3xrrr, "$0bin.64 $1ir $2ir $3ir")                                                                        \
     X(BINI32I, B4xi12rr, "$0bin.32 $2ir $3ir $1I12")                                                                   \
     X(BINI64I, B4xi12rr, "$0bin.64 $2ir $3ir $1I12")                                                                   \
-    X(BINI32L, B4xi12rr, "$0bin.32 $2ir $3ir $1I12L")                                                                  \
-    X(BINI64L, B4xi12rr, "$0bin.64 $2ir $3ir $1I12L")                                                                  \
+    X(BINI32W, B11xrrri64, "$0bin.32 $2ir $3ir $1I64")                                                                 \
+    X(BINI64W, B11xrrri64, "$0bin.64 $2ir $3ir $1I64")                                                                 \
     X(FBIN16, B3xrrr, "$0fop.16 $1fr $2fr $3fr")                                                                       \
     X(FBIN32, B3xrrr, "$0fop.32 $1fr $2fr $3fr")                                                                       \
     X(FBIN64, B3xrrr, "$0fop.64 $1fr $2fr $3fr")                                                                       \
@@ -298,8 +291,8 @@ using CheckedCastOp = CastCode<CheckedCasts>;
     X(SPAWN, B9i64, "spawn $0U64")                                                                                     \
     X(SPAWN_FUTURE, B1, "spawn.future")                                                                                \
     /* Integral Load/Store instructions start */                                                                       \
-    X(LOAD_ADDR, B4xri16, "ld.addr.$0ldk $1ir $2U16L")                                                                 \
-    X(STORE_ADDR, B4xri16, "st.addr.$0stk $1ir $2U16L")                                                                \
+    X(LOAD_ADDR, B10xri64, "ld.addr.$0ldk $1ir $2U64")                                                                 \
+    X(STORE_ADDR, B10xri64, "st.addr.$0stk $1ir $2U64")                                                                \
     X(LOAD_OBJ, B4xi12rr, "ld.$0ldk $2ir [$3ir $1U12]")                                                                \
     X(STORE_OBJ, B4xi12rr, "st.$0stk $2ir [$3ir $1U12]")                                                               \
     X(LOAD_ARR, B3xrrr, "ld.arr.$0ldk $1ir $2ir $3ir")                                                                 \
@@ -346,17 +339,17 @@ using CheckedCastOp = CastCode<CheckedCasts>;
     X(FSCC64, B3xrrr, "fscc.64 $0cc $1ir $2fr $3fr")                                                                   \
     X(SCCI32I, B4xi12rr, "scci.32 $0cc $2ir $3ir $1I12")                                                               \
     X(SCCI64I, B4xi12rr, "scci.64 $0cc $2ir $3ir $1I12")                                                               \
-    X(SCCI32L, B4xi12rr, "scci.32 $0cc $2ir $3ir $1I12L")                                                              \
-    X(SCCI64L, B4xi12rr, "scci.64 $0cc $2ir $3ir $1I12L")                                                              \
+    X(SCCI32W, B11xrrri64, "scci.32 $0cc $2ir $3ir $1I64")                                                             \
+    X(SCCI64W, B11xrrri64, "scci.64 $0cc $2ir $3ir $1I64")                                                             \
     X(TYPE_ARG, B4xi12rr, "type.arg $2ir $3ir $1I12")                                                                  \
     X(CAST, UncheckedCastInstruction, "cast $0cast $1ir $2ir")                /* FIXME: ir/fr */                       \
     X(CHECKED_CAST, CheckedCastInstruction, "checked.cast $0ccast $1ir $2ir") /* FIXME: ir/fr */                       \
     X(CALL_CLOSURE, B1, "call.closure")                                                                                \
     X(CALL_CLOSURE_SRET, B1, "call.closure.sret")                                                                      \
     X(CALL_CLOSURE_GENERIC, B1, "call.closure.g")                                                                      \
-    X(DIRECT_CALL_2I, B3xi12, "call.2i $1I12L")                                                                        \
-    X(DIRECT_CALL_2C, B3xi12, "call.2c $1I12L")                                                                        \
-    X(DIRECT_CALL_2N, B4xi12i8, "call.2n $1I12L ($0I4, $2U8)")                                                         \
+    X(DIRECT_CALL_2I, B9i64, "call.2i $0I64")                                                                          \
+    X(DIRECT_CALL_2C, B9i64, "call.2c $0I64")                                                                          \
+    X(DIRECT_CALL_2N, DirectNativeCall, "call.2n $0I64 ($1I64, $2U8)")                                                 \
     X(CALL_CFUNC, B3xri8, "call.cfunc $1ir ($0I4, $2U8)")                                                              \
     X(VIRTUAL_CALL, VirtualCall, "vcall $0U16 $1U16")                                                                  \
     X(INTERFACE_CALL, InterfaceCall, "icall.$2U8 $0U16 $1U64 outer=$3U16 this=$4U16")                                  \
@@ -463,13 +456,11 @@ using CheckedCastOp = CastCode<CheckedCasts>;
     X(STORE_FRAME_IMM_2, StoreFrameImm, "st.frame.imm.2 $0stk $1U16 $2U32")                                            \
     X(STORE_FRAME_IMM_4, StoreFrameImm, "st.frame.imm.4 $0stk $1U32 $2U32")                                            \
     X(STORE_FRAME_IMM_8, StoreFrameImm, "st.frame.imm.8 $0stk $1U64 $2U32")                                            \
-    X(TYPESIZE, B2rr, "size.g $0ir $1ir")                                                                             \
+    X(TYPESIZE, B2rr, "size.g $0ir $1ir")                                                                              \
     X(TYPEALIGN, B2rr, "align.g $0ir $1ir")
 
 namespace Cbc {
 namespace RT {
-
-constexpr int LIT_TABLE_SIZE = 4096;
 
 class Opcode {
 public:
@@ -511,21 +502,6 @@ template <> struct CastKindInfo<Format::UncheckedCasts> {
 template <> struct CastKindInfo<Format::CheckedCasts> {
     static constexpr Opcode OPC                = Opcode::CHECKED_CAST;
     static constexpr std::string_view MNEMONIC = "checked.cast";
-};
-
-class ImmKind {
-public:
-    enum Value : uint32_t {
-        VALUE   = 0b00,
-        LITERAL = 0b01,
-    };
-
-    constexpr ImmKind(const Value raw) : _value(raw) {}
-
-    constexpr operator Value() const { return _value; }
-
-private:
-    Value _value;
 };
 
 struct B1 {
@@ -635,19 +611,21 @@ struct B3xi12 {
     }
 };
 
-struct B4xi12i8 {
-    static constexpr int SIZE = 4;
+struct DirectNativeCall {
+    static constexpr int SIZE = 11;
 
     Opcode opc;
-    Format::XImm12 xi12;
-    Format::Imm8 imm8;
+    Format::Imm64 target;
+    uint8_t vecRegCount;
+    uint8_t stackArgsSize;
 
-    static B4xi12i8 Decode(Decoder::ByteReader& reader)
+    static DirectNativeCall Decode(Decoder::ByteReader& reader)
     {
-        auto opc  = Opcode::Decode(reader);
-        auto xi12 = Format::XImm12::Decode(reader);
-        auto imm8 = Format::Imm8::Decode(reader);
-        return B4xi12i8 { opc, xi12, imm8 };
+        auto opc           = Opcode::Decode(reader);
+        auto target        = Format::Imm64::Decode(reader);
+        auto vecRegCount   = reader.Read8();
+        auto stackArgsSize = reader.Read8();
+        return DirectNativeCall { opc, target, vecRegCount, stackArgsSize };
     }
 };
 
@@ -1091,19 +1069,21 @@ struct ConstIndexGeneric {
     }
 };
 
-struct B5xi12ri12 {
-    static constexpr int SIZE = 5;
+struct B8xi12ri32 {
+    static constexpr int SIZE = 8;
 
     Opcode opc;
     Format::XImm12 xi12;
-    Format::RImm12 ri12;
+    Format::XR xr;
+    Format::Imm32 imm32;
 
-    static B5xi12ri12 Decode(Decoder::ByteReader& reader)
+    static B8xi12ri32 Decode(Decoder::ByteReader& reader)
     {
-        auto opc  = Opcode::Decode(reader);
-        auto xi12 = Format::XImm12::Decode(reader);
-        auto ri12 = Format::RImm12::Decode(reader);
-        return B5xi12ri12 { opc, xi12, ri12 };
+        auto opc   = Opcode::Decode(reader);
+        auto xi12  = Format::XImm12::Decode(reader);
+        auto xr    = Format::XR::Decode(reader);
+        auto imm32 = Format::Imm32::Decode(reader);
+        return B8xi12ri32 { opc, xi12, xr, imm32 };
     }
 };
 
@@ -1202,6 +1182,8 @@ struct B9i64 {
 };
 
 struct B7xrrri32 {
+    static constexpr int SIZE = 7;
+
     Opcode opc;
     Format::XR xr;
     Format::RR rr;
@@ -1214,6 +1196,42 @@ struct B7xrrri32 {
         auto rr    = Format::RR::Decode(reader);
         auto imm32 = Format::Imm32::Decode(reader);
         return B7xrrri32 { opc, xr, rr, imm32 };
+    }
+};
+
+struct B11xrrri64 {
+    static constexpr int SIZE = 11;
+
+    Opcode opc;
+    Format::XR xr;
+    Format::RR rr;
+    Format::Imm64 imm64;
+
+    static B11xrrri64 Decode(Decoder::ByteReader& reader)
+    {
+        auto opc   = Opcode::Decode(reader);
+        auto xr    = Format::XR::Decode(reader);
+        auto rr    = Format::RR::Decode(reader);
+        auto imm64 = Format::Imm64::Decode(reader);
+        return { opc, xr, rr, imm64 };
+    }
+};
+
+struct B14xri64i32 {
+    static constexpr int SIZE = 14;
+
+    Opcode opc;
+    Format::XR xr;
+    Format::Imm64 imm64;
+    Format::Imm32 imm32;
+
+    static B14xri64i32 Decode(Decoder::ByteReader& reader)
+    {
+        auto opc   = Opcode::Decode(reader);
+        auto xr    = Format::XR::Decode(reader);
+        auto imm64 = Format::Imm64::Decode(reader);
+        auto imm32 = Format::Imm32::Decode(reader);
+        return { opc, xr, imm64, imm32 };
     }
 };
 

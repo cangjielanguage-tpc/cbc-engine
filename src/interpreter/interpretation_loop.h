@@ -4,7 +4,6 @@
 #include "ectype.h"
 #include "frame.h"
 #include "interpreter/function_handle.h"
-#include "literals.h"
 #include "runtimesupport/runtime.h"
 #include "int_thunk.h"
 #include <cstdint>
@@ -42,8 +41,7 @@ void InterpretationStart(DynamicFunctionHandle* handle, Ectype* ectype);
 void InterpretationEnd(DynamicFunctionHandle* handle, Ectype* ectype);
 
 Thunk InterpretationLoop(
-    Ectype* ectype, Frame frame, RTSupport::ThreadHandle handle, LiteralTable* literals, Decoder::ByteReader& reader0,
-    uintptr_t frameBot
+    Ectype* ectype, Frame frame, RTSupport::ThreadHandle handle, Decoder::ByteReader& reader0, uintptr_t frameBot
 );
 
 } // namespace Interpretation

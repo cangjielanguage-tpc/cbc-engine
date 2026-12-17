@@ -5,6 +5,7 @@
 #include "cbc/isa_rt.h"
 #include "engine/terms.h"
 #include "interpreter.h"
+#include "string_storage.h"
 #include "interpreter/ectype.h"
 #include "interpreter/implicit_exceptions.h"
 #include "interpreter/loggers.h"
@@ -130,14 +131,13 @@ Interpretation::Thunk engine_interpretation_loop(
     Ectype* ectype,
     Frame frame,
     RTSupport::ThreadHandle handle,
-    LiteralTable* literals,
     Decoder::ByteReader& reader0,
     uintptr_t frameBot
 )
 {
 #define NEXT goto* MAIN_TABLE[reader.PeekOpcode()]
 #define NEXT_COND(successful) goto* MAIN_TABLE[(successful) ? reader.PeekOpcode() : 0]
-    Interpretation::Interpreter interpreter(ectype, frame, handle, literals);
+    Interpretation::Interpreter interpreter(ectype, frame, handle);
     Decoder::ByteReader reader = reader0;
 #define JUMP                                                                                                           \
     reader.Advance(delta);                                                                                             \
@@ -205,7 +205,7 @@ Interpretation::Thunk engine_interpretation_loop(
 #else
     #define LOG_INSTR                                                                                                  \
         LOG_TRACE(Log::interpretation, [&](Stream::Output& logger) {                                                   \
-            Cbc::RT::Log(literals, logger, reader.Cursor(), start, ectype->funcCtr);                                   \
+            Cbc::RT::Log(logger, reader.Cursor(), start, ectype->funcCtr);                                             \
         });
     // TODO: add ectype ptr as ID of thread.
     auto start = reader.Start();
@@ -311,101 +311,54 @@ LABEL(FMOVI64) {
     interpreter.MovI(args.xr.r.FR(), args.imm64.dimm);
     NEXT;
 }
-LABEL(BCC16I) {
-    auto args = B4xi12rr::Decode(reader);
-    int64_t delta = interpreter.template Bcc<ImmKind::VALUE, Width::W16>(
-        args.xi12.imm4.CC(), args.rr.x.FR(), args.rr.y.FR(), args.xi12.imm12
+LABEL(BCC16) {
+    auto args = B7xrrri32::Decode(reader);
+    int64_t delta = interpreter.template Bcc<Width::W16>(
+        args.xr.imm.CC(), args.rr.x.FR(), args.rr.y.FR(), static_cast<int32_t>(args.imm32.imm)
     );
     JUMP;
 }
-LABEL(BCC32I) {
-    auto args = B4xi12rr::Decode(reader);
-    int64_t delta = interpreter.template Bcc<ImmKind::VALUE, Width::W32>(
-        args.xi12.imm4.CC(), args.rr.x, args.rr.y, args.xi12.imm12
+LABEL(BCC32) {
+    auto args = B7xrrri32::Decode(reader);
+    int64_t delta = interpreter.template Bcc<Width::W32>(
+        args.xr.imm.CC(), args.rr.x, args.rr.y, static_cast<int32_t>(args.imm32.imm)
     );
     JUMP;
 }
-LABEL(BCC16L) {
-    auto args = B4xi12rr::Decode(reader);
-    int64_t delta = interpreter.template Bcc<ImmKind::LITERAL, Width::W16>(
-        args.xi12.imm4.CC(), args.rr.x.FR(), args.rr.y.FR(), args.xi12.imm12
-    );
-    JUMP;
-}
-LABEL(BCC32L) {
-    auto args = B4xi12rr::Decode(reader);
-    int64_t delta = interpreter.template Bcc<ImmKind::LITERAL, Width::W32>(
-        args.xi12.imm4.CC(), args.rr.x, args.rr.y, args.xi12.imm12
-    );
-    JUMP;
-}
-LABEL(BCC64I) {
-    auto args = B4xi12rr::Decode(reader);
-    int64_t delta = interpreter.template Bcc<ImmKind::VALUE, Width::W64>(
-        args.xi12.imm4.CC(), args.rr.x, args.rr.y, args.xi12.imm12
-    );
-    JUMP;
-}
-LABEL(BCC64L) {
-    auto args = B4xi12rr::Decode(reader);
-    int64_t delta = interpreter.template Bcc<ImmKind::LITERAL, Width::W64>(
-        args.xi12.imm4.CC(), args.rr.x, args.rr.y, args.xi12.imm12
+LABEL(BCC64) {
+    auto args = B7xrrri32::Decode(reader);
+    int64_t delta = interpreter.template Bcc<Width::W64>(
+        args.xr.imm.CC(), args.rr.x, args.rr.y, static_cast<int32_t>(args.imm32.imm)
     );
     JUMP;
 }
 LABEL(BCCI32I) {
-    auto args = B5xi12ri12::Decode(reader);
-    int64_t delta = interpreter.template BccImm<ImmKind::VALUE, ImmKind::VALUE, Width::W32>(
-        args.xi12.imm4.CC(), args.ri12.r.IR(), args.ri12.imm12, args.xi12.imm12
+    auto args = B8xi12ri32::Decode(reader);
+    int64_t delta = interpreter.template BccImm<Width::W32>(
+        args.xi12.imm4.CC(), args.xr.r.IR(), MathUtils::SignExtend<uint64_t>(args.xi12.imm12, 12),
+        static_cast<int32_t>(args.imm32.imm)
     );
     JUMP;
 }
 LABEL(BCCI64I) {
-    auto args = B5xi12ri12::Decode(reader);
-    int64_t delta = interpreter.template BccImm<ImmKind::VALUE, ImmKind::VALUE, Width::W64>(
-        args.xi12.imm4.CC(), args.ri12.r.IR(), args.ri12.imm12, args.xi12.imm12
+    auto args = B8xi12ri32::Decode(reader);
+    int64_t delta = interpreter.template BccImm<Width::W64>(
+        args.xi12.imm4.CC(), args.xr.r.IR(), MathUtils::SignExtend<uint64_t>(args.xi12.imm12, 12),
+        static_cast<int32_t>(args.imm32.imm)
     );
     JUMP;
 }
-LABEL(BCCI32L) {
-    auto args = B5xi12ri12::Decode(reader);
-    int64_t delta = interpreter.template BccImm<ImmKind::VALUE, ImmKind::LITERAL, Width::W32>(
-        args.xi12.imm4.CC(), args.ri12.r.IR(), args.ri12.imm12, args.xi12.imm12
+LABEL(BCCI32W) {
+    auto args = B14xri64i32::Decode(reader);
+    int64_t delta = interpreter.template BccImm<Width::W32>(
+        args.xr.imm.CC(), args.xr.r.IR(), args.imm64.imm, static_cast<int32_t>(args.imm32.imm)
     );
     JUMP;
 }
-LABEL(BCCI64L) {
-    auto args = B5xi12ri12::Decode(reader);
-    int64_t delta = interpreter.template BccImm<ImmKind::VALUE, ImmKind::LITERAL, Width::W64>(
-        args.xi12.imm4.CC(), args.ri12.r.IR(), args.ri12.imm12, args.xi12.imm12
-    );
-    JUMP;
-}
-LABEL(BCCL32I) {
-    auto args = B5xi12ri12::Decode(reader);
-    int64_t delta = interpreter.template BccImm<ImmKind::LITERAL, ImmKind::VALUE, Width::W32>(
-        args.xi12.imm4.CC(), args.ri12.r.IR(), args.ri12.imm12, args.xi12.imm12
-    );
-    JUMP;
-}
-LABEL(BCCL64I) {
-    auto args = B5xi12ri12::Decode(reader);
-    int64_t delta = interpreter.template BccImm<ImmKind::LITERAL, ImmKind::VALUE, Width::W64>(
-        args.xi12.imm4.CC(), args.ri12.r.IR(), args.ri12.imm12, args.xi12.imm12
-    );
-    JUMP;
-}
-LABEL(BCCL32L) {
-    auto args = B5xi12ri12::Decode(reader);
-    int64_t delta = interpreter.template BccImm<ImmKind::LITERAL, ImmKind::LITERAL, Width::W32>(
-        args.xi12.imm4.CC(), args.ri12.r.IR(), args.ri12.imm12, args.xi12.imm12
-    );
-    JUMP;
-}
-LABEL(BCCL64L) {
-    auto args = B5xi12ri12::Decode(reader);
-    int64_t delta = interpreter.template BccImm<ImmKind::LITERAL, ImmKind::LITERAL, Width::W64>(
-        args.xi12.imm4.CC(), args.ri12.r.IR(), args.ri12.imm12, args.xi12.imm12
+LABEL(BCCI64W) {
+    auto args = B14xri64i32::Decode(reader);
+    int64_t delta = interpreter.template BccImm<Width::W64>(
+        args.xr.imm.CC(), args.xr.r.IR(), args.imm64.imm, static_cast<int32_t>(args.imm32.imm)
     );
     JUMP;
 }
@@ -439,29 +392,29 @@ LABEL(BIN64) {
 }
 LABEL(BINI32I) {
     auto args = B4xi12rr::Decode(reader);
-    bool successful = interpreter.template BinaryImm<ImmKind::VALUE, Width::W32>(
-        args.xi12.imm4.Common(), args.rr.x.IR(), args.rr.y.IR(), args.xi12.imm12
+    bool successful = interpreter.template BinaryImm<Width::W32>(
+        args.xi12.imm4.Common(), args.rr.x.IR(), args.rr.y.IR(), MathUtils::SignExtend<uint64_t>(args.xi12.imm12, 12)
     );
     NEXT_COND(successful);
 }
 LABEL(BINI64I) {
     auto args = B4xi12rr::Decode(reader);
-    bool successful = interpreter.template BinaryImm<ImmKind::VALUE, Width::W64>(
-        args.xi12.imm4.Common(), args.rr.x.IR(), args.rr.y.IR(), args.xi12.imm12
+    bool successful = interpreter.template BinaryImm<Width::W64>(
+        args.xi12.imm4.Common(), args.rr.x.IR(), args.rr.y.IR(), MathUtils::SignExtend<uint64_t>(args.xi12.imm12, 12)
     );
     NEXT_COND(successful);
 }
-LABEL(BINI32L) {
-    auto args = B4xi12rr::Decode(reader);
-    bool successful = interpreter.template BinaryImm<ImmKind::LITERAL, Width::W32>(
-        args.xi12.imm4.Common(), args.rr.x.IR(), args.rr.y.IR(), args.xi12.imm12
+LABEL(BINI32W) {
+    auto args = B11xrrri64::Decode(reader);
+    bool successful = interpreter.template BinaryImm<Width::W32>(
+        args.xr.imm.Common(), args.rr.x.IR(), args.rr.y.IR(), args.imm64.imm
     );
     NEXT_COND(successful);
 }
-LABEL(BINI64L) {
-    auto args = B4xi12rr::Decode(reader);
-    bool successful = interpreter.template BinaryImm<ImmKind::LITERAL, Width::W64>(
-        args.xi12.imm4.Common(), args.rr.x.IR(), args.rr.y.IR(), args.xi12.imm12
+LABEL(BINI64W) {
+    auto args = B11xrrri64::Decode(reader);
+    bool successful = interpreter.template BinaryImm<Width::W64>(
+        args.xr.imm.Common(), args.rr.x.IR(), args.rr.y.IR(), args.imm64.imm
     );
     NEXT_COND(successful);
 }
@@ -824,15 +777,13 @@ LABEL(NEWARR_G) {
     return { ThunkOp::NewArray, type.Raw() };
 }
 LABEL(LOAD_ADDR) {
-    auto args = B4xri16::Decode(reader);
-    auto location   = literals->at(args.imm16.imm).u64;
-    bool successful = interpreter.LoadAddr(args.xr.imm.LDK(), args.xr.r, location);
+    auto args = B10xri64::Decode(reader);
+    bool successful = interpreter.LoadAddr(args.xr.imm.LDK(), args.xr.r, args.imm64.imm);
     NEXT_COND(successful);
 }
 LABEL(STORE_ADDR) {
-    auto args = B4xri16::Decode(reader);
-    auto location   = literals->at(args.imm16.imm).u64;
-    bool successful = interpreter.StoreAddr(args.xr.imm.STK(), args.xr.r, location);
+    auto args = B10xri64::Decode(reader);
+    bool successful = interpreter.StoreAddr(args.xr.imm.STK(), args.xr.r, args.imm64.imm);
     NEXT_COND(successful);
 }
 LOAD_OBJ_F:
@@ -1172,30 +1123,26 @@ LABEL(FSCC64) {
 }
 LABEL(SCCI32I) {
     auto args = B4xi12rr::Decode(reader);
-    interpreter.template SCCImm<ImmKind::VALUE, Width::W32>(
-        args.xi12.imm4.CC(), args.rr.x.IR(), args.rr.y.IR(), args.xi12.imm12
+    interpreter.template SCCImm<Width::W32>(
+        args.xi12.imm4.CC(), args.rr.x.IR(), args.rr.y.IR(), MathUtils::SignExtend<uint64_t>(args.xi12.imm12, 12)
     );
     NEXT;
 }
 LABEL(SCCI64I) {
     auto args = B4xi12rr::Decode(reader);
-    interpreter.template SCCImm<ImmKind::VALUE, Width::W64>(
-        args.xi12.imm4.CC(), args.rr.x.IR(), args.rr.y.IR(), args.xi12.imm12
+    interpreter.template SCCImm<Width::W64>(
+        args.xi12.imm4.CC(), args.rr.x.IR(), args.rr.y.IR(), MathUtils::SignExtend<uint64_t>(args.xi12.imm12, 12)
     );
     NEXT;
 }
-LABEL(SCCI32L) {
-    auto args = B4xi12rr::Decode(reader);
-    interpreter.template SCCImm<ImmKind::LITERAL, Width::W32>(
-        args.xi12.imm4.CC(), args.rr.x.IR(), args.rr.y.IR(), args.xi12.imm12
-    );
+LABEL(SCCI32W) {
+    auto args = B11xrrri64::Decode(reader);
+    interpreter.template SCCImm<Width::W32>(args.xr.imm.CC(), args.rr.x.IR(), args.rr.y.IR(), args.imm64.imm);
     NEXT;
 }
-LABEL(SCCI64L) {
-    auto args = B4xi12rr::Decode(reader);
-    interpreter.template SCCImm<ImmKind::LITERAL, Width::W64>(
-        args.xi12.imm4.CC(), args.rr.x.IR(), args.rr.y.IR(), args.xi12.imm12
-    );
+LABEL(SCCI64W) {
+    auto args = B11xrrri64::Decode(reader);
+    interpreter.template SCCImm<Width::W64>(args.xr.imm.CC(), args.rr.x.IR(), args.rr.y.IR(), args.imm64.imm);
     NEXT;
 }
 LABEL(OFFSET) {
@@ -1239,9 +1186,7 @@ LABEL(BFXZ) {
     NEXT;
 }
 LABEL(DIRECT_CALL_2I) {
-    auto args = B3xi12::Decode(reader);
-    uint16_t imm = args.xi12.imm12;
-    auto fuh     = reinterpret_cast<FunctionHandle*>(literals->at(imm).uintptr);
+    auto args = B9i64::Decode(reader);
     // For proper support of fibers, the following call MUST drop the current frame.
     // This can not be guaranteed by C++ compiler consistently, because TCO
     // is not guaranteed and `mustcall` attribute is not supported
@@ -1252,12 +1197,10 @@ LABEL(DIRECT_CALL_2I) {
 
     reader0 = reader; // save current pc
 
-    return { ThunkOp::I2ICall, reinterpret_cast<void*>(fuh) };
+    return { ThunkOp::I2ICall, reinterpret_cast<void*>(args.imm64.imm) };
 }
 LABEL(DIRECT_CALL_2C) {
-    auto args = B3xi12::Decode(reader);
-    uint16_t imm = args.xi12.imm12;
-    auto target  = literals->at(imm).uintptr;
+    auto args = B9i64::Decode(reader);
     // For proper support of fibers, the following call MUST drop the current frame.
     // This can not be guaranteed by C++ compiler consistently, because TCO
     // is not guaranteed and `mustcall` attribute is not supported
@@ -1268,14 +1211,13 @@ LABEL(DIRECT_CALL_2C) {
 
     reader0 = reader; // save current pc
 
-    return { ThunkOp::I2CCall, reinterpret_cast<void*>(target) };
+    return { ThunkOp::I2CCall, reinterpret_cast<void*>(args.imm64.imm) };
 }
 LABEL(DIRECT_CALL_2N) {
-    auto args = B4xi12i8::Decode(reader);
-    auto target  = literals->at(args.xi12.imm12).uintptr;
-    auto packed = target
-        | (static_cast<uint64_t>(args.xi12.imm4) << I2N_VEC_COUNT_SHIFT)
-        | (static_cast<uint64_t>(args.imm8.imm) << I2N_STACK_ARGS_SIZE_SHIFT);
+    auto args = DirectNativeCall::Decode(reader);
+    auto packed = args.target.imm
+        | (static_cast<uint64_t>(args.vecRegCount) << I2N_VEC_COUNT_SHIFT)
+        | (static_cast<uint64_t>(args.stackArgsSize) << I2N_STACK_ARGS_SIZE_SHIFT);
 
     reader0 = reader; // save current pc
 
@@ -1602,12 +1544,11 @@ Thunk Interpretation::InterpretationLoop(
     Ectype* ectype,
     Frame frame,
     RTSupport::ThreadHandle handle,
-    LiteralTable* literals,
     Decoder::ByteReader& reader0,
     uintptr_t frameBot
 )
 {
-    return engine_interpretation_loop(ectype, frame, handle, literals, reader0, frameBot);
+    return engine_interpretation_loop(ectype, frame, handle, reader0, frameBot);
 }
 
 void Interpretation::InterpretationStart(DynamicFunctionHandle* handle, Ectype* ectype)

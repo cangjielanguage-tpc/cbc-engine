@@ -430,8 +430,6 @@ FUNC_START perform_2i_call
 // | FuH (x0)                           |  \
 // +------------------------------------+  |
 // | ECTYPE_REG                         |  |
-// +------------------------------------+  |
-// | LITERALS_REG                       |  |
 // +------------------------------------+  | -- LOCAL_SLOTS_OFFSET
 // | EXTRA_REG                          |  |
 // +------------------------------------+  |
@@ -449,12 +447,11 @@ FUNC_START perform_2i_call
   .cfi_def_cfa_register 29
   // fp-0x8: FunctionHandle for frame scanning,
   // fp-0x10: Ectype
-  // fp-0x18: Literals
-  // fp-0x20: Extra saved reg
-  // fp-0x28: Check sum (needed for debugging) TODO: support it for aarch64
+  // fp-0x18: Extra saved reg
+  // fp-0x20: Check sum (needed for debugging) TODO: support it for aarch64
   sub   sp, sp, LOCAL_SLOTS_OFFSET
   stp   ECTYPE_REG, x0,           [x29, #-ECTYPE_REG_SAVED_SLOT_OFFSET]
-  stp   EXTRA_REG,  LITERALS_REG, [x29, #-EXTRA_SAVED_REG_OFFSET]
+  str   EXTRA_REG,               [x29, #-EXTRA_SAVED_REG_OFFSET]
   // FIXME: perform stack check here!
 
   // We need to support fibers with movable stacks,
@@ -481,7 +478,6 @@ FUNC_START perform_2i_call
 
 CFI_LABEL .Lhave_bytecode
 
-  ldr   LITERALS_REG, [x9, #EXEC_BYTECODE_INFO_LITERALS_OFFSET]
   ldr   x1, [x9, #EXEC_BYTECODE_INFO_BYTECODE_OFFSET]
 #ifndef NDEBUG
   ldr   x8, [x9, #EXEC_BYTECODE_INFO_BYTECODE_SIZE_OFFSET]
@@ -534,9 +530,8 @@ CFI_LABEL .Lrestart_interpretation
   mov   x0, ECTYPE_REG
   sub   x1, x29, #LOCAL_SLOTS_OFFSET
   mov   x2, TLS_REG
-  mov   x3, LITERALS_REG
-  sub   x4, x29, #READER_SLOT_OFFSET
-  mov   x5, sp
+  sub   x3, x29, #READER_SLOT_OFFSET
+  mov   x4, sp
 
   bl    engine_interpretation_loop
 
@@ -839,7 +834,7 @@ CFI_LABEL .Lend_interpretation
   POP_REGS x8, x1, x9, x2, x3, x4
 
   ldr   ECTYPE_REG, [x29, #-ECTYPE_REG_SAVED_SLOT_OFFSET]
-  ldp   EXTRA_REG, LITERALS_REG, [x29, #-EXTRA_SAVED_REG_OFFSET]
+  ldr   EXTRA_REG, [x29, #-EXTRA_SAVED_REG_OFFSET]
 
   mov   sp, x29
   ldp   x29, x30, [sp], #16
@@ -938,7 +933,7 @@ engine_soe_landing_pad:
   mov   x0, x12 // x0 := exception
 
   ldr   ECTYPE_REG, [x29, #-ECTYPE_REG_SAVED_SLOT_OFFSET]
-  ldp   EXTRA_REG, LITERALS_REG, [x29, #-EXTRA_SAVED_REG_OFFSET]
+  ldr   EXTRA_REG, [x29, #-EXTRA_SAVED_REG_OFFSET]
 
   // Clear top frame
   mov   sp, x29

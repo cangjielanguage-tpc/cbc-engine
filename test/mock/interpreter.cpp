@@ -56,13 +56,13 @@ static Type g_lastImplicitThrow = Type::Successful;
 
 constexpr auto STACK_ARG_SLOT_COUNT = 100;
 static void DoInterpretationLoop(
-    Ectype* ectype, Frame frame, ThreadHandle th, LiteralTable* literals, Decoder::ByteReader& reader,
+    Ectype* ectype, Frame frame, ThreadHandle th, Decoder::ByteReader& reader,
     uintptr_t frameBot
 )
 {
     LOG_DEBUG(Log::interpretation, "Started interpration of mock method");
     while (true) {
-        auto thunk = InterpretationLoop(ectype, frame, th, literals, reader, frameBot);
+        auto thunk = InterpretationLoop(ectype, frame, th, reader, frameBot);
         if (thunk.op == ThunkOp::None) {
             break;
         }
@@ -82,11 +82,11 @@ static void DoInterpretationLoop(
 }
 
 static void DoInterpretationLoop(
-    Ectype* ectype, Frame frame, ThreadHandle th, LiteralTable* literals, Decoder::ByteReader& reader
+    Ectype* ectype, Frame frame, ThreadHandle th, Decoder::ByteReader& reader
 )
 {
     uint64_t stackArgs[STACK_ARG_SLOT_COUNT] = {};
-    DoInterpretationLoop(ectype, frame, th, literals, reader, reinterpret_cast<uintptr_t>(stackArgs));
+    DoInterpretationLoop(ectype, frame, th, reader, reinterpret_cast<uintptr_t>(stackArgs));
 }
 
 Type LastImplicitThrow() { return g_lastImplicitThrow; }
@@ -131,7 +131,7 @@ Value::Primitive Interpret(
     ectype.Put(FReg::FR0, fr0);
     ectype.Put(FReg::FR1, fr1);
 
-    DoInterpretationLoop(&ectype, frame, ThreadHandle(nullptr), code.literals, s);
+    DoInterpretationLoop(&ectype, frame, ThreadHandle(nullptr), s);
 
     return ectype.GetPrimitive(resReg);
 }
@@ -171,7 +171,7 @@ static void InterpreterI2CallTest(
     // volatile, so the caller never relies on its previous value.
     ectype->Put(IReg::TAIL_REG, Value::Primitive { .u64 = callerFrameBot });
     InterpretationStart(fuh, ectype);
-    DoInterpretationLoop(ectype, frame, handle, code.literals, s);
+    DoInterpretationLoop(ectype, frame, handle, s);
     InterpretationEnd(fuh, ectype);
 
     for (auto i = 8; i != IReg::COUNT; i++) {

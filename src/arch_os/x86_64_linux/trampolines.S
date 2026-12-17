@@ -438,8 +438,6 @@ FUNC_START perform_2i_call
 // +------------------------------------+
 // | ECTYPE_REG                         |
 // +------------------------------------+
-// | LITERALS_REG                       |
-// +------------------------------------+
 // | EXTRA_REG                          |
 // +------------------------------------+
 // | CHECK_SUM                          |
@@ -454,9 +452,8 @@ FUNC_START perform_2i_call
   mov   rbp, rsp
   push  rdi          // rbp - 0x8 : FunctionHandle for frame scanning
   push  ECTYPE_REG   // rbp - 0x10
-  push  LITERALS_REG // rbp - 0x18
-  push  EXTRA_REG    // rbp - 0x20
-  push  rdi          // rbp - 0x28 : check sum
+  push  EXTRA_REG    // rbp - 0x18
+  push  rdi          // rbp - 0x20 : check sum
 
   // reserve slots and align stack
   sub   rsp, LOCAL_SLOTS_OFFSET - CHECK_SUM_OFFSET
@@ -487,7 +484,6 @@ FUNC_START perform_2i_call
 
 .Lhave_bytecode:
 
-  mov   LITERALS_REG, [rax + EXEC_BYTECODE_INFO_LITERALS_OFFSET]
   mov   rsi, [rax + EXEC_BYTECODE_INFO_BYTECODE_OFFSET]
 
   // construct reader
@@ -540,9 +536,8 @@ FUNC_START perform_2i_call
   mov   rdi, ECTYPE_REG
   lea   rsi, [rbp - LOCAL_SLOTS_OFFSET]
   mov   rdx, TLS_REG
-  mov   rcx, LITERALS_REG
-  lea   r8, [rbp - READER_SLOT_OFFSET]
-  mov   r9, rsp
+  lea   rcx, [rbp - READER_SLOT_OFFSET]
+  mov   r8, rsp
 
   call  engine_interpretation_loop
 
@@ -579,7 +574,6 @@ FUNC_START perform_2i_call
   POP_REGS rcx, rdx, rax, rsi, rdi
 
   mov   EXTRA_REG, [rbp - EXTRA_SAVED_REG_OFFSET]
-  mov   LITERALS_REG, [rbp - LITERALS_REG_SAVED_SLOT_OFFSET]
   mov   ECTYPE_REG, [rbp - ECTYPE_REG_SAVED_SLOT_OFFSET]
 
   mov   rsp, rbp
@@ -919,7 +913,6 @@ engine_soe_landing_pad:
   mov   rdi, EXTRA_REG // rdi := exception
 
   mov   EXTRA_REG,    [rbp - EXTRA_SAVED_REG_OFFSET]
-  mov   LITERALS_REG, [rbp - LITERALS_REG_SAVED_SLOT_OFFSET]
   mov   ECTYPE_REG,   [rbp - ECTYPE_REG_SAVED_SLOT_OFFSET]
 
   // Clear top frame

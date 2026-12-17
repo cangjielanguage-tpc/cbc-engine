@@ -1,29 +1,10 @@
 #include "symbols.h"
-#include <cstring>
-#include <utility>
-
 #include "utils/assertion.h"
-#include "utils/heap.h"
 
 namespace Cbc {
 namespace Emitter {
 
 constexpr int32_t INVALID_POSITION = -1;
-
-Symbol Symbols::Address(uintptr_t ptr) { return Value(static_cast<uint64_t>(ptr)); }
-
-Symbol Symbols::Value(int32_t val) { return Value(static_cast<int64_t>(val)); }
-
-Symbol Symbols::Value(uint32_t val) { return Value(static_cast<uint64_t>(val)); }
-
-Symbol Symbols::Value(int64_t val) { return Value(static_cast<uint64_t>(val)); }
-
-Symbol Symbols::Value(uint64_t val)
-{
-    auto id = static_cast<uint32_t>(plainValues.Size());
-    plainValues.PushBack(val);
-    return Symbol(SymbolKind::PLAIN_VALUE, id);
-}
 
 Label Symbols::NewLabel()
 {
@@ -45,48 +26,9 @@ int32_t Symbols::LabelPosition(Label label) const
     return position;
 }
 
-int32_t Fixup::Distance(Symbols const& symbols, Label label) const
+int32_t Fixup::Distance(Symbols const& symbols) const
 {
     return symbols.LabelPosition(label) - this->position - Size();
-}
-
-uint16_t LiteralTableBuilder::UseSymbol(Symbol symbol)
-{
-    ASSERT(symbol.kind != SymbolKind::LABEL);
-    // TODO: - implement deduplication
-    //       - Add SymbolKind for literals with size > sizeof(uintptr_t)
-    switch (symbol.kind) {
-        case SymbolKind::PLAIN_VALUE: {
-            auto size = table.Size();
-            auto step = Interpretation::LITERAL_SIZE;
-            ASSERT(size % step == 0);
-            ASSERT(size < MAX_SIZE * step);
-
-            auto lit = Interpretation::Literal {
-                .u64 = symbols.plainValues.At(symbol.id),
-            };
-
-            for (int i = 0; i < sizeof(lit); i++) {
-                table.PushBack(lit.raw[i]);
-            }
-            return static_cast<uint16_t>(size / step);
-        }
-        default: FATAL("unexpected SymbolKind"); return MAX_SIZE;
-    }
-}
-
-Interpretation::LiteralTable* LiteralTableBuilder::BuildTable(Memory::Heap& heap)
-{
-    auto size = table.Size();
-    auto step = Interpretation::LITERAL_SIZE;
-    ASSERT(size % step == 0);
-    ASSERT(size < MAX_SIZE * step);
-
-    auto litTable       = (Interpretation::LiteralTable*)heap.Allocate(sizeof(Interpretation::LiteralTable) + size);
-    litTable->_byteSize = size;
-
-    std::copy(table.begin(), table.end(), litTable->_table);
-    return litTable;
 }
 
 } // namespace Emitter

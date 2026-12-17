@@ -4,7 +4,6 @@
 #include "cbc/isa_rt.h"
 #include "interpreter/ectype.h"
 #include "interpreter/implicit_exceptions.h"
-#include "interpreter/literals.h"
 #include "runtimesupport/runtime.h"
 #include "utils/math.h"
 #include <cstdint>
@@ -849,17 +848,6 @@ template <> inline bool Compare<CC::FNLT, Width::W64>(Value::Primitive l, Value:
     return !(l.f64 < r.f64);
 }
 
-template <RT::ImmKind::Value immKind> static inline uint64_t DecodeImmediate(LiteralTable* literals, uint16_t value);
-
-template <> inline uint64_t DecodeImmediate<RT::ImmKind::VALUE>(LiteralTable* literals, uint16_t value)
-{
-    return MathUtils::SignExtend(static_cast<uint64_t>(value), 12);
-}
-
-template <> inline uint64_t DecodeImmediate<RT::ImmKind::LITERAL>(LiteralTable* literals, uint16_t value)
-{
-    return literals->at(value).u64;
-}
 
 class MemoryLocation {
 public:
