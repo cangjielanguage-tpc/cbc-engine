@@ -53,6 +53,7 @@ APPLE_HELPER_SDKS = {
 }
 HELPER_STATIC_LIB_NAME = "libcbcengine-helper.a"
 HELPER_CHIR_NAME = "cbcengine-helper.chir"
+HELPER_CBC_NAME = "cbcengine-helper.cbc"
 
 
 def run_command_args(command, cwd=None, env=None):
@@ -386,6 +387,21 @@ def build_helper_lib(args, project_dir, build_dir):
     ]
     run_command_args(chir_command, cwd=build_dir, env=env)
     print(f"Output: {chir_output_path}")
+
+    cbc_compiler_path = Path(cangjie_home) / "tools/bin/cbc-compiler"
+    if not cbc_compiler_path.is_file():
+        fail(f"CBC compiler does not exist: {cbc_compiler_path}")
+
+    cbc_output_path = build_path / HELPER_CBC_NAME
+    cbc_command = [
+        str(cbc_compiler_path),
+        "+cbconly",
+        "+genlibrary",
+        str(chir_output_path),
+        f"-outputname={cbc_output_path.stem}",
+    ]
+    run_command_args(cbc_command, cwd=build_dir, env=env)
+    print(f"Output: {cbc_output_path}")
 
     if args.target_os in ["ios", "ios-sim"]:
         static_output_path = build_path / HELPER_STATIC_LIB_NAME
