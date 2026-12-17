@@ -238,6 +238,26 @@ def resolve_cbcengine_lib(path_str, target_os):
     return path.resolve()
 
 
+def build_encodings(args, project_dir, build_dir):
+    validate_target(args.target_os, args.target_arch)
+    build_dir = Path(build_dir) / "encodings"
+    cmake_options = CmakeOptions(args, project_dir)
+    options = cmake_options.toolchain_options() + cmake_options.build_type()
+
+    print(f"--- Building encodings for {target_name(args.target_os, args.target_arch)} ---")
+    run_command_args([
+        "cmake",
+        "-S", str(project_dir / "tools/encodings"),
+        "-B", str(build_dir),
+        *[shlex.split(option)[0] for option in options],
+    ])
+    run_command_args(["cmake", "--build", str(build_dir), "--parallel", str(args.jobs)])
+
+    compile_commands = build_dir / "compile_commands.json"
+    if compile_commands.is_file():
+        shutil.copy(compile_commands, project_dir / "tools/encodings/compile_commands.json")
+
+
 def build_launcher(args, project_dir, build_dir):
     validate_target(args.target_os, args.target_arch)
 
@@ -448,6 +468,13 @@ def main():
                                   metavar="PATH",
                                   help="libcbcengine shared library or a directory containing it "
                                        "(e.g. output/linux_x86_64); overrides the library from CANGJIE_HOME")
+
+    encodings_parser = subparsers.add_parser("build-encodings", parents=[common_parser], help="build encodings C11 project")
+    encodings_parser.set_defaults(dispatch=lambda args: perform_build(args, build_encodings))
+    encodings_parser.add_argument("-t", "--build-type",
+                                  choices=["debug", "release"],
+                                  default="release",
+                                  help="Build configuration (default: release)")
 
     clean_parser = subparsers.add_parser("clean", help="clean build artifacts")
     clean_parser.set_defaults(dispatch=do_clean)
