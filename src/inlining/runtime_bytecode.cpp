@@ -4,6 +4,7 @@
 #include "cbc/emitter/segment.h"
 #include "cbc/frame.h"
 #include "engine/decode/decoder.h"
+#include "inlining/runtime_opcodes.h"
 #include "interpreter/literals.h"
 #include "utils/assertion.h"
 #include "utils/math.h"
@@ -17,58 +18,9 @@
 namespace Cbc {
 namespace {
 
-void DecodeAndAdvance(RT::Opcode opcode, Decoder::ByteReader& reader)
-{
-#define DECODE_INSTRUCTION(opcodeName, encoding, stringFormat)                                                         \
-    case RT::Opcode::opcodeName: static_cast<void>(RT::encoding::Decode(reader)); return;
-
-    switch (opcode) {
-        CBC_RT_OPCODES(DECODE_INSTRUCTION)
-        default: FATAL("Unknown runtime opcode while decoding bytecode");
-    }
-
-#undef DECODE_INSTRUCTION
-}
-
-bool IsSupportedInstruction(RT::Opcode opcode)
-{
-    using Opcode = RT::Opcode;
-    switch (opcode) {
-        case Opcode::SPAWN:
-        case Opcode::SPAWN_FUTURE:
-        case Opcode::LOAD_GENERIC:
-        case Opcode::LOAD_GENERIC_TI:
-        case Opcode::DIRECT_CALL_2N:
-        case Opcode::CALL_CFUNC:
-        case Opcode::INTERFACE_CALL:
-        case Opcode::INTERFACE_CALL_GENERIC: return false;
-        case Opcode::HALT:
-        case Opcode::OPCODE_NUM:             return false;
-        default:                             return true;
-    }
-}
-
-std::optional<RT::Opcode> LiteralBranchOpcode(RT::Opcode opcode)
-{
-    using Opcode = RT::Opcode;
-    switch (opcode) {
-        case Opcode::BCC16I:
-        case Opcode::BCC16L:  return Opcode::BCC16L;
-        case Opcode::BCC32I:
-        case Opcode::BCC32L:  return Opcode::BCC32L;
-        case Opcode::BCC64I:
-        case Opcode::BCC64L:  return Opcode::BCC64L;
-        case Opcode::BCCI32I:
-        case Opcode::BCCI32L: return Opcode::BCCI32L;
-        case Opcode::BCCI64I:
-        case Opcode::BCCI64L: return Opcode::BCCI64L;
-        case Opcode::BCCL32I:
-        case Opcode::BCCL32L: return Opcode::BCCL32L;
-        case Opcode::BCCL64I:
-        case Opcode::BCCL64L: return Opcode::BCCL64L;
-        default:              return std::nullopt;
-    }
-}
+using Inlining::Branch;
+using Inlining::Info;
+using Inlining::Operand;
 
 struct BranchDestination {
     int64_t offset;
@@ -80,32 +32,15 @@ BranchDestination BranchTarget(const Interpretation::Code& code, const RuntimeIn
     auto* const end = code.bytecode + code.bytecodeSize;
     Decoder::ByteReader reader(code.bytecode + instruction.offset, code.bytecode, end);
 
-    uint32_t operand;
-    switch (instruction.opcode) {
-        case RT::Opcode::BCC16I:
-        case RT::Opcode::BCC32I:
-        case RT::Opcode::BCC64I:
-        case RT::Opcode::BCC16L:
-        case RT::Opcode::BCC32L:
-        case RT::Opcode::BCC64L:        operand = RT::B4xi12rr::Decode(reader).xi12.imm12; break;
-        case RT::Opcode::BCCI32I:
-        case RT::Opcode::BCCI64I:
-        case RT::Opcode::BCCI32L:
-        case RT::Opcode::BCCI64L:
-        case RT::Opcode::BCCL32I:
-        case RT::Opcode::BCCL64I:
-        case RT::Opcode::BCCL32L:
-        case RT::Opcode::BCCL64L:       operand = RT::B5xi12ri12::Decode(reader).xi12.imm12; break;
-        case RT::Opcode::JMP32:         operand = RT::B5i32::Decode(reader).imm32.imm; break;
-        case RT::Opcode::BRANCH_IS_REF: operand = RT::B3xi12::Decode(reader).xi12.imm12; break;
-        default:                        FATAL("Expected a runtime branch opcode");
-    }
+    const auto branch    = Info(instruction.opcode).branch;
+    const auto operand   = branch == Branch::Signed32 ? RT::B5i32::Decode(reader).imm32.imm
+                                                      : static_cast<uint32_t>(RT::B3xi12::Decode(reader).xi12.imm12);
     const auto branchEnd = static_cast<int64_t>(instruction.offset) + instruction.size;
-    if (LiteralBranchOpcode(instruction.opcode) == instruction.opcode) {
+    if (branch == Branch::SharedLiteral12) {
         const auto delta = code.literals->at(operand).i64;
         return BranchDestination { branchEnd + delta, operand };
     }
-    const auto bits  = instruction.opcode == RT::Opcode::JMP32 ? 32 : 12;
+    const auto bits  = branch == Branch::Signed32 ? 32 : 12;
     const auto delta = static_cast<int64_t>(MathUtils::SignExtend<uint64_t>(operand, bits));
     return BranchDestination { branchEnd + delta, std::nullopt };
 }
@@ -124,17 +59,6 @@ uint32_t StackStoreBytes(Format::StoreAccessKind kind)
         case Kind::ST_64:
         case Kind::ST_F64: return 8;
         default:           FATAL("Unexpected stack argument store kind");
-    }
-}
-
-RT::Opcode LongFrameOpcode(RT::Opcode opcode)
-{
-    switch (opcode) {
-        case RT::Opcode::LOAD_FRAME:    return RT::Opcode::LOAD_LONG_FRAME;
-        case RT::Opcode::LOAD_FRAME_F:  return RT::Opcode::LOAD_LONG_FRAME_F;
-        case RT::Opcode::STORE_FRAME:   return RT::Opcode::STORE_LONG_FRAME;
-        case RT::Opcode::STORE_FRAME_F: return RT::Opcode::STORE_LONG_FRAME_F;
-        default:                        FATAL("Expected a short frame opcode");
     }
 }
 
@@ -159,10 +83,9 @@ bool EmitRelocatedInstruction(
     const auto relocateImm32 = [&](Format::Imm32& operand) {
         operand.imm = static_cast<uint32_t>(relocateOffset(static_cast<int32_t>(operand.imm)));
     };
-    using Opcode = RT::Opcode;
     const auto relocateArgument = [&](uint16_t& offset, uint32_t size) {
-        const bool scratch = offset < args.scratchSize;
-        const auto limit = scratch ? (args.setupBase ? args.setupSize : args.scratchSize) : args.sourceSize;
+        const bool scratch   = offset < args.scratchSize;
+        const auto limit     = scratch ? (args.setupBase ? args.setupSize : args.scratchSize) : args.sourceSize;
         const auto relocated = uint64_t(offset) + (scratch ? args.setupBase : args.inlineShift);
         if (offset + size > limit || relocated + size > UINT16_MAX + 1U) {
             return false;
@@ -170,43 +93,41 @@ bool EmitRelocatedInstruction(
         offset = static_cast<uint16_t>(relocated);
         return true;
     };
-    switch (instruction.opcode) {
-        case Opcode::DIRECT_CALL_2I:
-        case Opcode::DIRECT_CALL_2C: {
-            auto op = RT::B3xi12::Decode(reader);
+    const auto& info = Info(instruction.opcode);
+    switch (info.operand) {
+        case Operand::LiteralCall: {
+            auto op       = RT::B3xi12::Decode(reader);
             op.xi12.imm12 = static_cast<uint16_t>(op.xi12.imm12 + literalBase);
             Encode(output, op);
             break;
         }
-        case Opcode::BINI32L:
-        case Opcode::BINI64L:
-        case Opcode::SCCI32L:
-        case Opcode::SCCI64L: {
+        case Operand::LiteralNativeCall: {
+            auto op       = RT::B4xi12i8::Decode(reader);
+            op.xi12.imm12 = static_cast<uint16_t>(op.xi12.imm12 + literalBase);
+            Encode(output, op.opc);
+            Encode(output, op.xi12);
+            Encode(output, op.imm8);
+            break;
+        }
+        case Operand::LiteralBinary: {
             auto op       = RT::B4xi12rr::Decode(reader);
             op.xi12.imm12 = static_cast<uint16_t>(op.xi12.imm12 + literalBase);
             Encode(output, op);
             break;
         }
-        case Opcode::BCCL32I:
-        case Opcode::BCCL64I:
-        case Opcode::BCCL32L:
-        case Opcode::BCCL64L: {
+        case Operand::LiteralComparison: {
             auto op       = RT::B5xi12ri12::Decode(reader);
             op.ri12.imm12 = static_cast<uint16_t>(op.ri12.imm12 + literalBase);
             Encode(output, op);
             break;
         }
-        case Opcode::LOAD_ADDR:
-        case Opcode::STORE_ADDR: {
+        case Operand::LiteralAddress: {
             auto op       = RT::B4xri16::Decode(reader);
             op.imm16.imm += literalBase;
             Encode(output, op);
             break;
         }
-        case Opcode::LOAD_FRAME:
-        case Opcode::LOAD_FRAME_F:
-        case Opcode::STORE_FRAME:
-        case Opcode::STORE_FRAME_F: {
+        case Operand::FrameShort: {
             auto op     = RT::B4xi12rr::Decode(reader);
             auto offset = relocateOffset(MathUtils::SignExtend(static_cast<int32_t>(op.xi12.imm12), 12));
             if (MathUtils::IsNBitsSigned(offset, 12)) {
@@ -216,7 +137,7 @@ bool EmitRelocatedInstruction(
                 Encode(
                     output,
                     RT::B7xrrri32 {
-                        .opc   = LongFrameOpcode(op.opc),
+                        .opc   = info.wide,
                         .xr    = { .imm = op.xi12.imm4, .r = op.rr.x },
                         .rr    = { .x = IReg::IRZ, .y = IReg::IRZ },
                         .imm32 = { .imm = static_cast<uint32_t>(offset) },
@@ -225,75 +146,69 @@ bool EmitRelocatedInstruction(
             }
             break;
         }
-        case Opcode::LOAD_LONG_FRAME:
-        case Opcode::LOAD_LONG_FRAME_F:
-        case Opcode::STORE_LONG_FRAME:
-        case Opcode::STORE_LONG_FRAME_F: {
+        case Operand::FrameLong: {
             auto op = RT::B7xrrri32::Decode(reader);
             relocateImm32(op.imm32);
             Encode(output, op);
             break;
         }
-        case Opcode::STORE_FRAME_IMM_1:
-        case Opcode::STORE_FRAME_IMM_2:
-        case Opcode::STORE_FRAME_IMM_4:
-        case Opcode::STORE_FRAME_IMM_8: {
+        case Operand::FrameImmediate: {
             auto op = RT::StoreFrameImm::Decode(reader);
             op.offs = relocateOffset(op.offs);
             Encode(output, op);
             break;
         }
-        case Opcode::COPY_TYPESLOT: {
+        case Operand::FrameCopy: {
             auto op = RT::CopyTypeSlot::Decode(reader);
             relocateImm32(op.dstOffset);
             relocateImm32(op.srcOffset);
             Encode(output, op);
             break;
         }
-        case Opcode::COPY_TYPESLOT_GENERIC: {
+        case Operand::FrameCopyGeneric: {
             auto op = RT::CopyTypeSlotGeneric::Decode(reader);
             relocateImm32(op.dstOffset);
             relocateImm32(op.srcOffset);
             Encode(output, op);
             break;
         }
-        case Opcode::COPY_TO_TYPESLOT: {
+        case Operand::FrameDestination: {
             auto op = RT::CopyToTypeSlot::Decode(reader);
             relocateImm32(op.dstOffset);
             Encode(output, op);
             break;
         }
-        case Opcode::COPY_TO_TYPESLOT_GENERIC: {
+        case Operand::FrameDestinationGeneric: {
             auto op = RT::CopyToTypeSlotGeneric::Decode(reader);
             relocateImm32(op.dstOffset);
             Encode(output, op);
             break;
         }
-        case Opcode::COPY_FROM_TYPESLOT: {
+        case Operand::FrameSource: {
             auto op = RT::CopyFromTypeSlot::Decode(reader);
             relocateImm32(op.srcOffset);
             Encode(output, op);
             break;
         }
-        case Opcode::COPY_FROM_TYPESLOT_GENERIC: {
+        case Operand::FrameSourceGeneric: {
             auto op = RT::CopyFromTypeSlotGeneric::Decode(reader);
             relocateImm32(op.srcOffset);
             Encode(output, op);
             break;
         }
-        case Opcode::UNBOX_T: {
+        case Operand::FrameUnbox: {
             auto op = RT::B6xri32::Decode(reader);
             relocateImm32(op.imm32);
             Encode(output, op);
             break;
         }
-        case Opcode::STRING_INIT: {
+        case Operand::FrameString: {
             auto op = RT::B13i64i32::Decode(reader);
             relocateImm32(op.imm32);
             Encode(output, op);
             break;
         }
-        case Opcode::STK_PARAM: {
+        case Operand::StackArgument: {
             auto op = RT::StackParam::Decode(reader);
             if (!relocateArgument(op.dst, StackStoreBytes(op.stk))) {
                 return false;
@@ -301,7 +216,7 @@ bool EmitRelocatedInstruction(
             Encode(output, op);
             break;
         }
-        case Opcode::STK_PARAM_F: {
+        case Operand::StackArgumentFloat: {
             auto op = RT::StackParamF::Decode(reader);
             if (!relocateArgument(op.dst, StackStoreBytes(op.stk))) {
                 return false;
@@ -309,7 +224,7 @@ bool EmitRelocatedInstruction(
             Encode(output, op);
             break;
         }
-        case Opcode::LEA_STACK_PARAM: {
+        case Operand::StackArgumentAddress: {
             auto op = RT::LeaStackParam::Decode(reader);
             if (!relocateArgument(op.offset, 1)) {
                 return false;
@@ -317,8 +232,8 @@ bool EmitRelocatedInstruction(
             Encode(output, op);
             break;
         }
-        case Opcode::STK_PARAM_S16: {
-            auto op        = RT::StackParamS16::Decode(reader);
+        case Operand::FrameToStack16: {
+            auto op = RT::StackParamS16::Decode(reader);
             if (!relocateArgument(op.dst, StackStoreBytes(op.stk))) {
                 return false;
             }
@@ -327,26 +242,28 @@ bool EmitRelocatedInstruction(
                 op.src = static_cast<int16_t>(src);
                 Encode(output, op);
             } else {
-                Encode(output, RT::StackParamS32 { Opcode::STK_PARAM_S32, src, op.dst, op.stk });
+                Encode(output, RT::StackParamS32 { info.wide, src, op.dst, op.stk });
             }
             break;
         }
-        case Opcode::STK_PARAM_S32: {
+        case Operand::FrameToStack32: {
             auto op = RT::StackParamS32::Decode(reader);
             if (!relocateArgument(op.dst, StackStoreBytes(op.stk))) {
                 return false;
             }
-            op.src  = relocateOffset(op.src);
+            op.src = relocateOffset(op.src);
             Encode(output, op);
             break;
         }
-        case Opcode::ZERO_FRAME: {
+        case Operand::FrameRange: {
             auto op   = RT::FrameRange::Decode(reader);
             op.offset = relocateOffset(op.offset);
             Encode(output, op);
             break;
         }
-        default:
+        case Operand::CallerOnly:
+        case Operand::Return:
+        case Operand::Copy:
             for (auto* cursor = begin; cursor != begin + instruction.size; ++cursor) {
                 output.AddW8(*cursor);
             }
@@ -363,7 +280,7 @@ std::vector<RuntimeInstruction> DecodeRuntimeBytecode(const Interpretation::Code
     while (!reader.EndOfMem(end)) {
         const auto begin  = static_cast<uint32_t>(reader.Cursor() - code.bytecode);
         const auto opcode = RT::Opcode(reader.PeekOpcode());
-        DecodeAndAdvance(opcode, reader);
+        Info(opcode).decode(reader);
         const auto instructionEnd = static_cast<uint32_t>(reader.Cursor() - code.bytecode);
         instructions.push_back(RuntimeInstruction { opcode, begin, instructionEnd - begin });
     }
@@ -372,42 +289,16 @@ std::vector<RuntimeInstruction> DecodeRuntimeBytecode(const Interpretation::Code
 
 bool IsRuntimeBranch(RT::Opcode opcode)
 {
-    using Opcode = RT::Opcode;
-    switch (opcode) {
-        case Opcode::BCC16I:
-        case Opcode::BCC32I:
-        case Opcode::BCC64I:
-        case Opcode::BCC16L:
-        case Opcode::BCC32L:
-        case Opcode::BCC64L:
-        case Opcode::BCCI32I:
-        case Opcode::BCCI64I:
-        case Opcode::BCCI32L:
-        case Opcode::BCCI64L:
-        case Opcode::BCCL32I:
-        case Opcode::BCCL64I:
-        case Opcode::BCCL32L:
-        case Opcode::BCCL64L:
-        case Opcode::JMP32:
-        case Opcode::BRANCH_IS_REF: return true;
-        default:                    return false;
-    }
+    return opcode < RT::Opcode::OPCODE_NUM && Info(opcode).branch != Branch::None;
 }
 
 bool FitsBranchDelta(RT::Opcode opcode, int64_t delta)
 {
-    switch (opcode) {
-        case RT::Opcode::BCC16I:
-        case RT::Opcode::BCC32I:
-        case RT::Opcode::BCC64I:
-        case RT::Opcode::BCCI32I:
-        case RT::Opcode::BCCI64I:
-        case RT::Opcode::BCCL32I:
-        case RT::Opcode::BCCL64I:
-        case RT::Opcode::BRANCH_IS_REF: return MathUtils::IsNBitsSigned(delta, 12);
-        case RT::Opcode::JMP32:         return MathUtils::IsNBitsSigned(delta, 32);
-        default:                        return false;
+    if (!IsRuntimeBranch(opcode)) {
+        return false;
     }
+    const auto branch = Info(opcode).branch;
+    return branch != Branch::SharedLiteral12 && MathUtils::IsNBitsSigned(delta, branch == Branch::Signed32 ? 32 : 12);
 }
 
 std::optional<std::vector<BranchPatch>> PrepareBranchPatches(
@@ -436,11 +327,10 @@ std::optional<std::vector<BranchPatch>> PrepareBranchPatches(
         auto newOpcode    = instruction.opcode;
         auto operand      = delta;
         if (oldTarget.literalIndex.has_value() || !FitsBranchDelta(instruction.opcode, delta)) {
-            const auto literalOpcode = LiteralBranchOpcode(instruction.opcode);
-            if (!literalOpcode.has_value()) {
+            newOpcode = oldTarget.literalIndex ? instruction.opcode : Info(instruction.opcode).wide;
+            if (newOpcode == RT::Opcode::OPCODE_NUM) {
                 return std::nullopt;
             }
-            newOpcode = *literalOpcode;
             if (oldTarget.literalIndex.has_value() &&
                 delta == oldTarget.offset - (static_cast<int64_t>(instruction.offset) + instruction.size)) {
                 operand = literalBase + *oldTarget.literalIndex;
@@ -469,22 +359,9 @@ void ApplyBranchPatches(uint8_t* bytecode, uint32_t bytecodeSize, const std::vec
         ASSERT(patch.offset < bytecodeSize);
         ASSERT(bytecode[patch.offset] == static_cast<uint8_t>(patch.opcode));
         bytecode[patch.offset] = static_cast<uint8_t>(patch.newOpcode);
-        switch (patch.newOpcode) {
-            case RT::Opcode::BCC16I:
-            case RT::Opcode::BCC32I:
-            case RT::Opcode::BCC64I:
-            case RT::Opcode::BCC16L:
-            case RT::Opcode::BCC32L:
-            case RT::Opcode::BCC64L:
-            case RT::Opcode::BCCI32I:
-            case RT::Opcode::BCCI64I:
-            case RT::Opcode::BCCI32L:
-            case RT::Opcode::BCCI64L:
-            case RT::Opcode::BCCL32I:
-            case RT::Opcode::BCCL64I:
-            case RT::Opcode::BCCL32L:
-            case RT::Opcode::BCCL64L:
-            case RT::Opcode::BRANCH_IS_REF: {
+        switch (Info(patch.newOpcode).branch) {
+            case Branch::Signed12:
+            case Branch::SharedLiteral12: {
                 ASSERT(bytecodeSize - patch.offset >= sizeof(uint8_t) + sizeof(uint16_t));
                 uint16_t encoded;
                 std::memcpy(&encoded, bytecode + patch.offset + sizeof(uint8_t), sizeof(encoded));
@@ -493,24 +370,27 @@ void ApplyBranchPatches(uint8_t* bytecode, uint32_t bytecodeSize, const std::vec
                 std::memcpy(bytecode + patch.offset + sizeof(uint8_t), &encoded, sizeof(encoded));
                 break;
             }
-            case RT::Opcode::JMP32: {
+            case Branch::Signed32: {
                 ASSERT(bytecodeSize - patch.offset >= sizeof(uint8_t) + sizeof(uint32_t));
                 const auto encoded = static_cast<uint32_t>(static_cast<int32_t>(patch.operand));
                 std::memcpy(bytecode + patch.offset + sizeof(uint8_t), &encoded, sizeof(encoded));
                 break;
             }
-            default: FATAL("Unsupported runtime branch patch");
+            case Branch::None: FATAL("Unsupported runtime branch patch");
         }
     }
 }
 
 bool IsSupportedBody(const std::vector<RuntimeInstruction>& instructions)
 {
-    ASSERT(!instructions.empty());
-    return (instructions.back().opcode == RT::Opcode::RET || instructions.back().opcode == RT::Opcode::THROW) &&
-           std::all_of(instructions.begin(), instructions.end(), [&](const auto& instruction) {
-               return IsSupportedInstruction(instruction.opcode);
-           });
+    if (instructions.empty() || !std::all_of(instructions.begin(), instructions.end(), [](const auto& instruction) {
+            return instruction.opcode < RT::Opcode::OPCODE_NUM &&
+                   Info(instruction.opcode).operand != Operand::CallerOnly;
+        })) {
+        return false;
+    }
+    const auto last = instructions.back().opcode;
+    return Info(last).operand == Operand::Return || last == RT::Opcode::THROW;
 }
 
 std::optional<RelocatedInlineBody> RelocateInlineBody(
@@ -522,17 +402,18 @@ std::optional<RelocatedInlineBody> RelocateInlineBody(
     StackArgumentRelocation args
 )
 {
-    ASSERT(!instructions.empty() &&
-           (instructions.back().opcode == RT::Opcode::RET || instructions.back().opcode == RT::Opcode::THROW));
+    if (!IsSupportedBody(instructions)) {
+        return std::nullopt;
+    }
     Emitter::Segment output;
     std::vector<RewrittenCodeEdit> edits;
     std::vector<uint32_t> earlyReturns;
-    const bool endsWithReturn = instructions.back().opcode == RT::Opcode::RET;
+    const bool endsWithReturn   = Info(instructions.back().opcode).operand == Operand::Return;
     const auto instructionCount = instructions.size() - endsWithReturn;
     for (size_t i = 0; i < instructionCount; ++i) {
         const auto& instruction = instructions[i];
         const auto begin        = output.Pos();
-        if (instruction.opcode == RT::Opcode::RET) {
+        if (Info(instruction.opcode).operand == Operand::Return) {
             earlyReturns.push_back(static_cast<uint32_t>(begin));
             Encode(output, RT::B5i32 { .opc = RT::Opcode::JMP32, .imm32 = { .imm = 0 } });
         } else if (!EmitRelocatedInstruction(output, code, instruction, frameShift, literalBase, args)) {
