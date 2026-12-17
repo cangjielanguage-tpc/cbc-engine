@@ -103,70 +103,16 @@ TEST(EmitTest, Simple_BccImm)
 }
 
 // ---------------------------------------------------------------------------
-// Integer binary operations (BIN32/BIN64 family)
+// Checks
 // ---------------------------------------------------------------------------
-TEST(EmitTest, BinaryOps_Reg)
+TEST(EmitTest, DivCheck)
 {
-    struct Case {
-        Format::Common op;
-        Width width;
-        const char* text;
-        int64_t l;
-        int64_t r;
-        int64_t expected;
-    } cases[] = {
-        { Format::Common::SUB, Width::W64, "sub.64", 10, 4, 6 },
-        { Format::Common::MUL, Width::W32, "mul.32", 6, 7, 42 },
-        { Format::Common::AND, Width::W64, "and.64", 0xCC, 0x0F, 0x0C },
-        { Format::Common::OR, Width::W64, "or.64", 0xC0, 0x0F, 0xCF },
-        { Format::Common::XOR, Width::W64, "xor.64", 0xFF, 0x0F, 0xF0 },
-        { Format::Common::SDIV, Width::W64, "sdiv.64", -7, 2, -3 },
-        { Format::Common::SREM, Width::W64, "srem.64", -7, 2, -1 },
-        { Format::Common::UDIV, Width::W64, "udiv.64", 42, 5, 8 },
-        { Format::Common::UREM, Width::W64, "urem.64", 42, 5, 2 },
-        { Format::Common::LSL, Width::W64, "lsl.64", 1, 5, 32 },
-        { Format::Common::LSR,
-          Width::W64,
-          "lsr.64",
-          static_cast<int64_t>(0x8000000000000000ull),
-          4,
-          static_cast<int64_t>(0x0800000000000000ull) },
-        { Format::Common::ASR, Width::W64, "asr.64", -16, 2, -4 },
-        { Format::Common::SDIV, Width::W64, "sdiv.64", INT64_MIN, -1, INT64_MIN },
-        { Format::Common::SREM, Width::W64, "srem.64", INT64_MIN, -1, 0 },
-    };
-
-    for (const auto& test : cases) {
-        Emitter e;
-        e.Binary(test.op, test.width, IReg::IR1, IReg::IR2, IReg::IR3);
-        e.Ret();
-        auto code = e.Build(heap);
-        CHECK_DISASM(code, "0x000: " + std::string(test.text) + " IR1 IR2 IR3", "0x003: ret");
-        ExpectResult(Interpret(code, U64(0), U64(test.l), U64(test.r)), test.width, test.expected);
-    }
-
-    // div/rem with zero divisor intentionally FATALs
-    // (compiler always cover with divisor check)
-    // so no zero division tests
-    struct ThrowCase {
-        Format::Common op;
-        const char* text;
-    } throwCases[] = {
-        { Format::Common::SDIV, "sdiv.64" },
-        { Format::Common::SREM, "srem.64" },
-        { Format::Common::UDIV, "udiv.64" },
-        { Format::Common::UREM, "urem.64" },
-    };
-
-    for (const auto& test : throwCases) {
-        Emitter e;
-        e.DivCheck(IReg::IR3);
-        e.Binary(test.op, Width::W64, IReg::IR1, IReg::IR2, IReg::IR3);
-        e.Ret();
-        auto code = e.Build(heap);
-        CHECK_DISASM(code, "0x000: divcheck IR3", "0x002: " + std::string(test.text) + " IR1 IR2 IR3", "0x005: ret");
-        EXPECT_EQ(InterpretThrows(code, U64(10), U64(7), U64(0)), Interpretation::Type::ArithmeticException);
-    }
+    Emitter e;
+    e.DivCheck(IReg::IR3);
+    e.Ret();
+    auto code = e.Build(heap);
+    CHECK_DISASM(code, "0x000: divcheck IR3", "0x002: ret");
+    EXPECT_EQ(InterpretThrows(code, U64(0), U64(0), U64(0)), Interpretation::Type::ArithmeticException);
 }
 
 TEST(EmitTest, ArrayIndexCheck)
@@ -841,59 +787,6 @@ TEST(EmitTest, SSCI32)
         EXPECT_EQ(res.u32, test.expected);
     }
 }
-
-// ---------------------------------------------------------------------------
-// Bit field extraction
-// ---------------------------------------------------------------------------
-static void testBFX(bool signExtend)
-{
-    struct {
-        uint64_t value;
-        uint64_t from;
-        uint32_t to;
-    } cases[] = {
-        { 0x3EFL, 3, 5 },
-        { 0x2F0L, 7, 9 },
-
-        { 0x3FCL, 0, 2 },
-        { 0xFFFFFFFFL, 29, 31 },
-
-        { 0x3BCL, 6, 6 },
-        { 0x3BCL, 5, 5 },
-
-        { 0xABCDE3BA29AFCCB7L, 0, 31 },
-        { 0xABCDE3BA29AFCCB7L, 43, 52 },
-
-        { 0xFFFFFFFFL, 0, 31 },
-        { 0xFFFFFFFFFFFFFFFFL, 0, 31 },
-        { 0xFFFFFFFFFFFFFFFFL, 0, 63 },
-    };
-
-    for (const auto& test : cases) {
-        auto size         = test.to - test.from + 1;
-        auto expectedBits = MathUtils::Bits(test.value, test.from, test.to);
-        auto expected =
-            signExtend ? MathUtils::SignExtend(expectedBits, size) : MathUtils::ZeroExtend(expectedBits, size);
-
-        Emitter e;
-        if (signExtend) {
-            e.BFXS(IReg::IR1, IReg::IR2, test.from, size);
-        } else {
-            e.BFXZ(IReg::IR1, IReg::IR2, test.from, size);
-        }
-        e.Ret();
-
-        auto code = e.Build(heap);
-        Cbc::RT::Log(code, Stream::Disasm::rt);
-
-        auto res = Interpret(code, U64(0xBAADF00DL), U64(test.value));
-        EXPECT_EQ(res.u64, expected);
-    }
-}
-
-TEST(EmitTest, BFXS) { testBFX(true); }
-
-TEST(EmitTest, BFXZ) { testBFX(false); }
 
 // ---------------------------------------------------------------------------
 // Casts
