@@ -33,37 +33,22 @@ python3 build.py build --target-os=ios-sim --target-arch=aarch64
 python3 build.py build --target-os=ios-sim --target-arch=x86_64
 ```
 
-By default, Apple builds load `libcbcengine-helper.dylib`. To resolve helper
-symbols from a static library linked into the application instead, add
-`--static-helper`:
+The engine helper package CHIR (`cbcengine-helper.chir`) is required by the
+CBC toolchain. Set up the Cangjie SDK environment (`source <CANGJIE_SDK>/envsetup.sh`)
+and run the command for the target platform:
 
 ```bash
-python3 build.py build --target-os=ios-sim --target-arch=x86_64 --static-helper
-```
+python3 build.py build-helper-lib --target-os=linux   --target-arch=x86_64
+python3 build.py build-helper-lib --target-os=linux   --target-arch=aarch64
 
-To build the helper library, set up the Cangjie SDK environment
-(`source <CANGJIE_SDK>/envsetup.sh`) and run the command for the target platform:
+python3 build.py build-helper-lib --target-os=ios     --target-arch=aarch64
 
-```bash
-python3 build.py build-helper-lib --target-os=linux --target-arch=x86_64
-python3 build.py build-helper-lib --target-os=linux --target-arch=aarch64
-```
-
-iOS helper builds require macOS and the Xcode command-line tools:
-
-```bash
-python3 build.py build-helper-lib --target-os=ios --target-arch=aarch64
 python3 build.py build-helper-lib --target-os=ios-sim --target-arch=aarch64
 python3 build.py build-helper-lib --target-os=ios-sim --target-arch=x86_64
 ```
 
 The engine library is located in `output/<target-os>_<target-arch>/libcbcengine.<so/dylib>`.
-The helper library is located in `output/<target-os>_<target-arch>/libcbcengine-helper.<so/dylib>`.
-For iOS targets, `build-helper-lib` also produces `libcbcengine-helper.a`.
-
-Applications using a `cbcengine` built with `--static-helper` must link the
-matching static helper archive and retain and export its symbols from the
-executable.
+The helper chir is located in `output/<target-os>_<target-arch>/cbcengine-helper.chir`.
 
 ## Lean build
 
