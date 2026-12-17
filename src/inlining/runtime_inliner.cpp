@@ -134,9 +134,6 @@ std::optional<PreparedInlineSite> PrepareSite(
         incomingBase = static_cast<uint16_t>(base);
     }
     const auto calleeInstructions = DecodeRuntimeBytecode(callee->code);
-    if (!IsSupportedBody(calleeInstructions)) {
-        return std::nullopt;
-    }
     auto body = RelocateInlineBody(
         callee->code, calleeInstructions, placement.frameShift, literalBase, literals,
         { .scratchSize = calleeScratch, .inlineShift = calleeShift,
