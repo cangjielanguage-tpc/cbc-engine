@@ -1,6 +1,7 @@
 #include "alloc.h"
 #include "errors.h"
 #include <assert.h>
+#include <string.h>
 #include <stdalign.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -61,4 +62,12 @@ void arena_free(Arena* arena) {
         chunk = next;
     }
     *arena = (Arena) {0};
+}
+
+void* arena_zalloc(Arena* arena, size_t size) {
+    void* mem = arena_alloc(arena, size);
+    if (size) {
+        memset(mem, 0, size);
+    }
+    return mem;
 }

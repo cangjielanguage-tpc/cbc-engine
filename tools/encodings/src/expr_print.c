@@ -1,6 +1,10 @@
 #include "expr_print.h"
+#include "errors.h"
 
+#include <assert.h>
 #include <inttypes.h>
+#include <stddef.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -9,241 +13,305 @@ struct ExprTraversal {
     ExprVisitor const* visitor;
     void* context;
     ExprVisitOptions options;
-    ExprDiagnostic* diagnostic;
-    ExprStatus status;
-    uint64_t work;
+    ExprStatus error;
     uint32_t depth;
-    Entity path[256];
 };
 
-ExprStatus expr_visit_fail(ExprTraversal* traversal, ExprStatus status) {
-    if (!traversal) return EXPR_ERR_ARGUMENT;
-    if (traversal->status == EXPR_OK) {
-        traversal->status = status;
-        if (traversal->diagnostic) {
-            ExprDiagnostic* diagnostic = traversal->diagnostic;
-            diagnostic->status = status;
-            diagnostic->depth = traversal->depth;
-            diagnostic->entity = traversal->depth ? traversal->path[traversal->depth - 1] : ILLEGAL_ENTITY;
-            memcpy(diagnostic->path, traversal->path, traversal->depth * sizeof(Entity));
-        }
-    }
-    return traversal->status;
-}
-
-static ExprStatus consume_work(ExprTraversal* traversal) {
-    if (traversal->status != EXPR_OK) return traversal->status;
-    if (traversal->work >= traversal->options.max_work) return expr_visit_fail(traversal, EXPR_ERR_LIMIT);
-    traversal->work++;
-    return EXPR_OK;
-}
-
-static ExprStatus check_list(ExprTraversal* traversal, EntityList const* list) {
-    EntityList const* slow = list;
-    EntityList const* fast = list;
-    while (fast != &entity_list_dummy) {
-        if (consume_work(traversal) != EXPR_OK) return traversal->status;
-        if (!fast || !fast->link) return expr_visit_fail(traversal, EXPR_ERR_LIST);
-        fast = fast->link;
-        if (fast == &entity_list_dummy) break;
-        if (!fast->link || !slow) return expr_visit_fail(traversal, EXPR_ERR_LIST);
-        fast = fast->link;
-        slow = slow->link;
-        if (fast == slow) return expr_visit_fail(traversal, EXPR_ERR_CYCLE);
+static ExprStatus check_list(EntityList const* list) {
+    for (EntityList const* link = list; link != &entity_list_dummy; link = link->link) {
+        if (!link || !link->link) return EXPR_ERR_LIST;
     }
     return EXPR_OK;
 }
 
-ExprStatus expr_visit_children(ExprTraversal* traversal, EntityList const* children) {
-    if (!traversal) return EXPR_ERR_ARGUMENT;
-    if (check_list(traversal, children) != EXPR_OK) return traversal->status;
-    for (EntityList const* child = children; child != &entity_list_dummy; child = child->link) {
-        if (consume_work(traversal) != EXPR_OK || expr_visit_child(traversal, child->entity) != EXPR_OK) {
-            return traversal->status;
-        }
-    }
-    return traversal->status;
+static void bad_entity(ExprTraversal* traversal, Entity entity, ExprStatus error) {
+    if (traversal->error == EXPR_OK) traversal->error = error;
+    if (traversal->visitor->visit)
+        traversal->visitor->visit(traversal->context, traversal, entity, EXPR_ILLEGAL, NULL);
 }
 
-ExprStatus expr_visit_child(ExprTraversal* traversal, Entity child) {
-    if (!traversal) return EXPR_ERR_ARGUMENT;
-    if (consume_work(traversal) != EXPR_OK) return traversal->status;
+void expr_visit_children(ExprTraversal* traversal, EntityList const* children) {
+    ExprStatus status = check_list(children);
+    if (status != EXPR_OK) {
+        bad_entity(traversal, ILLEGAL_ENTITY, status);
+        return;
+    }
+    for (EntityList const* child = children; child != &entity_list_dummy; child = child->link)
+        expr_visit_child(traversal, child->entity);
+}
+
+void expr_visit_default(void* context, ExprTraversal* traversal,
+                        Entity entity, Tag tag, Expression const* value) {
+    (void) context;
+    (void) entity;
+    if (tag == EXPR_LIST) expr_visit_children(traversal, value->entities);
+}
+
+void expr_visit_child(ExprTraversal* traversal, Entity child) {
     if (traversal->depth >= traversal->options.max_depth) {
-        expr_visit_fail(traversal, EXPR_ERR_LIMIT);
-        if (traversal->diagnostic) traversal->diagnostic->entity = child;
-        return traversal->status;
+        bad_entity(traversal, child, EXPR_ERR_LIMIT);
+        return;
     }
-    for (uint32_t index = 0; index < traversal->depth; index++) {
-        if (traversal->path[index] == child) {
-            traversal->path[traversal->depth++] = child;
-            expr_visit_fail(traversal, EXPR_ERR_CYCLE);
-            traversal->depth--;
-            return traversal->status;
-        }
-    }
-    traversal->path[traversal->depth++] = child;
+    traversal->depth++;
     ExprUniverse const* universe = traversal->universe;
     if (child >= universe->expr_count || !universe->expressions || !universe->tags) {
-        expr_visit_fail(traversal, EXPR_ERR_ENTITY);
+        bad_entity(traversal, child, EXPR_ERR_ENTITY);
     } else {
         Tag tag = universe->tags[child];
         Expression const* value = &universe->expressions[child];
         if (tag < EXPR_STRING || tag > EXPR_LIST) {
-            expr_visit_fail(traversal, EXPR_ERR_TAG);
+            bad_entity(traversal, child, EXPR_ERR_TAG);
         } else if (tag == EXPR_STRING && !value->string) {
-            expr_visit_fail(traversal, EXPR_ERR_ARGUMENT);
-        } else if (tag != EXPR_LIST || check_list(traversal, value->entities) == EXPR_OK) {
-            ExprVisitAction action = traversal->visitor->visit
-                ? traversal->visitor->visit(traversal->context, traversal, child, tag, value)
-                : EXPR_VISIT_CONTINUE;
-            if (action == EXPR_VISIT_STOP) expr_visit_fail(traversal, EXPR_STOPPED);
-            else if (action == EXPR_VISIT_ERROR) expr_visit_fail(traversal, EXPR_ERR_VISITOR);
-            else if (action == EXPR_VISIT_CONTINUE && tag == EXPR_LIST && traversal->status == EXPR_OK) {
-                expr_visit_children(traversal, value->entities);
-            } else if (action != EXPR_VISIT_CONTINUE && action != EXPR_VISIT_SKIP_CHILDREN) {
-                expr_visit_fail(traversal, EXPR_ERR_VISITOR);
+            bad_entity(traversal, child, EXPR_ERR_ARGUMENT);
+        } else {
+            ExprStatus status = tag == EXPR_LIST ? check_list(value->entities) : EXPR_OK;
+            if (status != EXPR_OK) {
+                bad_entity(traversal, child, status);
+            } else if (traversal->visitor->visit) {
+                traversal->visitor->visit(traversal->context, traversal, child, tag, value);
+            } else {
+                expr_visit_default(traversal->context, traversal, child, tag, value);
             }
         }
     }
     traversal->depth--;
-    return traversal->status;
 }
 
 ExprStatus expr_visit(ExprUniverse const* universe, Entity root,
                       ExprVisitor const* visitor, void* context,
-                      ExprVisitOptions const* options, ExprDiagnostic* diagnostic) {
-    if (diagnostic) *diagnostic = (ExprDiagnostic) { .entity = root };
+                      ExprVisitOptions const* options) {
     if (!universe || !visitor) {
-        if (diagnostic) diagnostic->status = EXPR_ERR_ARGUMENT;
         return EXPR_ERR_ARGUMENT;
     }
     ExprTraversal traversal = {
         .universe = universe, .visitor = visitor, .context = context,
-        .options = {256, 1000000}, .diagnostic = diagnostic
+        .options = {256}
     };
     if (options) {
         if (options->max_depth) traversal.options.max_depth = options->max_depth;
-        if (options->max_work) traversal.options.max_work = options->max_work;
     }
     if (traversal.options.max_depth > 256) traversal.options.max_depth = 256;
-    return expr_visit_child(&traversal, root);
+    expr_visit_child(&traversal, root);
+    return traversal.error;
 }
 
-typedef struct {
+struct ExprPrinter {
     ExprWrite write;
     void* context;
     ExprPrintOptions options;
-    size_t output;
     uint32_t depth;
-} Printer;
+    ExprTraversal* traversal;
+    ExprPrintVisitor const* visitor;
+    void* visitor_context;
+    ExprPrintVisitor const* child_visitor;
+    void* child_context;
+    ExprPrintStyle style;
+};
+typedef struct ExprPrinter Printer;
 
-static int emit(Printer* printer, ExprTraversal* traversal, char const* bytes, size_t size) {
-    if (traversal->status != EXPR_OK) return 0;
-    if (size > printer->options.max_output - printer->output) {
-        expr_visit_fail(traversal, EXPR_ERR_LIMIT);
-        return 0;
-    }
-    if (printer->write(printer->context, bytes, size) != 0) {
-        expr_visit_fail(traversal, EXPR_ERR_WRITE);
-        return 0;
-    }
-    printer->output += size;
-    return 1;
+static void emit(Printer* printer, char const* bytes, size_t size) {
+    printer->write(printer->context, bytes, size);
 }
 
-static int newline(Printer* printer, ExprTraversal* traversal, uint32_t depth) {
-    if (!emit(printer, traversal, "\n", 1)) return 0;
-    for (uint32_t level = 0; level < depth; level++) {
-        for (uint32_t space = 0; space < printer->options.indent_width; space++) {
-            if (!emit(printer, traversal, " ", 1)) return 0;
-        }
+static char spaces[8] = {' ', ' ', ' ', ' ', ' ', ' ', ' ', ' '};
+
+static void newline(Printer* printer, uint32_t depth) {
+    emit(printer, "\n", 1);
+    size_t space_count = (size_t) depth * printer->options.indent_width;
+    while (space_count > 0) {
+        size_t chunk_size = space_count < sizeof(spaces) ? space_count : sizeof(spaces);
+        emit(printer, spaces, chunk_size);
+        space_count -= chunk_size;
     }
-    return 1;
 }
 
-static ExprVisitAction print_node(void* context, ExprTraversal* traversal,
-                                  Entity entity, Tag tag, Expression const* value) {
-    (void) entity;
-    Printer* printer = context;
-    char text[96];
-    int length = 0;
-    if (tag == EXPR_STRING) {
-        if (!emit(printer, traversal, "\"", 1)) return EXPR_VISIT_ERROR;
-        for (uint32_t index = 0; index < value->string->size; index++) {
-            unsigned char byte = (unsigned char) value->string->string[index];
-            if (byte == '"' || byte == '\\') {
-                char escaped[] = {'\\', (char) byte};
-                if (!emit(printer, traversal, escaped, 2)) return EXPR_VISIT_ERROR;
-            } else if (byte >= 32 && byte <= 126) {
-                if (!emit(printer, traversal, (char const*) &byte, 1)) return EXPR_VISIT_ERROR;
-            } else {
-                static char const hex[] = "0123456789abcdef";
-                char escaped[] = {'\\', 'x', hex[byte >> 4], hex[byte & 15]};
-                if (!emit(printer, traversal, escaped, 4)) return EXPR_VISIT_ERROR;
-            }
+ExprStatus expr_printer_inspect(ExprPrinter* printer, Entity entity,
+                                Tag* tag, Expression const** value) {
+    ExprTraversal* traversal = printer->traversal;
+    ExprUniverse const* universe = traversal->universe;
+    if (entity >= universe->expr_count || !universe->tags || !universe->expressions) {
+        return EXPR_ERR_ENTITY;
+    }
+    *tag = universe->tags[entity];
+    *value = &universe->expressions[entity];
+    if (*tag < EXPR_STRING || *tag > EXPR_LIST) {
+        return EXPR_ERR_TAG;
+    }
+    if (*tag == EXPR_LIST) {
+        return check_list((*value)->entities);
+    }
+    return EXPR_OK;
+}
+
+void expr_printer_write(ExprPrinter* printer, char const* bytes, size_t size) {
+    emit(printer, bytes, size);
+}
+
+void expr_printer_open(ExprPrinter* printer) {
+    expr_printer_write(printer, "(", 1);
+    printer->depth++;
+}
+
+void expr_printer_close(ExprPrinter* printer) {
+    printer->depth--;
+    expr_printer_write(printer, ")", 1);
+}
+
+void expr_printer_separator(ExprPrinter* printer, int nested) {
+    if (nested && printer->options.indented) newline(printer, printer->depth);
+    else expr_printer_write(printer, " ", 1);
+}
+
+int expr_printer_set_indented(ExprPrinter* printer, int indented) {
+    int previous = printer->options.indented;
+    printer->options.indented = indented;
+    return previous;
+}
+
+void expr_printer_child(ExprPrinter* printer, Entity entity, ExprPrintStyle style) {
+    ExprPrintStyle saved = printer->style;
+    if (saved != EXPR_PRINT_GENERIC) printer->style = style;
+    expr_visit_child(printer->traversal, entity);
+    printer->style = saved;
+}
+
+void expr_printer_child_with_visitor(ExprPrinter* printer, Entity entity,
+                                     ExprPrintVisitor const* visitor, void* context) {
+    ExprPrintVisitor const* saved = printer->child_visitor;
+    void* saved_context = printer->child_context;
+    printer->child_visitor = visitor;
+    printer->child_context = context;
+    expr_printer_child(printer, entity, EXPR_PRINT_DEFAULT);
+    printer->child_visitor = saved;
+    printer->child_context = saved_context;
+}
+
+static void print_escaped_string(Printer* printer, struct ExprString const* string) {
+    char buffer[128];
+    char* end    = buffer + sizeof(buffer);
+    char* cursor = buffer;
+    cursor[0] = '"';
+    cursor++;
+
+    for (uint32_t index = 0; index < string->size; index++) {
+        size_t escaped_upper_bound = strlen("\\xAA") + 4; // upper bound for escaped sprintf path + size for '"'
+        if (end - cursor < escaped_upper_bound) {
+            expr_printer_write(printer, buffer, cursor - buffer);
+            cursor = buffer;
         }
-        emit(printer, traversal, "\"", 1);
-    } else if (tag == EXPR_INT_NUMBER) {
-        length = snprintf(text, sizeof(text), "%" PRIu64, value->inum);
-    } else if (tag == EXPR_FLOAT_NUMBER) {
-        uint64_t bits;
-        memcpy(&bits, &value->fnum, sizeof(bits));
-        if ((bits & UINT64_C(0x7ff0000000000000)) == UINT64_C(0x7ff0000000000000)) {
-            if (bits & UINT64_C(0x000fffffffffffff)) {
-                length = snprintf(text, sizeof(text), "f64:0x%016" PRIx64, bits);
-            } else {
-                length = snprintf(text, sizeof(text), "%sinf", bits >> 63 ? "-" : "");
-            }
-        } else if (bits == UINT64_C(0x8000000000000000)) {
-            length = snprintf(text, sizeof(text), "-0.0");
+        unsigned char byte = (unsigned char) string->string[index];
+        if (byte == '"' || byte == '\\') {
+            cursor[0] = '\\';
+            cursor[1] = (char) byte;
+            cursor += 2;
+        } else if (byte >= 32 && byte <= 126) {
+            cursor[0] = (char) byte;
+            cursor += 1;
         } else {
-            length = snprintf(text, sizeof(text), "%.17g", value->fnum);
-            if (length > 0 && !strchr(text, '.') && !strchr(text, ',') && !strchr(text, 'e') && !strchr(text, 'E')) {
-                text[length++] = '.';
-                text[length++] = '0';
-            }
+            int size = sprintf(cursor, "\\x%02x", byte);
+            assert(size >= 0);
+            cursor += size;
         }
+    }
+    cursor[0] = '"';
+    cursor++;
+    expr_printer_write(printer, buffer, cursor - buffer);
+}
+
+void expr_printer_default(ExprPrinter* printer, Entity entity, Tag tag, Expression const* value) {
+    (void) entity;
+    ExprTraversal* traversal = printer->traversal;
+    if (tag == EXPR_ILLEGAL) {
+        expr_printer_write(printer, "#<invalid-expression>", sizeof("#<invalid-expression>") - 1);
+        return;
+    }
+    char text[96];
+    if (tag == EXPR_STRING && printer->style == EXPR_PRINT_SYMBOL) {
+        emit(printer, value->string->string, value->string->size);
+    } else if (tag == EXPR_STRING) {
+        print_escaped_string(printer, value->string);
+    } else if (tag == EXPR_INT_NUMBER) {
+        int length;
+        if (printer->style == EXPR_PRINT_SIGNED) {
+            int64_t number;
+            memcpy(&number, &value->inum, sizeof(number));
+            length = snprintf(text, sizeof(text), "%" PRId64, number);
+        } else {
+            length = snprintf(text, sizeof(text), "%" PRIu64, value->inum);
+        }
+        emit(printer, text, (size_t) length);
+    } else if (tag == EXPR_FLOAT_NUMBER) {
+        int length = snprintf(text, sizeof(text), "%.17g", value->fnum);
+        emit(printer, text, (size_t) length);
     } else {
-        if (!emit(printer, traversal, "(", 1)) return EXPR_VISIT_ERROR;
+        emit(printer, "(", 1);
         printer->depth++;
         int first = 1;
         for (EntityList const* child = value->entities; child != &entity_list_dummy; child = child->link) {
-            if (consume_work(traversal) != EXPR_OK) break;
             int nested_list = child->entity < traversal->universe->expr_count
                 && traversal->universe->tags[child->entity] == EXPR_LIST
                 && traversal->universe->expressions[child->entity].entities != &entity_list_dummy;
+
             if (!first && printer->options.indented && nested_list) {
-                if (!newline(printer, traversal, printer->depth)) break;
-            } else if (!first && !emit(printer, traversal, " ", 1)) break;
+                newline(printer, printer->depth);
+            } else if (!first) {
+                emit(printer, " ", 1);
+            }
             first = 0;
-            if (expr_visit_child(traversal, child->entity) != EXPR_OK) break;
+            expr_visit_child(traversal, child->entity);
         }
         printer->depth--;
-        emit(printer, traversal, ")", 1);
+        emit(printer, ")", 1);
     }
-    if (length > 0 && (size_t) length < sizeof(text)) emit(printer, traversal, text, (size_t) length);
-    else if (length < 0 || (size_t) length >= sizeof(text)) expr_visit_fail(traversal, EXPR_ERR_WRITE);
-    return EXPR_VISIT_SKIP_CHILDREN;
+}
+
+void expr_printer_generic(ExprPrinter* printer, Entity entity, Tag tag, Expression const* value) {
+    ExprPrintStyle saved = printer->style;
+    printer->style = EXPR_PRINT_GENERIC;
+    expr_printer_default(printer, entity, tag, value);
+    printer->style = saved;
+}
+
+static void print_node(void* context, ExprTraversal* traversal,
+                        Entity entity, Tag tag, Expression const* value) {
+    Printer* printer = context;
+    printer->traversal = traversal;
+    ExprPrintVisitor const* visitor = printer->child_visitor ? printer->child_visitor : printer->visitor;
+    void* visitor_context = printer->child_visitor ? printer->child_context : printer->visitor_context;
+    printer->child_visitor = NULL;
+    printer->child_context = NULL;
+    if (tag != EXPR_ILLEGAL && printer->style == EXPR_PRINT_DEFAULT && visitor && visitor->visit)
+        visitor->visit(visitor_context, printer, entity, tag, value);
+    else expr_printer_default(printer, entity, tag, value);
+}
+
+ExprStatus expr_print_with_visitor(ExprUniverse const* universe, Entity root,
+                                ExprPrintOptions const* options, ExprWrite write,
+                                void* context,
+                                ExprPrintVisitor const* visitor, void* visitor_context) {
+    if (!write) {
+        return EXPR_ERR_ARGUMENT;
+    }
+    Printer printer = { .write = write, .context = context,
+        .visitor = visitor, .visitor_context = visitor_context };
+    if (options) {
+        printer.options = *options;
+    }
+    if (!printer.options.indent_width) {
+        printer.options.indent_width = 2;
+    }
+    ExprVisitor traversal_visitor = {print_node};
+    return expr_visit(universe, root, &traversal_visitor, &printer, &printer.options.traversal);
 }
 
 ExprStatus expr_print(ExprUniverse const* universe, Entity root,
                       ExprPrintOptions const* options, ExprWrite write,
-                      void* context, ExprDiagnostic* diagnostic) {
-    if (!write) {
-        if (diagnostic) *diagnostic = (ExprDiagnostic) { .status = EXPR_ERR_ARGUMENT, .entity = root };
-        return EXPR_ERR_ARGUMENT;
-    }
-    Printer printer = { .write = write, .context = context };
-    if (options) printer.options = *options;
-    if (!printer.options.indent_width) printer.options.indent_width = 2;
-    if (!printer.options.max_output) printer.options.max_output = 16 * 1024 * 1024;
-    ExprVisitor visitor = {print_node};
-    return expr_visit(universe, root, &visitor, &printer, &printer.options.traversal, diagnostic);
+                      void* context) {
+    return expr_print_with_visitor(universe, root, options, write, context, NULL, NULL);
 }
 
-int expr_string_write(void* context, char const* bytes, size_t size) {
+void expr_string_write(void* context, char const* bytes, size_t size) {
     ExprStringSink* sink = context;
-    if (!sink || !sink->arena || (!bytes && size) || sink->size == SIZE_MAX || size > SIZE_MAX - sink->size - 1) return 1;
     size_t required = sink->size + size + 1;
     if (required > sink->capacity) {
         size_t capacity = sink->capacity ? sink->capacity : 64;
@@ -259,30 +327,19 @@ int expr_string_write(void* context, char const* bytes, size_t size) {
     if (size) memcpy(sink->data + sink->size, bytes, size);
     sink->size += size;
     sink->data[sink->size] = 0;
-    return 0;
-}
-
-int expr_buffer_write(void* context, char const* bytes, size_t size) {
-    ExprBufferSink* sink = context;
-    if (!sink || !sink->data || (!bytes && size) || sink->size >= sink->capacity || size >= sink->capacity - sink->size) return 1;
-    if (size) memcpy(sink->data + sink->size, bytes, size);
-    sink->size += size;
-    sink->data[sink->size] = 0;
-    return 0;
 }
 
 ExprStatus expr_print_string(ExprUniverse const* universe, Entity root,
                              ExprPrintOptions const* options, Arena* arena,
-                             char const** result, size_t* size,
-                             ExprDiagnostic* diagnostic) {
+                             char const** result, size_t* size) {
     if (result) *result = NULL;
     if (size) *size = 0;
     if (!arena || !result || !size) {
-        if (diagnostic) *diagnostic = (ExprDiagnostic) { .status = EXPR_ERR_ARGUMENT, .entity = root };
         return EXPR_ERR_ARGUMENT;
     }
     ExprStringSink sink = { .arena = arena };
-    ExprStatus status = expr_print(universe, root, options, expr_string_write, &sink, diagnostic);
-    if (status == EXPR_OK) { *result = sink.data; *size = sink.size; }
+    ExprStatus status = expr_print(universe, root, options, expr_string_write, &sink);
+    *result = sink.data;
+    *size = sink.size;
     return status;
 }

@@ -5,6 +5,10 @@
 #include "expressions.h"
 #include <stdint.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #define TAGS(ETAG, PROP, X)                             \
     ETAG(CBC_ETAG_TYPE_DEF, "type.def")                 \
     ETAG(CBC_ETAG_FIELD_DEF, "field.def")               \
@@ -194,6 +198,9 @@ typedef void (*PropSetter)(CbcEncoder*, Entity denotation, Entity e);
 
 void cbc_encoder_init(CbcEncoder* encoder, Arena* arena);
 Entity cbc_none(CbcEncoder* encoder);
+Entity cbc_encode_file(CbcEncoder* encoder);
+Entity cbc_encode_tag(CbcEncoder* encoder, Tag tag);
+char const* cbc_tag_name(Tag tag);
 
 void cbc_encode_main_type_name(CbcEncoder* encoder, char const* name);
 void cbc_encode_deps(CbcEncoder* encoder, char const* name);
@@ -257,5 +264,9 @@ Entity cbc_encode_cons_segment(CbcEncoder* encoder, Entity instructions);
 
 // In-place sort of entities.
 void cbc_encode_sort_entities(Entity* entities, uint32_t count);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif // CBC_ENCODE_H

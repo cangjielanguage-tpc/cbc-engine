@@ -2,48 +2,61 @@
 #include "cbc_encode.h"
 #include "errors.h"
 #include "expressions.h"
-#include <stdalign.h>
 #include <stdint.h>
 #include <string.h>
 
-#define MAX_OPERAND_COUNT 8
-
-typedef struct {
-    char const*    name;
-    alignas(8) CbcOperandKind operands[MAX_OPERAND_COUNT];
-} Schema;
-
-static Schema schemas[] = {
-    [CBC_INSTR_MOVE]                        = { "instr.move",                        { CBC_MOVE_OP, CBC_OPERAND_REGISTER, CBC_OPERAND_REGISTER, 0 } },
-    [CBC_INSTR_FLOAT]                       = { "instr.float",                       { CBC_FLOAT_OP, CBC_OPERAND_FREG, CBC_OPERAND_FREG, CBC_OPERAND_FREG, 0 } },
-    [CBC_INSTR_FLOAT_MATH]                  = { "instr.float.math",                  { CBC_FLOAT_MATH_OP, CBC_OPERAND_FREG, CBC_OPERAND_FREG, 0 } },
-    [CBC_INSTR_FLOAT_POWI]                  = { "instr.float.powi",                  { CBC_FLOAT_POWI_OP, CBC_OPERAND_FREG, CBC_OPERAND_FREG, CBC_OPERAND_IREG, 0 } },
-    [CBC_INSTR_COMMON]                      = { "instr.common",                      { CBC_COMMON_OP, CBC_OPERAND_IREG, CBC_OPERAND_IREG, CBC_OPERAND_IREG, 0 } },
-    [CBC_INSTR_COMMONI]                     = { "instr.commoni",                     { CBC_COMMON_OP, CBC_OPERAND_IREG, CBC_OPERAND_IREG, CBC_OPERAND_INT_IMMEDIATE, 0 } },
-    [CBC_INSTR_CHECKED]                     = { "instr.checked",                     { CBC_CHECKED_OP, CBC_OPERAND_IREG, CBC_OPERAND_IREG, CBC_OPERAND_IREG, 0 } },
-    [CBC_INSTR_CHECKEDI]                    = { "instr.checkedi",                    { CBC_CHECKED_OP, CBC_OPERAND_IREG, CBC_OPERAND_IREG, CBC_OPERAND_INT_IMMEDIATE, 0 } },
-    [CBC_INSTR_SATURATING]                  = { "instr.saturating",                  { CBC_SATURATING_OP, CBC_OPERAND_IREG, CBC_OPERAND_IREG, CBC_OPERAND_IREG, 0 } },
-    [CBC_INSTR_SATURATINGI]                 = { "instr.saturatingi",                 { CBC_SATURATING_OP, CBC_OPERAND_IREG, CBC_OPERAND_IREG, CBC_OPERAND_INT_IMMEDIATE, 0 } },
-    [CBC_INSTR_CAST]                        = { "instr.cast",                        { CBC_CAST_OP, CBC_OPERAND_REGISTER, CBC_OPERAND_REGISTER, 0 } },
-    [CBC_INSTR_CHECKED_CAST]                = { "instr.checked.cast",                { CBC_CAST_OP, CBC_OPERAND_REGISTER, CBC_OPERAND_REGISTER, 0 } },
-    [CBC_INSTR_BCC32]                       = { "instr.bcc32",                       { CBC_BRANCH_OP, CBC_OPERAND_REGISTER, CBC_OPERAND_REGISTER, CBC_OPERAND_INSTRUCTION_NUMBER, 0 } },
-    [CBC_INSTR_SCC32]                       = { "instr.scc32",                       { CBC_BRANCH_OP, CBC_OPERAND_IREG, CBC_OPERAND_REGISTER, CBC_OPERAND_REGISTER, 0 } },
+static CbcInstructionSchema const schemas[] = {
+    [CBC_INSTR_MOV]                         = { "instr.mov",                         { CBC_INTEGER_WIDTH, CBC_OPERAND_IREG, CBC_OPERAND_IREG, 0 } },
+    [CBC_INSTR_FMOV]                        = { "instr.fmov",                        { CBC_FLOAT_WIDTH, CBC_OPERAND_FREG, CBC_OPERAND_FREG, 0 } },
+    [CBC_INSTR_I2F]                         = { "instr.i2f",                         { CBC_FLOAT_WIDTH, CBC_OPERAND_FREG, CBC_OPERAND_IREG, 0 } },
+    [CBC_INSTR_F2I]                         = { "instr.f2i",                         { CBC_FLOAT_WIDTH, CBC_OPERAND_IREG, CBC_OPERAND_FREG, 0 } },
+    [CBC_INSTR_MOVI]                        = { "instr.movi",                        { CBC_INTEGER_WIDTH, CBC_OPERAND_IREG, CBC_OPERAND_INT_IMMEDIATE, 0 } },
+    [CBC_INSTR_FMOVI]                       = { "instr.fmovi",                       { CBC_FLOAT_WIDTH, CBC_OPERAND_FREG, CBC_OPERAND_FLOAT_IMMEDIATE, 0 } },
+    [CBC_INSTR_FBIN]                        = { "instr.fbin",                        { CBC_FBIN_OP, CBC_FLOAT_WIDTH, CBC_OPERAND_FREG, CBC_OPERAND_FREG, CBC_OPERAND_FREG, 0 } },
+    [CBC_INSTR_FUNARY]                      = { "instr.funary",                      { CBC_FUNARY_OP, CBC_FLOAT_WIDTH, CBC_OPERAND_FREG, CBC_OPERAND_FREG, 0 } },
+    [CBC_INSTR_FPOWI]                       = { "instr.fpowi",                       { CBC_FLOAT_WIDTH, CBC_OPERAND_FREG, CBC_OPERAND_FREG, CBC_OPERAND_IREG, 0 } },
+    [CBC_INSTR_COMMON]                      = { "instr.common",                      { CBC_COMMON_OP, CBC_INTEGER_WIDTH, CBC_OPERAND_IREG, CBC_OPERAND_IREG, CBC_OPERAND_IREG, 0 } },
+    [CBC_INSTR_COMMONI]                     = { "instr.commoni",                     { CBC_COMMON_OP, CBC_INTEGER_WIDTH, CBC_OPERAND_IREG, CBC_OPERAND_IREG, CBC_OPERAND_INT_IMMEDIATE, 0 } },
+    [CBC_INSTR_CHECKED]                     = { "instr.checked",                     { CBC_CHECKED_OP, CBC_ARITHMETIC_WIDTH, CBC_OPERAND_IREG, CBC_OPERAND_IREG, CBC_OPERAND_IREG, 0 } },
+    [CBC_INSTR_CHECKEDI]                    = { "instr.checkedi",                    { CBC_CHECKED_OP, CBC_ARITHMETIC_WIDTH, CBC_OPERAND_IREG, CBC_OPERAND_IREG, CBC_OPERAND_INT_IMMEDIATE, 0 } },
+    [CBC_INSTR_SATURATING]                  = { "instr.saturating",                  { CBC_SATURATING_OP, CBC_ARITHMETIC_WIDTH, CBC_OPERAND_IREG, CBC_OPERAND_IREG, CBC_OPERAND_IREG, 0 } },
+    [CBC_INSTR_SATURATINGI]                 = { "instr.saturatingi",                 { CBC_SATURATING_OP, CBC_ARITHMETIC_WIDTH, CBC_OPERAND_IREG, CBC_OPERAND_IREG, CBC_OPERAND_INT_IMMEDIATE, 0 } },
+    [CBC_INSTR_CAST_IREG_IREG]              = { "instr.cast.ireg.ireg",              { CBC_CAST_FROM, CBC_CAST_TO, CBC_OPERAND_IREG, CBC_OPERAND_IREG, 0 } },
+    [CBC_INSTR_CAST_FREG_IREG]              = { "instr.cast.freg.ireg",              { CBC_CAST_FROM, CBC_CAST_TO, CBC_OPERAND_FREG, CBC_OPERAND_IREG, 0 } },
+    [CBC_INSTR_CAST_IREG_FREG]              = { "instr.cast.ireg.freg",              { CBC_CAST_FROM, CBC_CAST_TO, CBC_OPERAND_IREG, CBC_OPERAND_FREG, 0 } },
+    [CBC_INSTR_CAST_FREG_FREG]              = { "instr.cast.freg.freg",              { CBC_CAST_FROM, CBC_CAST_TO, CBC_OPERAND_FREG, CBC_OPERAND_FREG, 0 } },
+    [CBC_INSTR_CHECKED_CAST_IREG_IREG]      = { "instr.checked.cast.ireg.ireg",      { CBC_CAST_FROM, CBC_CAST_TO, CBC_OPERAND_IREG, CBC_OPERAND_IREG, 0 } },
+    [CBC_INSTR_CHECKED_CAST_IREG_FREG]      = { "instr.checked.cast.ireg.freg",      { CBC_CAST_FROM, CBC_CAST_TO, CBC_OPERAND_IREG, CBC_OPERAND_FREG, 0 } },
+    [CBC_INSTR_BCC32_IREG]                  = { "instr.bcc32.ireg",                  { CBC_BRANCH_OP, CBC_OPERAND_IREG, CBC_OPERAND_IREG, CBC_OPERAND_INSTRUCTION_NUMBER, 0 } },
+    [CBC_INSTR_BCC32_FREG]                  = { "instr.bcc32.freg",                  { CBC_BRANCH_OP, CBC_OPERAND_FREG, CBC_OPERAND_FREG, CBC_OPERAND_INSTRUCTION_NUMBER, 0 } },
+    [CBC_INSTR_SCC32_IREG]                  = { "instr.scc32.ireg",                  { CBC_BRANCH_OP, CBC_OPERAND_IREG, CBC_OPERAND_IREG, CBC_OPERAND_IREG, 0 } },
+    [CBC_INSTR_SCC32_FREG]                  = { "instr.scc32.freg",                  { CBC_BRANCH_OP, CBC_OPERAND_IREG, CBC_OPERAND_FREG, CBC_OPERAND_FREG, 0 } },
     [CBC_INSTR_BCC32I]                      = { "instr.bcc32i",                      { CBC_BRANCH_OP, CBC_OPERAND_IREG, CBC_OPERAND_INT_IMMEDIATE, CBC_OPERAND_INSTRUCTION_NUMBER, 0 } },
     [CBC_INSTR_SCC32I]                      = { "instr.scc32i",                      { CBC_BRANCH_OP, CBC_OPERAND_IREG, CBC_OPERAND_IREG, CBC_OPERAND_INT_IMMEDIATE, 0 } },
-    [CBC_INSTR_BCC64]                       = { "instr.bcc64",                       { CBC_BRANCH_OP, CBC_OPERAND_REGISTER, CBC_OPERAND_REGISTER, CBC_OPERAND_INSTRUCTION_NUMBER, 0 } },
-    [CBC_INSTR_SCC64]                       = { "instr.scc64",                       { CBC_BRANCH_OP, CBC_OPERAND_IREG, CBC_OPERAND_REGISTER, CBC_OPERAND_REGISTER, 0 } },
+    [CBC_INSTR_BCC64_IREG]                  = { "instr.bcc64.ireg",                  { CBC_BRANCH_OP, CBC_OPERAND_IREG, CBC_OPERAND_IREG, CBC_OPERAND_INSTRUCTION_NUMBER, 0 } },
+    [CBC_INSTR_BCC64_FREG]                  = { "instr.bcc64.freg",                  { CBC_BRANCH_OP, CBC_OPERAND_FREG, CBC_OPERAND_FREG, CBC_OPERAND_INSTRUCTION_NUMBER, 0 } },
+    [CBC_INSTR_SCC64_IREG]                  = { "instr.scc64.ireg",                  { CBC_BRANCH_OP, CBC_OPERAND_IREG, CBC_OPERAND_IREG, CBC_OPERAND_IREG, 0 } },
+    [CBC_INSTR_SCC64_FREG]                  = { "instr.scc64.freg",                  { CBC_BRANCH_OP, CBC_OPERAND_IREG, CBC_OPERAND_FREG, CBC_OPERAND_FREG, 0 } },
     [CBC_INSTR_BCC64I]                      = { "instr.bcc64i",                      { CBC_BRANCH_OP, CBC_OPERAND_IREG, CBC_OPERAND_INT_IMMEDIATE, CBC_OPERAND_INSTRUCTION_NUMBER, 0 } },
     [CBC_INSTR_SCC64I]                      = { "instr.scc64i",                      { CBC_BRANCH_OP, CBC_OPERAND_IREG, CBC_OPERAND_IREG, CBC_OPERAND_INT_IMMEDIATE, 0 } },
     [CBC_INSTR_BCC16]                       = { "instr.bcc16",                       { CBC_BRANCH_OP, CBC_OPERAND_FREG, CBC_OPERAND_FREG, CBC_OPERAND_INSTRUCTION_NUMBER, 0 } },
     [CBC_INSTR_SCC16]                       = { "instr.scc16",                       { CBC_BRANCH_OP, CBC_OPERAND_IREG, CBC_OPERAND_FREG, CBC_OPERAND_FREG, 0 } },
-    [CBC_INSTR_LOAD_ARRAY]                  = { "instr.load.array",                  { CBC_LOAD_ACCESS_KIND, CBC_OPERAND_REGISTER, CBC_OPERAND_IREG, CBC_OPERAND_IREG, 0 } },
-    [CBC_INSTR_LOAD_RAW_MEMORY]             = { "instr.load.raw.memory",             { CBC_LOAD_ACCESS_KIND, CBC_OPERAND_REGISTER, CBC_OPERAND_IREG, CBC_OPERAND_INT_IMMEDIATE, 0 } },
-    [CBC_INSTR_LOAD_TAIL_PARAM]             = { "instr.load.tail.param",             { CBC_LOAD_ACCESS_KIND, CBC_OPERAND_REGISTER, CBC_OPERAND_IREG, CBC_OPERAND_INT_IMMEDIATE, 0 } },
-    [CBC_INSTR_LOAD_UNTYPED]                = { "instr.load.untyped",                { CBC_LOAD_ACCESS_KIND, CBC_OPERAND_REGISTER, CBC_OPERAND_UNTYPED_SLOT, 0 } },
-    [CBC_INSTR_STORE_ARRAY]                 = { "instr.store.array",                 { CBC_STORE_ACCESS_KIND, CBC_OPERAND_REGISTER, CBC_OPERAND_IREG, CBC_OPERAND_IREG, 0 } },
-    [CBC_INSTR_STORE_RAW_MEMORY]            = { "instr.store.raw.memory",            { CBC_STORE_ACCESS_KIND, CBC_OPERAND_REGISTER, CBC_OPERAND_IREG, CBC_OPERAND_INT_IMMEDIATE, 0 } },
-    [CBC_INSTR_STORE_UNTYPED]               = { "instr.store.untyped",               { CBC_STORE_ACCESS_KIND, CBC_OPERAND_REGISTER, CBC_OPERAND_UNTYPED_SLOT, 0 } },
-    [CBC_INSTR_RETURN]                      = { "instr.return",                      { CBC_RETURN_OP, CBC_OPERAND_REGISTER, 0 } },
+    [CBC_INSTR_LOAD_ARRAY_IREG]             = { "instr.load.array.ireg",             { CBC_LOAD_ACCESS_KIND, CBC_OPERAND_IREG, CBC_OPERAND_IREG, CBC_OPERAND_IREG, 0 } },
+    [CBC_INSTR_LOAD_ARRAY_FREG]             = { "instr.load.array.freg",             { CBC_LOAD_ACCESS_KIND, CBC_OPERAND_FREG, CBC_OPERAND_IREG, CBC_OPERAND_IREG, 0 } },
+    [CBC_INSTR_LOAD_RAW_MEMORY_IREG]        = { "instr.load.raw.memory.ireg",        { CBC_LOAD_ACCESS_KIND, CBC_OPERAND_IREG, CBC_OPERAND_IREG, CBC_OPERAND_INT_IMMEDIATE, 0 } },
+    [CBC_INSTR_LOAD_RAW_MEMORY_FREG]        = { "instr.load.raw.memory.freg",        { CBC_LOAD_ACCESS_KIND, CBC_OPERAND_FREG, CBC_OPERAND_IREG, CBC_OPERAND_INT_IMMEDIATE, 0 } },
+    [CBC_INSTR_LOAD_TAIL_PARAM_IREG]        = { "instr.load.tail.param.ireg",        { CBC_LOAD_ACCESS_KIND, CBC_OPERAND_IREG, CBC_OPERAND_IREG, CBC_OPERAND_INT_IMMEDIATE, 0 } },
+    [CBC_INSTR_LOAD_TAIL_PARAM_FREG]        = { "instr.load.tail.param.freg",        { CBC_LOAD_ACCESS_KIND, CBC_OPERAND_FREG, CBC_OPERAND_IREG, CBC_OPERAND_INT_IMMEDIATE, 0 } },
+    [CBC_INSTR_LOAD_UNTYPED_IREG]           = { "instr.load.untyped.ireg",           { CBC_LOAD_ACCESS_KIND, CBC_OPERAND_IREG, CBC_OPERAND_UNTYPED_SLOT, 0 } },
+    [CBC_INSTR_LOAD_UNTYPED_FREG]           = { "instr.load.untyped.freg",           { CBC_LOAD_ACCESS_KIND, CBC_OPERAND_FREG, CBC_OPERAND_UNTYPED_SLOT, 0 } },
+    [CBC_INSTR_STORE_ARRAY_IREG]            = { "instr.store.array.ireg",            { CBC_STORE_ACCESS_KIND, CBC_OPERAND_IREG, CBC_OPERAND_IREG, CBC_OPERAND_IREG, 0 } },
+    [CBC_INSTR_STORE_ARRAY_FREG]            = { "instr.store.array.freg",            { CBC_STORE_ACCESS_KIND, CBC_OPERAND_FREG, CBC_OPERAND_IREG, CBC_OPERAND_IREG, 0 } },
+    [CBC_INSTR_STORE_RAW_MEMORY_IREG]       = { "instr.store.raw.memory.ireg",       { CBC_STORE_ACCESS_KIND, CBC_OPERAND_IREG, CBC_OPERAND_IREG, CBC_OPERAND_INT_IMMEDIATE, 0 } },
+    [CBC_INSTR_STORE_RAW_MEMORY_FREG]       = { "instr.store.raw.memory.freg",       { CBC_STORE_ACCESS_KIND, CBC_OPERAND_FREG, CBC_OPERAND_IREG, CBC_OPERAND_INT_IMMEDIATE, 0 } },
+    [CBC_INSTR_STORE_UNTYPED_IREG]          = { "instr.store.untyped.ireg",          { CBC_STORE_ACCESS_KIND, CBC_OPERAND_IREG, CBC_OPERAND_UNTYPED_SLOT, 0 } },
+    [CBC_INSTR_STORE_UNTYPED_FREG]          = { "instr.store.untyped.freg",          { CBC_STORE_ACCESS_KIND, CBC_OPERAND_FREG, CBC_OPERAND_UNTYPED_SLOT, 0 } },
+    [CBC_INSTR_RETURN_IREG]                 = { "instr.return.ireg",                 { CBC_RETURN_OP, CBC_OPERAND_IREG, 0 } },
+    [CBC_INSTR_RETURN_FREG]                 = { "instr.return.freg",                 { CBC_RETURN_OP, CBC_OPERAND_FREG, 0 } },
     [CBC_INSTR_NOP]                         = { "instr.nop",                         { 0 } },
     [CBC_INSTR_MOV_REF]                     = { "instr.mov.ref",                     { CBC_OPERAND_IREG, CBC_OPERAND_IREG, 0 } },
     [CBC_INSTR_MOV_BP_LOCAL]                = { "instr.mov.bp.local",                { CBC_OPERAND_IREG, 0 } },
@@ -62,12 +75,14 @@ static Schema schemas[] = {
     [CBC_INSTR_LOAD_TYPE_INFO_SIG]          = { "instr.load.type.info.sig",          { CBC_OPERAND_IREG, CBC_OPERAND_SIGNATURE, 0 } },
     [CBC_INSTR_LOAD_TYPE_INFO_GENERIC]      = { "instr.load.type.info.generic",      { CBC_OPERAND_IREG, CBC_OPERAND_SIGNATURE, 0 } },
     [CBC_INSTR_TYPE_ARG]                    = { "instr.type.arg",                    { CBC_OPERAND_IREG, CBC_OPERAND_INT_IMMEDIATE, CBC_OPERAND_IREG, 0 } },
-    [CBC_INSTR_BOX]                         = { "instr.box",                         { CBC_OPERAND_REGISTER, CBC_OPERAND_IREG, CBC_OPERAND_SIGNATURE, 0 } },
+    [CBC_INSTR_BOX_IREG]                    = { "instr.box.ireg",                    { CBC_OPERAND_IREG, CBC_OPERAND_IREG, CBC_OPERAND_SIGNATURE, 0 } },
+    [CBC_INSTR_BOX_FREG]                    = { "instr.box.freg",                    { CBC_OPERAND_FREG, CBC_OPERAND_IREG, CBC_OPERAND_SIGNATURE, 0 } },
     [CBC_INSTR_BOX_REC]                     = { "instr.box.rec",                     { CBC_OPERAND_IREG, CBC_OPERAND_IREG, CBC_OPERAND_SIGNATURE, 0 } },
     [CBC_INSTR_BOX_TYPED]                   = { "instr.box.typed",                   { CBC_OPERAND_TYPED_SLOT, CBC_OPERAND_IREG, 0 } },
     [CBC_INSTR_BOX_GENERIC]                 = { "instr.box.generic",                 { CBC_OPERAND_IREG, CBC_OPERAND_IREG, CBC_OPERAND_IREG, 0 } },
     [CBC_INSTR_BOX_TYPED_GENERIC]           = { "instr.box.typed.generic",           { CBC_OPERAND_TYPED_SLOT, CBC_OPERAND_IREG, CBC_OPERAND_IREG, 0 } },
-    [CBC_INSTR_UNBOX]                       = { "instr.unbox",                       { CBC_OPERAND_REGISTER, CBC_OPERAND_IREG, CBC_OPERAND_SIGNATURE, 0 } },
+    [CBC_INSTR_UNBOX_IREG]                  = { "instr.unbox.ireg",                  { CBC_OPERAND_IREG, CBC_OPERAND_IREG, CBC_OPERAND_SIGNATURE, 0 } },
+    [CBC_INSTR_UNBOX_FREG]                  = { "instr.unbox.freg",                  { CBC_OPERAND_FREG, CBC_OPERAND_IREG, CBC_OPERAND_SIGNATURE, 0 } },
     [CBC_INSTR_UNBOX_REC]                   = { "instr.unbox.rec",                   { CBC_OPERAND_IREG, CBC_OPERAND_IREG, CBC_OPERAND_SIGNATURE, 0 } },
     [CBC_INSTR_UNBOX_TYPED]                 = { "instr.unbox.typed",                 { CBC_OPERAND_TYPED_SLOT, CBC_OPERAND_IREG, 0 } },
     [CBC_INSTR_OFFSET]                      = { "instr.offset",                      { CBC_OPERAND_IREG, CBC_OPERAND_FIELD, CBC_OPERAND_IREG, 0 } },
@@ -112,7 +127,8 @@ static Schema schemas[] = {
     [CBC_INSTR_INDEX]                       = { "instr.index",                       { CBC_OPERAND_IREG, CBC_OPERAND_IREG, CBC_OPERAND_IREG, CBC_OPERAND_SIGNATURE, 0 } },
     [CBC_INSTR_INDEX_GENERIC]               = { "instr.index.generic",               { CBC_OPERAND_IREG, CBC_OPERAND_IREG, CBC_OPERAND_IREG, CBC_OPERAND_IREG, 0 } },
     [CBC_INSTR_CONST_INDEX_GENERIC]         = { "instr.const.index.generic",         { CBC_OPERAND_IREG, CBC_OPERAND_IREG, CBC_OPERAND_INT_IMMEDIATE, CBC_OPERAND_IREG, 0 } },
-    [CBC_INSTR_ZERO_VALUE]                  = { "instr.zero.value",                  { CBC_OPERAND_REGISTER, CBC_OPERAND_IREG, 0 } },
+    [CBC_INSTR_ZERO_VALUE_IREG]             = { "instr.zero.value.ireg",             { CBC_OPERAND_IREG, CBC_OPERAND_IREG, 0 } },
+    [CBC_INSTR_ZERO_VALUE_FREG]             = { "instr.zero.value.freg",             { CBC_OPERAND_FREG, CBC_OPERAND_IREG, 0 } },
     [CBC_INSTR_LEA_CFOREIGN]                = { "instr.lea.cforeign",                { CBC_OPERAND_IREG, CBC_OPERAND_METHOD, 0 } },
     [CBC_INSTR_CALL_INDIRECT]               = { "instr.call.indirect",               { CBC_OPERAND_IREG, CBC_OPERAND_METHOD, CBC_OPERAND_ARGUMENTS, 0 } },
     [CBC_INSTR_ATOMIC_SWAP]                 = { "instr.atomic.swap",                 { CBC_OPERAND_IREG, CBC_OPERAND_IREG, CBC_OPERAND_IREG, CBC_OPERAND_FIELD, 0 } },
@@ -121,16 +137,26 @@ static Schema schemas[] = {
     [CBC_INSTR_ATOMIC_FETCH_AND]            = { "instr.atomic.fetch.and",            { CBC_OPERAND_IREG, CBC_OPERAND_IREG, CBC_OPERAND_IREG, CBC_OPERAND_FIELD, 0 } },
     [CBC_INSTR_ATOMIC_FETCH_OR]             = { "instr.atomic.fetch.or",             { CBC_OPERAND_IREG, CBC_OPERAND_IREG, CBC_OPERAND_IREG, CBC_OPERAND_FIELD, 0 } },
     [CBC_INSTR_ATOMIC_FETCH_XOR]            = { "instr.atomic.fetch.xor",            { CBC_OPERAND_IREG, CBC_OPERAND_IREG, CBC_OPERAND_IREG, CBC_OPERAND_FIELD, 0 } },
-    [CBC_INSTR_LD]                          = { "instr.ld",                          { CBC_OPERAND_REGISTER, CBC_OPERAND_IREG, CBC_OPERAND_FIELD, 0 } },
-    [CBC_INSTR_LD_STATIC]                   = { "instr.ld.static",                   { CBC_OPERAND_REGISTER, CBC_OPERAND_FIELD, 0 } },
-    [CBC_INSTR_LD_TYPED]                    = { "instr.ld.typed",                    { CBC_OPERAND_REGISTER, CBC_OPERAND_TYPED_SLOT, CBC_OPERAND_FIELD, 0 } },
-    [CBC_INSTR_LD_DERIVED]                  = { "instr.ld.derived",                  { CBC_OPERAND_REGISTER, CBC_OPERAND_IREG, CBC_OPERAND_IREG, CBC_OPERAND_FIELD, 0 } },
-    [CBC_INSTR_LD_GENERIC]                  = { "instr.ld.generic",                  { CBC_OPERAND_REGISTER, CBC_OPERAND_LOCATION, CBC_OPERAND_IREG, CBC_OPERAND_FIELD, 0 } },
-    [CBC_INSTR_ST]                          = { "instr.st",                          { CBC_OPERAND_REGISTER, CBC_OPERAND_IREG, CBC_OPERAND_FIELD, 0 } },
-    [CBC_INSTR_ST_STATIC]                   = { "instr.st.static",                   { CBC_OPERAND_REGISTER, CBC_OPERAND_FIELD, 0 } },
-    [CBC_INSTR_ST_TYPED]                    = { "instr.st.typed",                    { CBC_OPERAND_REGISTER, CBC_OPERAND_TYPED_SLOT, CBC_OPERAND_FIELD, 0 } },
-    [CBC_INSTR_ST_DERIVED]                  = { "instr.st.derived",                  { CBC_OPERAND_REGISTER, CBC_OPERAND_IREG, CBC_OPERAND_IREG, CBC_OPERAND_FIELD, 0 } },
-    [CBC_INSTR_ST_GENERIC]                  = { "instr.st.generic",                  { CBC_OPERAND_REGISTER, CBC_OPERAND_LOCATION, CBC_OPERAND_IREG, CBC_OPERAND_FIELD, 0 } },
+    [CBC_INSTR_LD_IREG]                     = { "instr.ld.ireg",                     { CBC_OPERAND_IREG, CBC_OPERAND_IREG, CBC_OPERAND_FIELD, 0 } },
+    [CBC_INSTR_LD_FREG]                     = { "instr.ld.freg",                     { CBC_OPERAND_FREG, CBC_OPERAND_IREG, CBC_OPERAND_FIELD, 0 } },
+    [CBC_INSTR_LD_STATIC_IREG]              = { "instr.ld.static.ireg",              { CBC_OPERAND_IREG, CBC_OPERAND_FIELD, 0 } },
+    [CBC_INSTR_LD_STATIC_FREG]              = { "instr.ld.static.freg",              { CBC_OPERAND_FREG, CBC_OPERAND_FIELD, 0 } },
+    [CBC_INSTR_LD_TYPED_IREG]               = { "instr.ld.typed.ireg",               { CBC_OPERAND_IREG, CBC_OPERAND_TYPED_SLOT, CBC_OPERAND_FIELD, 0 } },
+    [CBC_INSTR_LD_TYPED_FREG]               = { "instr.ld.typed.freg",               { CBC_OPERAND_FREG, CBC_OPERAND_TYPED_SLOT, CBC_OPERAND_FIELD, 0 } },
+    [CBC_INSTR_LD_DERIVED_IREG]             = { "instr.ld.derived.ireg",             { CBC_OPERAND_IREG, CBC_OPERAND_IREG, CBC_OPERAND_IREG, CBC_OPERAND_FIELD, 0 } },
+    [CBC_INSTR_LD_DERIVED_FREG]             = { "instr.ld.derived.freg",             { CBC_OPERAND_FREG, CBC_OPERAND_IREG, CBC_OPERAND_IREG, CBC_OPERAND_FIELD, 0 } },
+    [CBC_INSTR_LD_GENERIC_IREG]             = { "instr.ld.generic.ireg",             { CBC_OPERAND_IREG, CBC_OPERAND_LOCATION, CBC_OPERAND_IREG, CBC_OPERAND_FIELD, 0 } },
+    [CBC_INSTR_LD_GENERIC_FREG]             = { "instr.ld.generic.freg",             { CBC_OPERAND_FREG, CBC_OPERAND_LOCATION, CBC_OPERAND_IREG, CBC_OPERAND_FIELD, 0 } },
+    [CBC_INSTR_ST_IREG]                     = { "instr.st.ireg",                     { CBC_OPERAND_IREG, CBC_OPERAND_IREG, CBC_OPERAND_FIELD, 0 } },
+    [CBC_INSTR_ST_FREG]                     = { "instr.st.freg",                     { CBC_OPERAND_FREG, CBC_OPERAND_IREG, CBC_OPERAND_FIELD, 0 } },
+    [CBC_INSTR_ST_STATIC_IREG]              = { "instr.st.static.ireg",              { CBC_OPERAND_IREG, CBC_OPERAND_FIELD, 0 } },
+    [CBC_INSTR_ST_STATIC_FREG]              = { "instr.st.static.freg",              { CBC_OPERAND_FREG, CBC_OPERAND_FIELD, 0 } },
+    [CBC_INSTR_ST_TYPED_IREG]               = { "instr.st.typed.ireg",               { CBC_OPERAND_IREG, CBC_OPERAND_TYPED_SLOT, CBC_OPERAND_FIELD, 0 } },
+    [CBC_INSTR_ST_TYPED_FREG]               = { "instr.st.typed.freg",               { CBC_OPERAND_FREG, CBC_OPERAND_TYPED_SLOT, CBC_OPERAND_FIELD, 0 } },
+    [CBC_INSTR_ST_DERIVED_IREG]             = { "instr.st.derived.ireg",             { CBC_OPERAND_IREG, CBC_OPERAND_IREG, CBC_OPERAND_IREG, CBC_OPERAND_FIELD, 0 } },
+    [CBC_INSTR_ST_DERIVED_FREG]             = { "instr.st.derived.freg",             { CBC_OPERAND_FREG, CBC_OPERAND_IREG, CBC_OPERAND_IREG, CBC_OPERAND_FIELD, 0 } },
+    [CBC_INSTR_ST_GENERIC_IREG]             = { "instr.st.generic.ireg",             { CBC_OPERAND_IREG, CBC_OPERAND_LOCATION, CBC_OPERAND_IREG, CBC_OPERAND_FIELD, 0 } },
+    [CBC_INSTR_ST_GENERIC_FREG]             = { "instr.st.generic.freg",             { CBC_OPERAND_FREG, CBC_OPERAND_LOCATION, CBC_OPERAND_IREG, CBC_OPERAND_FIELD, 0 } },
     [CBC_INSTR_COPY_LOCAL]                  = { "instr.copy.local",                  { CBC_OPERAND_IREG, CBC_OPERAND_IREG, CBC_OPERAND_SIGNATURE, 0 } },
     [CBC_INSTR_COPY_LOCAL_GENERIC]          = { "instr.copy.local.generic",          { CBC_OPERAND_IREG, CBC_OPERAND_IREG, CBC_OPERAND_IREG, 0 } },
     [CBC_INSTR_COPY_FROM_LOCAL]             = { "instr.copy.from.local",             { CBC_OPERAND_LOCATION, CBC_OPERAND_IREG, CBC_OPERAND_SIGNATURE, 0 } },
@@ -162,19 +188,22 @@ static char const* const operand_names[] = {
     [CBC_OPERAND_ARGUMENTS]          = "operand.arguments",
     [CBC_OPERAND_LOCATION]           = "operand.location",
     [CBC_OPERAND_TYPE_INFOS]         = "operand.type.infos",
-    [CBC_MOVE_OP]                    = "operand.move.op",
-    [CBC_FLOAT_OP]                   = "operand.float.op",
-    [CBC_FLOAT_MATH_OP]              = "operand.float.math.op",
-    [CBC_FLOAT_POWI_OP]              = "operand.float.powi.op",
+    [CBC_INTEGER_WIDTH]              = "operand.integer.width",
+    [CBC_FLOAT_WIDTH]                = "operand.float.width",
+    [CBC_ARITHMETIC_WIDTH]           = "operand.arithmetic.width",
+    [CBC_CAST_FROM]                  = "operand.cast.from",
+    [CBC_CAST_TO]                    = "operand.cast.to",
+    [CBC_FUNARY_OP]                  = "operand.funary.op",
+    [CBC_FBIN_OP]                    = "operand.fbin.op",
     [CBC_COMMON_OP]                  = "operand.common.op",
     [CBC_CHECKED_OP]                 = "operand.checked.op",
     [CBC_SATURATING_OP]              = "operand.saturating.op",
-    [CBC_CAST_OP]                    = "operand.cast.op",
     [CBC_BRANCH_OP]                  = "operand.branch.op",
     [CBC_LOAD_ACCESS_KIND]           = "operand.load.access.kind",
     [CBC_STORE_ACCESS_KIND]          = "operand.store.access.kind",
     [CBC_RETURN_OP]                  = "operand.return.op",
     [CBC_OPERAND_BITFIELD]           = "operand.bitfield",
+    [CBC_OPERAND_OUTER_TI]           = "operand.outer.ti",
 };
 
 static Entity intern_name(CbcEncoder* encoder, char const* name) {
@@ -218,11 +247,20 @@ char const* cbc_instruction_name(CbcInstruction instruction) {
     return schemas[instruction].name;
 }
 
+CbcInstructionSchema const* cbc_instruction_schema(CbcInstruction instruction) {
+    return instruction < CBC_INSTR_COUNT ? &schemas[instruction] : NULL;
+}
+
+char const* cbc_operand_name(CbcOperandKind kind) {
+    return kind < CBC_OPERAND_COUNT ? operand_names[kind] : NULL;
+}
+
 uint32_t cbc_instruction_arity(CbcInstruction instruction) {
-    for (int i = 0; i < MAX_OPERAND_COUNT; i++) {
+    if (instruction >= CBC_INSTR_COUNT) xdie("invalid instruction kind");
+    for (int i = 0; i < CBC_MAX_INSTRUCTION_OPERANDS; i++) {
         if (schemas[instruction].operands[i] == 0) return i;
     }
-    return MAX_OPERAND_COUNT;
+    return CBC_MAX_INSTRUCTION_OPERANDS;
 }
 
 CbcOperandKind cbc_instruction_operand_kind(CbcInstruction instruction, uint32_t index) {
@@ -231,7 +269,7 @@ CbcOperandKind cbc_instruction_operand_kind(CbcInstruction instruction, uint32_t
 }
 
 Entity cbc_encode_enum(CbcEncoder* encoder, CbcOperandKind kind, char const* value) {
-    if (kind < CBC_MOVE_OP || kind > CBC_RETURN_OP) xdie("invalid enum operand kind");
+    if (kind < CBC_INTEGER_WIDTH || kind > CBC_RETURN_OP) xdie("invalid enum operand kind");
     if (!value) xdie("missing enum value");
     return cbc_encode_operand(encoder, kind, intern_name(encoder, value));
 }

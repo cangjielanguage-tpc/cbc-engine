@@ -65,6 +65,23 @@ static int string_eq(FatExpression l, Expression r) {
         (l.string_size == 0 || memcmp(l.string, r.string->string, l.string_size) == 0);
 }
 
+Entity expr_find_string(ExprUniverse const* universe, char const* string, uint32_t size) {
+    if (universe->intern_capacity == 0) {
+      return ILLEGAL_ENTITY;
+    }
+
+    FatExpression key = {.string = string, .string_size = size};
+    uint32_t mask = universe->intern_capacity - 1;
+    uint32_t slot = string_hash(key) & mask;
+    for (uint32_t probe = 0; probe < universe->intern_capacity; probe++) {
+        struct ExprInternEntry const* entry = &universe->intern_entries[slot];
+        if (entry->key_tag == EXPR_ILLEGAL) return ILLEGAL_ENTITY;
+        if (entry->key_tag == EXPR_STRING && string_eq(key, entry->key)) return entry->value;
+        slot = (slot + 1) & mask;
+    }
+    return ILLEGAL_ENTITY;
+}
+
 static int list_eq(FatExpression l, Expression r) {
     return l.expr.entities == r.entities;
 }
@@ -324,6 +341,16 @@ uint32_t entity_list_length(EntityList* list) {
         list = list->link;
     }
     return v;
+}
+
+int entity_list_has_length(EntityList const* list, uint32_t length) {
+    for (uint32_t index = 0; index < length; index++) {
+        if (list == &entity_list_dummy) {
+            return 0;
+        }
+        list = list->link;
+    }
+    return list == &entity_list_dummy;
 }
 
 EntityList* entity_cons_intern(EntityListInternTable* table, Entity entity, EntityList* tail) {

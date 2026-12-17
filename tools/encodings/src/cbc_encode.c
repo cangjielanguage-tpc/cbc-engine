@@ -6,13 +6,14 @@
 #include <string.h>
 
 #define NAMES_DEF(v, n, ...) [v] = n,
+#define PROP_NAMES_DEF(v, n, ...) [v] = "prop." n,
 
 #define lengthof(v) sizeof(v) / sizeof(v[0])
 
 typedef uint8_t Tag;
 
 char const* tag_names[] = {
-    ANY_TAGS(NAMES_DEF)
+    TAGS(NAMES_DEF, PROP_NAMES_DEF, NAMES_DEF)
 };
 
 struct EntityLink {
@@ -129,7 +130,7 @@ static void collect(CbcEncoder* encoder, EntityLink** top, Entity entity) {
     *top = link;
 }
 
-static Entity cbc_encode_file(CbcEncoder* encoder) {
+Entity cbc_encode_file(CbcEncoder* encoder) {
     return NEW_SORTED_LIST(encoder,
         field(encoder, CBC_PROP_ETAG, encoder->tags[CBC_ETAG_FILE]),
         field(encoder, CBC_PROP_FILE_VERSION, encoder->file_version),
@@ -163,11 +164,17 @@ void cbc_encode_new_type_def(CbcEncoder* encoder, Entity name, Entity super, Ent
 }
 
 Entity cbc_encode_cons_typesig(CbcEncoder* encoder, Tag type, Entity typeargs) {
-    return NEW_SORTED_LIST(encoder,
-        field(encoder, CBC_PROP_ETAG, encoder->tags[CBC_ETAG_TYPESIG]),
-        field(encoder, CBC_PROP_TYPE, encoder->tags[type]) ,
-        field(encoder, CBC_PROP_TYPEARGS, typeargs)
-    );
+    ExprUniverse* universe = &encoder->exprs_universe;
+    if (entity_list_has_length(universe->expressions[typeargs].entities, 1)) {
+        return NEW_SORTED_LIST(encoder,
+            field(encoder, CBC_PROP_ETAG, encoder->tags[CBC_ETAG_TYPESIG]),
+            field(encoder, CBC_PROP_TYPE, encoder->tags[type]) ,
+            field(encoder, CBC_PROP_TYPEARGS, typeargs));
+    } else {
+        return NEW_SORTED_LIST(encoder,
+            field(encoder, CBC_PROP_ETAG, encoder->tags[CBC_ETAG_TYPESIG]),
+            field(encoder, CBC_PROP_TYPE, encoder->tags[type]));
+    }
 }
 
 // If aot_data not present expects `None` as entity.
@@ -225,6 +232,10 @@ Entity cbc_encode_list(CbcEncoder* encoder, Entity const* entities, uint32_t cou
         list = cons_intern(encoder, list, entities[index - 1]);
     }
     return intern_list(encoder, list);
+}
+
+char const* cbc_tag_name(Tag tag) {
+    return tag < TAG_COUNT ? tag_names[tag] : NULL;
 }
 
 Entity cbc_encode_tag(CbcEncoder* encoder, Tag tag) {
@@ -294,11 +305,19 @@ Entity cbc_encode_cons_constant(CbcEncoder* encoder, Tag kind, uint64_t value) {
 }
 
 Entity cbc_encode_cons_named_typesig(CbcEncoder* encoder, Tag kind, Entity name, Entity typeargs) {
-    return NEW_SORTED_LIST(encoder,
-        field(encoder, CBC_PROP_ETAG, encoder->tags[CBC_ETAG_TYPESIG]),
-        field(encoder, CBC_PROP_TYPE, encoder->tags[kind]),
-        field(encoder, CBC_PROP_NAME, name),
-        field(encoder, CBC_PROP_TYPEARGS, typeargs));
+    ExprUniverse* universe = &encoder->exprs_universe;
+    if (entity_list_has_length(universe->expressions[typeargs].entities, 1)) {
+        return NEW_SORTED_LIST(encoder,
+            field(encoder, CBC_PROP_ETAG, encoder->tags[CBC_ETAG_TYPESIG]),
+            field(encoder, CBC_PROP_TYPE, encoder->tags[kind]),
+            field(encoder, CBC_PROP_NAME, name),
+            field(encoder, CBC_PROP_TYPEARGS, typeargs));
+    } else {
+        return NEW_SORTED_LIST(encoder,
+            field(encoder, CBC_PROP_ETAG, encoder->tags[CBC_ETAG_TYPESIG]),
+            field(encoder, CBC_PROP_TYPE, encoder->tags[kind]),
+            field(encoder, CBC_PROP_NAME, name));
+    }
 }
 
 Entity cbc_encode_cons_functional_typesig(CbcEncoder* encoder, Entity args, Entity result) {

@@ -87,8 +87,10 @@ EntityList* entity_intern(EntityListInternTable* table, EntityBuffer* buffer);
 EntityList* entity_cons_intern(EntityListInternTable* table, Entity entity, EntityList* tail);
 
 uint32_t entity_list_length(EntityList* list);
+int entity_list_has_length(EntityList const* list, uint32_t length);
 
 void expr_universe_init(ExprUniverse* universe, Arena* arena);
+Entity expr_find_string(ExprUniverse const* universe, char const* string, uint32_t size);
 Entity expr_intern_string(ExprUniverse* universe, char const* string, uint32_t size);
 Entity expr_intern_inum(ExprUniverse* universe, uint64_t inum);
 Entity expr_intern_fnum(ExprUniverse* universe, double fnum);

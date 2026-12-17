@@ -21,6 +21,7 @@ typedef struct {
 // Memory is guaranteed to be aligned for any standard C type.
 // Fails on out of memory.
 void* arena_alloc(Arena* arena, size_t size);
+void* arena_zalloc(Arena* arena, size_t size);
 
 void arena_free(Arena* arena);
 
