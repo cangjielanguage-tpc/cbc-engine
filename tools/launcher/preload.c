@@ -12,7 +12,7 @@
  * The engine configuration (cbc.path, etc.) is provided through the CBCOPT
  * environment variable and parsed with engine_parse_options.
  *
- * Build: python3 build.py build-launcher (or build-<arch>.sh on Linux). Usage:
+ * Build: python3 build.py build-launcher. Usage:
  *   LD_PRELOAD=<tools/lib>/libcbc-preload.so CBCOPT="cbc.path=<dir>" ./binary
  *   (macOS: DYLD_INSERT_LIBRARIES=<tools/lib>/libcbc-preload.dylib ...)
  */
