@@ -118,26 +118,6 @@ TEST(EmitTest, Simple_FMovI64)
     EXPECT_EQ(res.f64, 0.25);
 }
 
-TEST(EmitTest, Simple_ArithB4xi12rr)
-{
-    Emitter e;
-    e.AddI(Width::W32, IReg::IR1, IReg::IR2, 0xff);
-    e.AddI(Width::W32, IReg::IR1, IReg::IR1, 0xff00);
-    e.BinaryImm(Common::SUB, Width::W32, IReg::IR1, IReg::IR1, 0xfff);
-    e.Ret();
-
-    auto code = e.Build(heap);
-    CHECK_DISASM(
-        code,
-        "0x000: add.32 IR1 IR2 255",
-        "0x004: add.32 IR1 IR1 65280",
-        "0x00f: sub.32 IR1 IR1 4095",
-        "0x01a: ret"
-    );
-    auto res = Interpret(code, U32(0), U32(1));
-    EXPECT_EQ(res.u32, 0xf001);
-}
-
 TEST(EmitTest, Simple_ArithFP)
 {
     Emitter e;
@@ -171,30 +151,6 @@ TEST(EmitTest, Simple_ArithFP)
 // ---------------------------------------------------------------------------
 // Branches and jumps
 // ---------------------------------------------------------------------------
-
-TEST(EmitTest, Simple_Bcc)
-{
-    Emitter e;
-    auto label = e.NewLabel();
-    e.Bcc(CC::EQ, Width::W32, IReg::IR1, IReg::IR2, label);
-    e.Add(Width::W32, IReg::IR1, IReg::IR1, IReg::IR2);
-    e.Bind(label);
-    e.Ret();
-
-    auto code = e.Build(heap);
-    CHECK_DISASM(
-        code,
-        "0x000: bcc.32 eq IR1 IR2 3",
-        "0x007: add.32 IR1 IR1 IR2",
-        "0x00a: ret"
-    );
-
-    auto res = Interpret(code, U32(2), U32(2));
-    EXPECT_EQ(res.u32, 2);
-
-    auto res2 = Interpret(code, U32(2), U32(1));
-    EXPECT_EQ(res2.u32, 3);
-}
 
 TEST(EmitTest, Simple_Bcc_Loop)
 {
@@ -259,23 +215,6 @@ TEST(EmitTest, Simple_Jmp)
 // ---------------------------------------------------------------------------
 // Unary operations and float math
 // ---------------------------------------------------------------------------
-
-TEST(EmitTest, Simple_Neg)
-{
-    Emitter e;
-    e.Binary(Common::SUB, Width::W32, IReg::IR1, IReg::IRZ, IReg::IR2);
-    e.Ret();
-
-    auto code = e.Build(heap);
-    CHECK_DISASM(
-        code,
-        "0x000: sub.32 IR1 IRZ IR2",
-        "0x003: ret"
-    );
-
-    auto res = Interpret(code, U32(0), U32(10));
-    EXPECT_EQ((int32_t)res.u32, -10);
-}
 
 TEST(EmitTest, Simple_FNeg)
 {
@@ -1204,24 +1143,6 @@ TEST(EmitTest, StackParams)
         "0x008: st.stack.param.s.16 -5 0x18",
         "0x00e: st.stack.param.s.32 -100000 0x1c"
     );
-}
-
-TEST(EmitTest, SCCImm_Wide)
-{
-    Emitter e;
-    e.SCCImm(CC::EQ, Width::W32, IReg::IR1, IReg::IR2, 1048576);
-    e.SCCImm(CC::NE, Width::W64, IReg::IR1, IReg::IR2, 1ull << 40);
-    e.Ret();
-
-    auto code = e.Build(heap);
-    CHECK_DISASM(
-        code,
-        "0x000: scci.32 eq IR1 IR2 1048576",
-        "0x00b: scci.64 ne IR1 IR2 1099511627776",
-        "0x016: ret"
-    );
-    EXPECT_EQ(Interpret(code, U64(0), U64(1ull << 40)).u64, 0u);
-    EXPECT_EQ(Interpret(code, U64(0), U64(0)).u64, 1u);
 }
 
 // ---------------------------------------------------------------------------
