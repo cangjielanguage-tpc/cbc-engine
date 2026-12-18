@@ -19,6 +19,7 @@
 #include "cbc_engine.h"
 #include "cbc_loader.h"
 #include "cjnative.h"
+#include "engine/cfunc_wrappers.h"
 #include "engine/decode/reader.h"
 #include "engine/engine.h"
 #include "engine/image/io/filesystem.h"
@@ -503,6 +504,29 @@ CBC_EXPORT CbcStatus engine_set_symbol_resolver(CbcDlsym dlsym)
 }
 
 CBC_EXPORT CbcStatus engine_load() { return LoadEngine(); }
+
+CBC_EXPORT CbcStatus engine_register_cfunc_wrappers(CbcCFuncWrapper const* wrappers, size_t count)
+{
+    if (wrappers == nullptr && count != 0) {
+        return CBC_INVALID_ARGUMENT;
+    }
+
+    Engine::CFuncWrappers pending;
+    for (size_t i = 0; i < count; i++) {
+        auto& wrapper = wrappers[i];
+        if (wrapper.typeName == nullptr || wrapper.typeName[0] == '\0' || wrapper.funcName == nullptr ||
+            wrapper.funcName[0] == '\0' || wrapper.address == nullptr) {
+            return CBC_INVALID_ARGUMENT;
+        }
+
+        auto [it, inserted] = pending.try_emplace({ wrapper.typeName, wrapper.funcName }, wrapper.address);
+        if (!inserted && it->second != wrapper.address) {
+            return CBC_AMBIGUOUS_RESOLUTION_ERROR;
+        }
+    }
+
+    return Engine::RegisterCFuncWrappers(std::move(pending)) ? CBC_OK : CBC_AMBIGUOUS_RESOLUTION_ERROR;
+}
 
 CBC_EXPORT void engine_invoke_function(FunctionHandle* handle, void* result, ...)
 {

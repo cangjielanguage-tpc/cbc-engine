@@ -169,6 +169,20 @@ typedef struct CbcFunction {
 /// Escaping exceptions return to native code with an unspecified result, then rethrow at I2N.
 CBC_EXPORT void engine_invoke_function(struct FunctionHandle* fuh, void* result, ...);
 
+typedef void (*CbcCFuncWrapperAddress)(void);
+
+typedef struct CbcCFuncWrapper {
+    char const* typeName;
+    char const* funcName;
+    CbcCFuncWrapperAddress address;
+} CbcCFuncWrapper;
+
+/// Register native wrappers by CBC type and method name, as in engine_query_function.
+/// May be called from a library constructor before engine_load completes.
+/// Names are copied. The wrapper code must remain loaded for the lifetime of the engine.
+/// A conflicting address for an already registered name is rejected.
+CBC_EXPORT CbcStatus engine_register_cfunc_wrappers(CbcCFuncWrapper const* wrappers, size_t count);
+
 /// Query the function with the given type and function names.
 /// The type name is the full name of the enclosing type and may itself contain
 /// colons (e.g. "std.core:Future"); package level functions are stored in a
