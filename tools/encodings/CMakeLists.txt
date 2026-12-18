@@ -11,8 +11,13 @@ file(GLOB_RECURSE ENCODINGS_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DI
 if(ENCODINGS_SOURCES)
   add_library(encodings STATIC ${ENCODINGS_SOURCES})
   target_include_directories(encodings
-    PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include" "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    PUBLIC "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>" "$<INSTALL_INTERFACE:include>"
+    PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src"
   )
+  add_library(CBC::encodings ALIAS encodings)
+  install(TARGETS encodings EXPORT CbcEncodingsTargets ARCHIVE DESTINATION lib)
+  install(FILES include/cbc.h DESTINATION include)
+  install(EXPORT CbcEncodingsTargets NAMESPACE CBC:: DESTINATION lib/cmake/CbcEncodings)
 else()
   message(STATUS "No encodings C sources found in src/; library target will be added when sources are available")
 endif()

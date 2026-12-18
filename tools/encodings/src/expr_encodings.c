@@ -27,7 +27,7 @@ static int checked_copy(char** cursor, void const* src, uint32_t size, uint32_t*
     if (*size_left < size) {
         return 1;
     }
-    // FIXME: handle endianess on some platforms
+    (void) handle_endianess;
     memcpy(*cursor, src, size);
     *cursor    += size;
     *size_left -= size;
@@ -86,10 +86,10 @@ void encode_expressions(ExprUniverse* universe, Entity root, char** result, uint
     }
     uint32_t header_size  = MAGIC_SIZE + sizeof(uint32_t);
     uint32_t payload_size = offset;
-    uint32_t offset_table_size = sizeof(uint32_t) + sizeof(Entity) + sizeof(uint32_t) * expr_count;
+    uint32_t offset_table_size = sizeof(uint32_t) + sizeof(uint32_t) * expr_count;
 
     assert(strlen(MAGIC) == MAGIC_SIZE);
-    uint32_t total_size = MAGIC_SIZE + offset_table_size + payload_size;
+    uint32_t total_size = header_size + offset_table_size + payload_size;
     char* buffer = malloc(total_size);
     if (!buffer) {
         xdie("out of memory");
@@ -104,7 +104,7 @@ void encode_expressions(ExprUniverse* universe, Entity root, char** result, uint
     {
         uint32_t left = header_size;
         char* cursor  = header;
-        xchecked_copy(&header, MAGIC, MAGIC_SIZE, &left, ENDIANESS_IGNORE);
+        xchecked_copy(&cursor, MAGIC, MAGIC_SIZE, &left, ENDIANESS_IGNORE);
         xchecked_copy(&cursor, &root, sizeof(root), &left, ENDIANESS_HANDLE);
         assert(left == 0);
     }
@@ -159,7 +159,7 @@ static int decode(void* dst, char const** cursor, uint32_t size, uint32_t* size_
     if (*size_left < size) {
         return 1;
     }
-    // FIXME: handle endianess on some platforms
+    (void) handle_endianess;
     memcpy(dst, *cursor, size);
     *cursor    += size;
     *size_left -= size;

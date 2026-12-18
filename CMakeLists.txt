@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(cbc-engine CXX ASM)
+project(cbc-engine C CXX ASM)
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
