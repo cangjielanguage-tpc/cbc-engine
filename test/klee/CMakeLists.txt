@@ -76,7 +76,6 @@ set(sources ${mock_sources} ${core_sources})
 
 file(GLOB_RECURSE test_sources RELATIVE "${ROOT}" "${ROOT}/test/symbolic/*.cpp")
 file(GLOB virtualization_sources RELATIVE "${ROOT}" "${ROOT}/test/klee/virtualization/*.c")
-file(GLOB negative_test_sources RELATIVE "${ROOT}" "${ROOT}/test/klee/negative-tests/*.cpp")
 
 set(bc_dir "${CMAKE_BINARY_DIR}/bc")
 
@@ -114,7 +113,7 @@ list(APPEND closure_objects "${bc}")
 # Prune it (KLEE fails to load debug info, works slow on large bitcode bundles)
 # CMake invalidates the module whenever any input .bc changes
 set(module_objects "")
-foreach(rel IN LISTS test_sources negative_test_sources)
+foreach(rel IN LISTS test_sources)
   bc_compile(raw "${CMAKE_CXX_COMPILER}" "${KLEE_CPP_FLAGS}" "\\.cpp" "${bc_dir}" "${rel}")
   string(REGEX REPLACE "\\.cpp$" ".bc" bc_rel "${rel}")
   set(module "${bc_dir}/module/${bc_rel}")

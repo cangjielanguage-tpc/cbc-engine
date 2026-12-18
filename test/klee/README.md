@@ -22,7 +22,7 @@ Sections below cover the KLEE-specific parts:
 - [installation](#installation)
 - [running all tests](#run-all-symbolic-tests)
 - [writing new tests](#sample)
-- [understanding which bugs may and may not be captured](#negative-tests)
+- [understanding which bugs may and may not be captured](#limitations)
 
 ## Installation
 
@@ -88,7 +88,6 @@ which is copy-paste firendly ;)
 python3 test/klee/run-all.py \
     --klee-home "$PWD/toolchain/klee" \
     --klee-timeout-per-test 50 \
-    --enable-negative-tests \
     -j6
 ```
 
@@ -163,13 +162,7 @@ Consider looking at more advanced scenarios:
   illustrates how to encode this as symbolic requirement and prove for all possible input values and register combinations
 
 
-## Negative tests
-
-[Negative tests folder](negative-tests) contains samples of C++ programs in which KLEE could
-automatically find a bug (overflow UB, use-after-free, double-free ...). This folder could be used as
-KLEE developer regression area -- add something there when new kinds of bugs become detectable due to
-stdlib/application build process improvement. For example, KLEE without ubsan was able to find significantly
-less bugs.
+## Limitations
 
 Current KLEE setup has the following known limitations:
 

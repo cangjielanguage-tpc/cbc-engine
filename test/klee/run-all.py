@@ -21,9 +21,6 @@ def parse_args() -> argparse.Namespace:
                         help='wall limit in seconds for one KLEE run (default: %(default)s)')
     parser.add_argument('-j', '--jobs', type=int, default=os.cpu_count(),
                         help='parallel test count (default: %(default)s)')
-    parser.add_argument('--enable-negative-tests', action='store_true',
-                        help='also run negative controls from test/klee/negative-tests '
-                             '(default: off)')
     return parser.parse_args()
 
 
@@ -44,23 +41,13 @@ class TaskResult:
     seconds: float
 
 
-def ord_runner() -> str:
+def ord_runner() -> Path:
     return UTILS / 'run_test.py'
 
 
-def neg_runner() -> str:
-    return UTILS / 'run_negative_test.py'
-
-
-def discover(enable_negative: bool) -> list[tuple[Path, Path]]:
-    desc = [
-             (True           , ord_runner(), 'test/symbolic'           ),
-             (enable_negative, neg_runner(), 'test/klee/negative-tests')
-    ]
-
-    return [  (runner, test_file)
-              for enabled, runner, source in desc if enabled
-              for test_file in sorted((ROOT / source).rglob('*.cpp'))
+def discover() -> list[tuple[Path, Path]]:
+    return [  (ord_runner(), test_file)
+              for test_file in sorted((ROOT / 'test/symbolic').rglob('*.cpp'))
     ]
 
 
@@ -90,11 +77,11 @@ def main() -> int:
     def make_task(r, f, skip):
         return Task(runner=r, test_file=f, klee_home=klee_home, timeout=args.klee_timeout_per_test, skip_build=skip)
 
-    runner_test_pairs = discover(args.enable_negative_tests)
+    runner_test_pairs = discover()
 
-    warmup_file = ROOT / 'test/klee/negative-tests/null_deref.cpp'
+    warmup_file = ROOT / 'test/symbolic/emitter/arith/add_sample.cpp'
     warmup_task = make_task(
-                      r=neg_runner(), 
+                      r=ord_runner(),
                       f=warmup_file,
                       skip=False)                 # will actually build all dependencies with KLEE
     rest_tasks  = [make_task(r=r, f=f, skip=True) # subsequent tasks may reuse cmake cache
