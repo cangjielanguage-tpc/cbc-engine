@@ -73,11 +73,8 @@ struct Operand {
 
 class Formatter {
 public:
-    Formatter(
-        Interpretation::LiteralTable* table, Stream::Output& stream, std::string_view formatString, Operand* operands
-    )
-        : table(table),
-          stream(stream),
+    Formatter(Stream::Output& stream, std::string_view formatString, Operand* operands)
+        : stream(stream),
           formatString(formatString),
           operands(operands)
     {}
@@ -205,10 +202,6 @@ private:
             Write(operand.Fop());
         } else if (type == "fmatop") {
             Write(operand.Fmatop());
-        } else if (type == "I12L") {
-            Write(table->at(operand.U12()).i64);
-        } else if (type == "U16L") {
-            Write(table->at(operand.U16()).u64);
         } else if (type == "cast") {
             Write(Format::CastOp(operand.U8()));
         } else if (type == "ccast") {
@@ -228,363 +221,373 @@ private:
     }
 
 private:
-    Interpretation::LiteralTable* table;
     Stream::Output& stream;
     std::string_view formatString;
     Operand* operands;
 };
 
 static constexpr std::string_view format_strings[] = {
-#define CBC_RT_OPCODE_FMT_STR(opcode, fmt, sfmt) std::string_view(sfmt),
+    #define CBC_RT_OPCODE_FMT_STR(opcode, fmt, sfmt) std::string_view(sfmt),
     CBC_RT_OPCODES(CBC_RT_OPCODE_FMT_STR)
 };
 
-void Log(Interpretation::LiteralTable* table, Stream::Output& stream, B1 args)
+void Log(Stream::Output& stream, B1 args)
 {
-    Formatter formatter(table, stream, format_strings[args.opc], nullptr);
+    Formatter formatter(stream, format_strings[args.opc], nullptr);
     formatter.Format();
 }
 
-void Log(Interpretation::LiteralTable* table, Stream::Output& stream, B2rr args)
+void Log(Stream::Output& stream, B2rr args)
 {
     Operand operands[] = { args.rr.x, args.rr.y };
-    Formatter formatter(table, stream, format_strings[args.opc], operands);
+    Formatter formatter(stream, format_strings[args.opc], operands);
     formatter.Format();
 }
 
-void Log(Interpretation::LiteralTable* table, Stream::Output& stream, B2xr args)
+void Log(Stream::Output& stream, B2xr args)
 {
     Operand operands[] = { args.xr.imm, args.xr.r };
-    Formatter formatter(table, stream, format_strings[args.opc], operands);
+    Formatter formatter(stream, format_strings[args.opc], operands);
     formatter.Format();
 }
 
-void Log(Interpretation::LiteralTable* table, Stream::Output& stream, B3xri8 args)
+void Log(Stream::Output& stream, B3xri8 args)
 {
     Operand operands[] = { args.xr.imm, args.xr.r, args.imm8.imm };
-    Formatter formatter(table, stream, format_strings[args.opc], operands);
+    Formatter formatter(stream, format_strings[args.opc], operands);
     formatter.Format();
 }
 
-void Log(Interpretation::LiteralTable* table, Stream::Output& stream, B4xri16 args)
+void Log(Stream::Output& stream, B4xri16 args)
 {
     Operand operands[] = { args.xr.imm, args.xr.r, args.imm16.imm };
-    Formatter formatter(table, stream, format_strings[args.opc], operands);
+    Formatter formatter(stream, format_strings[args.opc], operands);
     formatter.Format();
 }
 
-void Log(Interpretation::LiteralTable* table, Stream::Output& stream, B6xri32 args)
+void Log(Stream::Output& stream, B6xri32 args)
 {
     Operand operands[] = { args.xr.imm, args.xr.r, args.imm32.imm };
-    Formatter formatter(table, stream, format_strings[args.opc], operands);
+    Formatter formatter(stream, format_strings[args.opc], operands);
     formatter.Format();
 }
 
-void Log(Interpretation::LiteralTable* table, Stream::Output& stream, B10xri64 args)
+void Log(Stream::Output& stream, B10xri64 args)
 {
     Operand operands[] = { args.xr.imm, args.xr.r, args.imm64.imm };
-    Formatter formatter(table, stream, format_strings[args.opc], operands);
+    Formatter formatter(stream, format_strings[args.opc], operands);
     formatter.Format();
 }
 
-void Log(Interpretation::LiteralTable* table, Stream::Output& stream, B4xi12rr args)
+void Log(Stream::Output& stream, B4xi12rr args)
 {
     Operand operands[] = { args.xi12.imm4, args.xi12.imm12, args.rr.x, args.rr.y };
-    Formatter formatter(table, stream, format_strings[args.opc], operands);
+    Formatter formatter(stream, format_strings[args.opc], operands);
     formatter.Format();
 }
 
-void Log(Interpretation::LiteralTable* table, Stream::Output& stream, BFX args)
+void Log(Stream::Output& stream, BFX args)
 {
     Operand operands[] = { args.rr.x, args.rr.y, args.offs, args.size };
-    Formatter formatter(table, stream, format_strings[args.opc], operands);
+    Formatter formatter(stream, format_strings[args.opc], operands);
     formatter.Format();
 }
 
-void Log(Interpretation::LiteralTable* table, Stream::Output& stream, IOF args)
+void Log(Stream::Output& stream, IOF args)
 {
     Operand operands[] = { args.rr.x, args.rr.y, args.imm64 };
-    Formatter formatter(table, stream, format_strings[args.opc], operands);
+    Formatter formatter(stream, format_strings[args.opc], operands);
     formatter.Format();
 }
 
-void Log(Interpretation::LiteralTable* table, Stream::Output& stream, B5xi12ri12 args)
+void Log(Stream::Output& stream, B8xi12ri32 args)
 {
-    Operand operands[] = { args.xi12.imm4, args.xi12.imm12, args.ri12.r, args.ri12.imm12 };
-    Formatter formatter(table, stream, format_strings[args.opc], operands);
+    Operand operands[] = { args.xi12.imm4, args.xi12.imm12, args.xr.r, args.imm32.imm };
+    Formatter formatter(stream, format_strings[args.opc], operands);
     formatter.Format();
 }
 
-void Log(Interpretation::LiteralTable* table, Stream::Output& stream, VirtualCall args)
+void Log(Stream::Output& stream, VirtualCall args)
 {
     Operand operands[] = { args.vnum, args.edef, args.sret };
-    Formatter formatter(table, stream, format_strings[args.opc], operands);
+    Formatter formatter(stream, format_strings[args.opc], operands);
     formatter.Format();
 }
 
-void Log(Interpretation::LiteralTable* table, Stream::Output& stream, B5i32 args)
+void Log(Stream::Output& stream, B5i32 args)
 {
     Operand operands[] = { args.imm32.imm };
-    Formatter formatter(table, stream, format_strings[args.opc], operands);
+    Formatter formatter(stream, format_strings[args.opc], operands);
     formatter.Format();
 }
 
-void Log(Interpretation::LiteralTable* table, Stream::Output& stream, B3xrrr args)
+void Log(Stream::Output& stream, B3xrrr args)
 {
     Operand operands[] = { args.xr.imm, args.xr.r, args.rr.x, args.rr.y };
-    Formatter formatter(table, stream, format_strings[args.opc], operands);
+    Formatter formatter(stream, format_strings[args.opc], operands);
     formatter.Format();
 }
 
-template <typename Kind>
-void Log(Interpretation::LiteralTable* table, Stream::Output& stream, CastInstruction<Kind> args)
+template <typename Kind> void Log(Stream::Output& stream, CastInstruction<Kind> args)
 {
     Operand operands[] = { args.cast, args.rr.x, args.rr.y };
-    Formatter formatter(table, stream, format_strings[args.opc], operands);
+    Formatter formatter(stream, format_strings[args.opc], operands);
     formatter.Format();
 }
 
-template void Log<Format::UncheckedCasts>(Interpretation::LiteralTable*, Stream::Output&, UncheckedCastInstruction);
-template void Log<Format::CheckedCasts>(Interpretation::LiteralTable*, Stream::Output&, CheckedCastInstruction);
+template void Log<Format::UncheckedCasts>(Stream::Output&, UncheckedCastInstruction);
+template void Log<Format::CheckedCasts>(Stream::Output&, CheckedCastInstruction);
 
-void Log(Interpretation::LiteralTable* table, Stream::Output& stream, B3xi12 args)
+void Log(Stream::Output& stream, B3xi12 args)
 {
     Operand operands[] = { args.xi12.imm4, args.xi12.imm12 };
-    Formatter formatter(table, stream, format_strings[args.opc], operands);
+    Formatter formatter(stream, format_strings[args.opc], operands);
     formatter.Format();
 }
 
-void Log(Interpretation::LiteralTable* table, Stream::Output& stream, B4xi12i8 args)
+void Log(Stream::Output& stream, DirectNativeCall args)
 {
-    Operand operands[] = { args.xi12.imm4, args.xi12.imm12, args.imm8 };
-    Formatter formatter(table, stream, format_strings[args.opc], operands);
+    Operand operands[] = { args.target.imm, args.vecRegCount, args.stackArgsSize };
+    Formatter formatter(stream, format_strings[args.opc], operands);
     formatter.Format();
 }
 
-void Log(Interpretation::LiteralTable* table, Stream::Output& stream, B3rrrr args)
+void Log(Stream::Output& stream, B3rrrr args)
 {
     Operand operands[] = { args.rr1.x, args.rr1.y, args.rr2.x, args.rr2.y };
-    Formatter formatter(table, stream, format_strings[args.opc], operands);
+    Formatter formatter(stream, format_strings[args.opc], operands);
     formatter.Format();
 }
 
-void Log(Interpretation::LiteralTable* table, Stream::Output& stream, InitOption args)
+void Log(Stream::Output& stream, InitOption args)
 {
     Operand operands[] = { args.src, args.underlyingTi };
-    Formatter formatter(table, stream, format_strings[args.opc], operands);
+    Formatter formatter(stream, format_strings[args.opc], operands);
     formatter.Format();
 }
 
-void Log(Interpretation::LiteralTable* table, Stream::Output& stream, B9i64 args)
+void Log(Stream::Output& stream, B9i64 args)
 {
     Operand operands[] = { args.imm64.imm };
-    Formatter formatter(table, stream, format_strings[args.opc], operands);
+    Formatter formatter(stream, format_strings[args.opc], operands);
     formatter.Format();
 }
 
-void Log(Interpretation::LiteralTable* table, Stream::Output& stream, B7xrrri32 args)
+void Log(Stream::Output& stream, B7xrrri32 args)
 {
     Operand operands[] = { args.xr.imm, args.xr.r, args.rr.x, args.rr.y, args.imm32.imm };
-    Formatter formatter(table, stream, format_strings[args.opc], operands);
+    Formatter formatter(stream, format_strings[args.opc], operands);
     formatter.Format();
 }
 
-void Log(Interpretation::LiteralTable* table, Stream::Output& stream, BinaryChecked args)
+void Log(Stream::Output& stream, BinaryChecked args)
 {
     Operand operands[] = { Format::Imm8(args.op), args.imm.imm, args.rr.x, args.rr.y };
-    Formatter formatter(table, stream, format_strings[args.opc], operands);
+    Formatter formatter(stream, format_strings[args.opc], operands);
     formatter.Format();
 }
 
-void Log(Interpretation::LiteralTable* table, Stream::Output& stream, BinarySaturating args)
+void Log(Stream::Output& stream, B11xrrri64 args)
+{
+    Operand operands[] = { args.xr.imm, args.imm64.imm, args.rr.x, args.rr.y };
+    Formatter formatter(stream, format_strings[args.opc], operands);
+    formatter.Format();
+}
+
+void Log(Stream::Output& stream, B14xri64i32 args)
+{
+    Operand operands[] = { args.xr.imm, args.xr.r, args.imm64.imm, args.imm32.imm };
+    Formatter formatter(stream, format_strings[args.opc], operands);
+    formatter.Format();
+}
+
+void Log(Stream::Output& stream, BinarySaturating args)
 {
     Operand operands[] = { Format::Imm8(args.op), args.imm.imm, args.rr.x, args.rr.y };
-    Formatter formatter(table, stream, format_strings[args.opc], operands);
+    Formatter formatter(stream, format_strings[args.opc], operands);
     formatter.Format();
 }
 
-void Log(Interpretation::LiteralTable* table, Stream::Output& stream, InterfaceCall args)
+void Log(Stream::Output& stream, InterfaceCall args)
 {
     Operand operands[] = { args.vnum, args.ti, args.sret, args.outerTiArg, args.thisTiArg };
-    Formatter formatter(table, stream, format_strings[args.opc], operands);
+    Formatter formatter(stream, format_strings[args.opc], operands);
     formatter.Format();
 }
 
-void Log(Interpretation::LiteralTable* table, Stream::Output& stream, InterfaceCallGeneric args)
+void Log(Stream::Output& stream, InterfaceCallGeneric args)
 {
     Operand operands[] = { args.vnum, args.sret, args.outerTiArg, args.thisTiArg };
-    Formatter formatter(table, stream, format_strings[args.opc], operands);
+    Formatter formatter(stream, format_strings[args.opc], operands);
     formatter.Format();
 }
 
-void Log(Interpretation::LiteralTable* table, Stream::Output& stream, B13i64i32 args)
+void Log(Stream::Output& stream, B13i64i32 args)
 {
     Operand operands[] = { args.imm64.imm, args.imm32.imm };
-    Formatter formatter(table, stream, format_strings[args.opc], operands);
+    Formatter formatter(stream, format_strings[args.opc], operands);
     formatter.Format();
 }
 
-void Log(Interpretation::LiteralTable* table, Stream::Output& stream, StructFieldOp args)
+void Log(Stream::Output& stream, StructFieldOp args)
 {
     Operand operands[] = { args.rr.x, args.rr.y, args.offset, args.ti.UInt() };
-    Formatter formatter(table, stream, format_strings[args.opc], operands);
+    Formatter formatter(stream, format_strings[args.opc], operands);
     formatter.Format();
 }
 
-void Log(Interpretation::LiteralTable* table, Stream::Output& stream, StoreGenericOp args)
+void Log(Stream::Output& stream, StoreGenericOp args)
 {
     Operand operands[] = { args.src, args.base, args.derived, args.ti.Raw(), args.offset };
-    Formatter formatter(table, stream, format_strings[args.opc], operands);
+    Formatter formatter(stream, format_strings[args.opc], operands);
     formatter.Format();
 }
 
-void Log(Interpretation::LiteralTable* table, Stream::Output& stream, StoreFrameImm args)
+void Log(Stream::Output& stream, StoreFrameImm args)
 {
     Operand operands[] = { static_cast<uint64_t>(args.stk), args.imm, static_cast<uint64_t>(args.offs) };
-    Formatter formatter(table, stream, format_strings[args.opc], operands);
+    Formatter formatter(stream, format_strings[args.opc], operands);
     formatter.Format();
 }
 
-void Log(Interpretation::LiteralTable* table, Stream::Output& stream, AtomicOp args)
+void Log(Stream::Output& stream, AtomicOp args)
 {
     Operand operands[] = { args.rr1.x, args.rr1.y, args.rr2.x, args.rr2.y, args.offset };
-    Formatter formatter(table, stream, format_strings[args.opc], operands);
+    Formatter formatter(stream, format_strings[args.opc], operands);
     formatter.Format();
 }
 
-void Log(Interpretation::LiteralTable* table, Stream::Output& stream, CopyDerived args)
+void Log(Stream::Output& stream, CopyDerived args)
 {
     Operand operands[] = { args.dst.x, args.dst.y, args.src.x, args.src.y, args.ti.UInt() };
-    Formatter formatter(table, stream, format_strings[args.opc], operands);
+    Formatter formatter(stream, format_strings[args.opc], operands);
     formatter.Format();
 }
 
-void Log(Interpretation::LiteralTable* table, Stream::Output& stream, CopyDerivedGeneric args)
+void Log(Stream::Output& stream, CopyDerivedGeneric args)
 {
     Operand operands[] = { args.dst.x, args.dst.y, args.src.x, args.src.y, args.ti.x };
-    Formatter formatter(table, stream, format_strings[args.opc], operands);
+    Formatter formatter(stream, format_strings[args.opc], operands);
     formatter.Format();
 }
 
-void Log(Interpretation::LiteralTable* table, Stream::Output& stream, CopyLocal args)
+void Log(Stream::Output& stream, CopyLocal args)
 {
     Operand operands[] = { args.records.x, args.records.y, args.ti.UInt() };
-    Formatter formatter(table, stream, format_strings[args.opc], operands);
+    Formatter formatter(stream, format_strings[args.opc], operands);
     formatter.Format();
 }
 
-void Log(Interpretation::LiteralTable* table, Stream::Output& stream, CopyLocalGeneric args)
+void Log(Stream::Output& stream, CopyLocalGeneric args)
 {
     Operand operands[] = { args.first.x, args.first.y, args.second.x, args.second.y };
-    Formatter formatter(table, stream, format_strings[args.opc], operands);
+    Formatter formatter(stream, format_strings[args.opc], operands);
     formatter.Format();
 }
 
-void Log(Interpretation::LiteralTable* table, Stream::Output& stream, CopyTypeSlot args)
+void Log(Stream::Output& stream, CopyTypeSlot args)
 {
     Operand operands[] = { args.dstOffset.imm, args.srcOffset.imm, args.ti.UInt() };
-    Formatter formatter(table, stream, format_strings[args.opc], operands);
+    Formatter formatter(stream, format_strings[args.opc], operands);
     formatter.Format();
 }
 
-void Log(Interpretation::LiteralTable* table, Stream::Output& stream, CopyTypeSlotGeneric args)
+void Log(Stream::Output& stream, CopyTypeSlotGeneric args)
 {
     Operand operands[] = { args.dstOffset.imm, args.srcOffset.imm, args.ti.x };
-    Formatter formatter(table, stream, format_strings[args.opc], operands);
+    Formatter formatter(stream, format_strings[args.opc], operands);
     formatter.Format();
 }
 
-void Log(Interpretation::LiteralTable* table, Stream::Output& stream, CopyToTypeSlot args)
+void Log(Stream::Output& stream, CopyToTypeSlot args)
 {
     Operand operands[] = { args.dstOffset.imm, args.src.x, args.src.y, args.ti.UInt() };
-    Formatter formatter(table, stream, format_strings[args.opc], operands);
+    Formatter formatter(stream, format_strings[args.opc], operands);
     formatter.Format();
 }
 
-void Log(Interpretation::LiteralTable* table, Stream::Output& stream, CopyToTypeSlotGeneric args)
+void Log(Stream::Output& stream, CopyToTypeSlotGeneric args)
 {
     Operand operands[] = { args.dstOffset.imm, args.src.x, args.src.y, args.ti.x };
-    Formatter formatter(table, stream, format_strings[args.opc], operands);
+    Formatter formatter(stream, format_strings[args.opc], operands);
     formatter.Format();
 }
 
-void Log(Interpretation::LiteralTable* table, Stream::Output& stream, CopyFromTypeSlot args)
+void Log(Stream::Output& stream, CopyFromTypeSlot args)
 {
     Operand operands[] = { args.dst.x, args.dst.y, args.srcOffset.imm, args.ti.UInt() };
-    Formatter formatter(table, stream, format_strings[args.opc], operands);
+    Formatter formatter(stream, format_strings[args.opc], operands);
     formatter.Format();
 }
 
-void Log(Interpretation::LiteralTable* table, Stream::Output& stream, CopyFromTypeSlotGeneric args)
+void Log(Stream::Output& stream, CopyFromTypeSlotGeneric args)
 {
     Operand operands[] = { args.dst.x, args.dst.y, args.srcOffset.imm, args.ti.x };
-    Formatter formatter(table, stream, format_strings[args.opc], operands);
+    Formatter formatter(stream, format_strings[args.opc], operands);
     formatter.Format();
 }
 
-void Log(Interpretation::LiteralTable* table, Stream::Output& stream, Index args)
+void Log(Stream::Output& stream, Index args)
 {
     Operand operands[] = { args.rr.x, args.rr.y, args.idx.r, args.ti.UInt() };
-    Formatter formatter(table, stream, format_strings[args.opc], operands);
+    Formatter formatter(stream, format_strings[args.opc], operands);
     formatter.Format();
 }
 
-void Log(Interpretation::LiteralTable* table, Stream::Output& stream, IndexGeneric args)
+void Log(Stream::Output& stream, IndexGeneric args)
 {
     Operand operands[] = { args.rr.x, args.rr.y, args.idx.x, args.idx.y };
-    Formatter formatter(table, stream, format_strings[args.opc], operands);
+    Formatter formatter(stream, format_strings[args.opc], operands);
     formatter.Format();
 }
 
-void Log(Interpretation::LiteralTable* table, Stream::Output& stream, StackParam args)
+void Log(Stream::Output& stream, StackParam args)
 {
     Operand operands[] = { args.src, args.dst };
-    Formatter formatter(table, stream, format_strings[args.opc], operands);
+    Formatter formatter(stream, format_strings[args.opc], operands);
     formatter.Format();
 }
 
-void Log(Interpretation::LiteralTable* table, Stream::Output& stream, StackParamF args)
+void Log(Stream::Output& stream, StackParamF args)
 {
     Operand operands[] = { args.src, args.dst };
-    Formatter formatter(table, stream, format_strings[args.opc], operands);
+    Formatter formatter(stream, format_strings[args.opc], operands);
     formatter.Format();
 }
 
-void Log(Interpretation::LiteralTable* table, Stream::Output& stream, StackParamS16 args)
+void Log(Stream::Output& stream, StackParamS16 args)
 {
     Operand operands[] = { static_cast<uint64_t>(args.src), args.dst };
-    Formatter formatter(table, stream, format_strings[args.opc], operands);
+    Formatter formatter(stream, format_strings[args.opc], operands);
     formatter.Format();
 }
 
-void Log(Interpretation::LiteralTable* table, Stream::Output& stream, StackParamS32 args)
+void Log(Stream::Output& stream, StackParamS32 args)
 {
     Operand operands[] = { static_cast<uint64_t>(args.src), args.dst };
-    Formatter formatter(table, stream, format_strings[args.opc], operands);
+    Formatter formatter(stream, format_strings[args.opc], operands);
     formatter.Format();
 }
 
-void Log(Interpretation::LiteralTable* table, Stream::Output& stream, LeaStackParam args)
+void Log(Stream::Output& stream, LeaStackParam args)
 {
     Operand operands[] = { args.dst, args.offset };
-    Formatter formatter(table, stream, format_strings[args.opc], operands);
+    Formatter formatter(stream, format_strings[args.opc], operands);
     formatter.Format();
 }
 
-void Log(Interpretation::LiteralTable* table, Stream::Output& stream, ConstIndexGeneric args)
+void Log(Stream::Output& stream, ConstIndexGeneric args)
 {
     Operand operands[] = { args.rr.x, args.rr.y, args.idx.imm, args.ti.x };
-    Formatter formatter(table, stream, format_strings[args.opc], operands);
+    Formatter formatter(stream, format_strings[args.opc], operands);
     formatter.Format();
 }
 
-void LogInstruction(
-    Interpretation::LiteralTable* table, Stream::Output& stream, Decoder::ByteReader& reader, uint8_t* start
-)
+void LogInstruction(Stream::Output& stream, Decoder::ByteReader& reader, uint8_t* start)
 {
     stream.PrintFmt("0x%03lx: ", reader.Cursor() - start);
     #define FMT_LOGGER(opcode, fmt, sfmt)                                                                              \
-        case Opcode::opcode: Log(table, stream, fmt::Decode(reader)); break;
+        case Opcode::opcode: Log(stream, fmt::Decode(reader)); break;
     switch (reader.PeekOpcode()) {
         CBC_RT_OPCODES(FMT_LOGGER)
     }
@@ -593,7 +596,7 @@ void LogInstruction(
 
 } // namespace
 
-void Log(Interpretation::LiteralTable* table, Stream::Output& stream, uint8_t* cursor, uint8_t* start, int64_t funcCtr)
+void Log(Stream::Output& stream, uint8_t* cursor, uint8_t* start, int64_t funcCtr)
 {
     if (funcCtr <= Interpretation::Log::skipThreshold) {
         return;
@@ -602,7 +605,7 @@ void Log(Interpretation::LiteralTable* table, Stream::Output& stream, uint8_t* c
     #define FMT_LOGGER(opcode, fmt, sfmt)                                                                              \
         case Opcode::opcode: {                                                                                         \
             Decoder::ByteReader reader(cursor, start, cursor + sizeof(fmt));                                           \
-            Log(table, stream, fmt::Decode(reader));                                                                   \
+            Log(stream, fmt::Decode(reader));                                                                          \
             break;                                                                                                     \
         }
     switch (*cursor) {
@@ -617,11 +620,10 @@ void Log(Interpretation::Code code, Stream::Output& stream)
     using namespace RT;
     auto bytecode = code.bytecode;
     auto end      = bytecode + code.bytecodeSize;
-    auto table    = code.literals;
 
     Decoder::ByteReader reader(bytecode, bytecode, end);
     while (!reader.EndOfMem(end)) {
-        LogInstruction(table, stream, reader, bytecode);
+        LogInstruction(stream, reader, bytecode);
     }
 }
 
@@ -637,7 +639,7 @@ namespace RT {
 
 void Log(Interpretation::Code, Stream::Output&) {}
 
-void Log(Interpretation::LiteralTable*, Stream::Output&, uint8_t*, uint8_t*, int64_t) {}
+void Log(Stream::Output&, uint8_t*, uint8_t*, int64_t) {}
 
 } // namespace RT
 } // namespace Cbc

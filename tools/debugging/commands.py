@@ -45,7 +45,7 @@ def dump_frame(dbg: Debugger, frame: Frame) -> None:
             print(f"      bytecode: 0x{dfh.ptr:x} <unreadable>")
             bc = None
 
-    # bcPos: cursor from Reader slot closest to SP (Reader[2] at fp-64)
+    # bcPos: cursor from Reader slot closest to SP (Reader[2] at fp-56)
     cursor = layout.cursor
     if cursor is not None and bc is not None:
         if bc.start <= cursor < bc.end:

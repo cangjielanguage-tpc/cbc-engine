@@ -8,70 +8,23 @@ namespace Emitter {
 
 using namespace Cbc::Format;
 
-static constexpr int MAX_I12 = Cbc::RT::LIT_TABLE_SIZE / 2 - 1;
-static constexpr int MIN_I12 = -Cbc::RT::LIT_TABLE_SIZE / 2;
-
-// ---------------------------------------------------------------------------
-// Literal table
-// ---------------------------------------------------------------------------
-TEST(EmitTest, Literals_None)
-{
-    Emitter e;
-    auto label = e.NewLabel();
-    e.Bcc(CC::EQ, Width::W32, IReg::IR1, IReg::IR1, label);
-    for (int i = 0; i < MAX_I12; ++i) {
-        e.Ret();
-    }
-    e.Bind(label);
-
-    LimitedHeap<INT16_MAX + 400> h;
-    auto code = e.Build(h);
-    EXPECT_EQ(code.literals->size(), 0);
-}
-
-TEST(EmitTest, Literals_Label)
-{
-    Emitter e;
-    auto label = e.NewLabel();
-    e.Bcc(CC::EQ, Width::W32, IReg::IR1, IReg::IR1, label);
-    for (int i = 0; i < MAX_I12 + 1; ++i) {
-        e.Ret();
-    }
-    e.Bind(label);
-
-    LimitedHeap<INT16_MAX + 400> h;
-    auto code = e.Build(h);
-    EXPECT_EQ(code.literals->size(), 1);
-}
-
-TEST(EmitTest, Literals_NoneBackEdge)
+TEST(EmitTest, Bcc32_FarBackEdge)
 {
     Emitter e;
     auto label = e.NewLabel();
     e.Bind(label);
-    for (int i = 0; i < -MIN_I12 - Cbc::RT::B4xi12rr::SIZE; ++i) {
-        e.Ret();
+    constexpr int padding = 32768;
+    for (int i = 0; i < padding; ++i) {
+        e.Nop();
     }
     e.Bcc(CC::EQ, Width::W32, IReg::IR1, IReg::IR1, label);
 
-    LimitedHeap<INT16_MAX + 400> h;
+    LimitedHeap<padding + 400> h;
     auto code = e.Build(h);
-    EXPECT_EQ(code.literals->size(), 0);
-}
-
-TEST(EmitTest, Literals_LabelBackEdge)
-{
-    Emitter e;
-    auto label = e.NewLabel();
-    e.Bind(label);
-    for (int i = 0; i < -INT16_MIN - Cbc::RT::B4xi12rr::SIZE + 1; ++i) {
-        e.Ret();
-    }
-    e.Bcc(CC::EQ, Width::W32, IReg::IR1, IReg::IR1, label);
-
-    LimitedHeap<INT16_MAX + 400> h;
-    auto code = e.Build(h);
-    EXPECT_EQ(code.literals->size(), 1);
+    Decoder::ByteReader reader(code.bytecode + padding, code.bytecode, code.bytecode + code.bytecodeSize);
+    auto branch = RT::B7xrrri32::Decode(reader);
+    EXPECT_EQ(branch.opc, RT::Opcode::BCC32);
+    EXPECT_EQ(static_cast<int32_t>(branch.imm32.imm), -padding - RT::B7xrrri32::SIZE);
 }
 
 TEST(EmitTest, Simple_BccImm)
@@ -82,13 +35,13 @@ TEST(EmitTest, Simple_BccImm)
     auto end  = e.NewLabel();
     e.Bind(loop);
     e.AddI(Width::W32, IReg::IR1, IReg::IR1, 1);
-    e.BccImm(CC::NE, Width::W32, IReg::IR1, 0xffff, fwd); // lit value, lit offset
+    e.BccImm(CC::NE, Width::W32, IReg::IR1, 0xffff, fwd); // wide immediate, far forward branch
     for (int i = 0; i < INT16_MAX / 8; ++i) {
         e.Ret();
     }
     e.Bind(fwd);
-    e.BccImm(CC::LT, Width::W32, IReg::IR1, 100, loop);                           // lit neg offset
-    e.BccImm(CC::LT, Width::W32, IReg::IR1, static_cast<uint64_t>(-0xffff), end); // lit neg value, false res
+    e.BccImm(CC::LT, Width::W32, IReg::IR1, 100, loop);                           // far backward branch
+    e.BccImm(CC::LT, Width::W32, IReg::IR1, static_cast<uint64_t>(-0xffff), end); // wide negative immediate
     e.AddI(Width::W32, IReg::IR1, IReg::IR1, 1);
     e.BccImm(CC::GE, Width::W32, IReg::IR1, static_cast<uint64_t>(-5), end); // neg value
     e.Ret();
@@ -583,50 +536,51 @@ TEST(EmitTest, LogInstruction_CharOverload)
 TEST(EmitTest, Bcc64_ShortOffsets)
 {
     {
-        Emitter e; // forward short branch -> BCC64I
+        Emitter e; // forward branch
         auto label = e.NewLabel();
         e.Bcc(CC::EQ, Width::W64, IReg::IR1, IReg::IR2, label);
         e.Ret();
         e.Bind(label);
 
         auto code = e.Build(heap);
-        CHECK_DISASM(code, "0x000: bcc.64 eq IR1 IR2 1", "0x004: ret");
+        CHECK_DISASM(code, "0x000: bcc.64 eq IR1 IR2 1", "0x007: ret");
     }
     {
-        Emitter e; // backward short branch -> still BCC64I (I = immediate offset)
+        Emitter e; // backward branch
         auto label = e.NewLabel();
         e.Bind(label);
         e.Ret();
         e.Bcc(CC::NE, Width::W64, IReg::IR1, IReg::IR2, label);
 
         auto code = e.Build(heap);
-        CHECK_DISASM(code, "0x000: ret", "0x001: bcc.64 ne IR1 IR2 -5");
+        CHECK_DISASM(code, "0x000: ret", "0x001: bcc.64 ne IR1 IR2 -8");
     }
 }
 
 TEST(EmitTest, Bcc64_FarBranch)
 {
-    Emitter e; // branch offset beyond 12 bits -> BCC64L with a literal offset
+    Emitter e;
     auto label = e.NewLabel();
     e.Bcc(CC::EQ, Width::W64, IReg::IR1, IReg::IR2, label);
     for (int i = 0; i < 2100; ++i) {
         e.Ret();
     }
     e.Bind(label);
+    e.MovImm(Width::W64, IReg::IR1, 7);
+    e.Ret();
 
     LimitedHeap<8192> h;
     auto code = e.Build(h);
-    ASSERT_EQ(code.literals->size(), 1u);
-    EXPECT_EQ(code.literals->at(0).i64, 2100);
-
     std::string prefix = "0x000: bcc.64 eq IR1 IR2 2100\n";
     EXPECT_EQ(LogCode(code).substr(0, prefix.size()), prefix);
+    EXPECT_EQ(Interpret(code, U64(1), U64(1)).u64, 7u);
+    EXPECT_EQ(Interpret(code, U64(1), U64(2)).u64, 1u);
 }
 
 TEST(EmitTest, BccImm64_Variants)
 {
     {
-        Emitter e; // imm offset + imm value -> BCCI64I
+        Emitter e; // short immediate
         auto label = e.NewLabel();
         e.BccImm(CC::NE, Width::W64, IReg::IR1, 5, label);
         e.Ret();
@@ -634,21 +588,20 @@ TEST(EmitTest, BccImm64_Variants)
         e.Bind(label);
 
         auto code = e.Build(heap);
-        CHECK_DISASM(code, "0x000: bcc.64 ne IR1 5 2", "0x005: ret", "0x006: ret");
+        CHECK_DISASM(code, "0x000: bcc.64 ne IR1 5 2", "0x008: ret", "0x009: ret");
     }
     {
-        Emitter e; // imm offset + literal value -> BCCL64I
+        Emitter e; // wide immediate
         auto label = e.NewLabel();
         e.BccImm(CC::NE, Width::W64, IReg::IR1, 65536, label);
         e.Ret();
         e.Bind(label);
 
         auto code = e.Build(heap);
-        ASSERT_EQ(code.literals->size(), 1u);
-        CHECK_DISASM(code, "0x000: bcc.64 ne IR1 65536 1", "0x005: ret");
+        CHECK_DISASM(code, "0x000: bcc.64 ne IR1 65536 1", "0x00e: ret");
     }
     {
-        Emitter e; // literal offset + imm value -> BCCI64L
+        Emitter e; // short immediate, far branch
         auto label = e.NewLabel();
         e.BccImm(CC::LT, Width::W64, IReg::IR1, 5, label);
         for (int i = 0; i < 2100; ++i) {
@@ -658,18 +611,15 @@ TEST(EmitTest, BccImm64_Variants)
 
         LimitedHeap<8192> h;
         auto code = e.Build(h);
-        ASSERT_EQ(code.literals->size(), 1u);
-        EXPECT_EQ(code.literals->at(0).i64, 2100);
-
         std::string prefix = "0x000: bcc.64 lt IR1 5 2100\n";
         EXPECT_EQ(LogCode(code).substr(0, prefix.size()), prefix);
     }
 }
 
-TEST(EmitTest, BccImm_BothLiteral)
+TEST(EmitTest, BccImm_FarBranchWithWideImmediate)
 {
     {
-        Emitter e; // literal offset + literal value -> BCCL32L
+        Emitter e;
         auto label = e.NewLabel();
         e.BccImm(CC::NE, Width::W32, IReg::IR1, 131072, label);
         for (int i = 0; i < 2100; ++i) {
@@ -679,26 +629,26 @@ TEST(EmitTest, BccImm_BothLiteral)
 
         LimitedHeap<8192> h;
         auto code = e.Build(h);
-        ASSERT_EQ(code.literals->size(), 2u);
-        // Value literal (131072) resolved first in the text, then the offset
-        // literal (2100); the rest of the code is padding `ret`s.
         std::string prefix = "0x000: bcc.32 ne IR1 131072 2100\n";
         EXPECT_EQ(LogCode(code).substr(0, prefix.size()), prefix);
     }
     {
-        Emitter e; // literal offset + literal value -> BCCL64L
+        Emitter e;
         auto label = e.NewLabel();
-        e.BccImm(CC::LT, Width::W64, IReg::IR1, 131072, label);
+        e.BccImm(CC::EQ, Width::W64, IReg::IR1, 1ull << 40, label);
         for (int i = 0; i < 2100; ++i) {
             e.Ret();
         }
         e.Bind(label);
+        e.MovImm(Width::W64, IReg::IR1, 7);
+        e.Ret();
 
         LimitedHeap<8192> h;
         auto code = e.Build(h);
-        ASSERT_EQ(code.literals->size(), 2u);
-        std::string prefix = "0x000: bcc.64 lt IR1 131072 2100\n";
+        std::string prefix = "0x000: bcc.64 eq IR1 1099511627776 2100\n";
         EXPECT_EQ(LogCode(code).substr(0, prefix.size()), prefix);
+        EXPECT_EQ(Interpret(code, U64(1ull << 40), U64(0)).u64, 7u);
+        EXPECT_EQ(Interpret(code, U64(0), U64(0)).u64, 0u);
     }
 }
 

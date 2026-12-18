@@ -11,7 +11,6 @@
 #include "cbc/offsets_index.h"
 #include "engine/engine.h"
 #include "engine/terms.h"
-#include "literals.h"
 #include "utils/misc.h"
 #include "utils/ostream.h"
 
@@ -20,7 +19,6 @@ namespace Interpretation {
 struct Code {
     std::size_t const bytecodeSize;
     uint8_t* const bytecode;
-    Interpretation::LiteralTable* const literals;
     // TODO: add offsets converter
 };
 
@@ -29,10 +27,10 @@ struct Resource {
 
     bool IsReg() { return idx < Cbc::IReg::COUNT_ISA_ONLY; }
 
-    IReg AsReg()
+    Cbc::IReg AsReg()
     {
         ASSERT(IsReg());
-        return IReg(static_cast<IReg::Value>(idx));
+        return Cbc::IReg(static_cast<Cbc::IReg::Value>(idx));
     }
 
     uint32_t AsSlotNum()
@@ -142,7 +140,7 @@ struct ExecBytecodeInfo {
     AbiInfo abiInfo;
     GcInfo gcInfo;
     StackPtrsInfo stackPtrsInfo;
-    InstructionOffsetsIndex offsetsIndex; // TODO: remove, use bcPositionsForExceptions
+    Cbc::InstructionOffsetsIndex offsetsIndex; // TODO: remove, use bcPositionsForExceptions
     std::vector<std::pair<uint32_t, uint32_t>> bcPositionsForExceptions;
 
     friend Stream::Output& operator<<(Stream::Output& out, const ExecBytecodeInfo& bc);
@@ -162,7 +160,6 @@ static_assert(
     offsetof(ExecBytecodeInfo, code) + offsetof(Code, bytecodeSize) == EXEC_BYTECODE_INFO_BYTECODE_SIZE_OFFSET
 );
 static_assert(offsetof(ExecBytecodeInfo, code) + offsetof(Code, bytecode) == EXEC_BYTECODE_INFO_BYTECODE_OFFSET);
-static_assert(offsetof(ExecBytecodeInfo, code) + offsetof(Code, literals) == EXEC_BYTECODE_INFO_LITERALS_OFFSET);
 static_assert(offsetof(ExecBytecodeInfo, savedIRegs) == EXEC_BYTECODE_INFO_SAVED_IREGS_OFFSET);
 static_assert(offsetof(ExecBytecodeInfo, savedFRegs) == EXEC_BYTECODE_INFO_SAVED_FREGS_OFFSET);
 static_assert(offsetof(ExecBytecodeInfo, frameSize) == EXEC_BYTECODE_INFO_FRAME_SIZE_OFFSET);

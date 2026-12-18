@@ -7,7 +7,6 @@
 #include "ectype.h"
 #include "frame.h"
 #include "interpreter/implicit_exceptions.h"
-#include "literals.h"
 #include "runtimesupport/runtime.h"
 
 #include "cbc/isa_rt.h"
@@ -19,11 +18,10 @@ class Interpreter {
     using IReg = Cbc::IReg;
 
 public:
-    Interpreter(Ectype* _ectype, Frame _frame, RTSupport::ThreadHandle _handle, LiteralTable* _literals)
+    Interpreter(Ectype* _ectype, Frame _frame, RTSupport::ThreadHandle _handle)
         : ectype(_ectype),
           frame(_frame),
-          handle(_handle),
-          literals(_literals)
+          handle(_handle)
     {}
 
     inline void StorePos(uint8_t* c) { /* no-op */ }
@@ -33,10 +31,9 @@ public:
         return Binary<width>(arithOp, d, l, ectype->GetPrimitive(r));
     }
 
-    template <RT::ImmKind::Value immKind, Width::Value width>
-    inline bool BinaryImm(Common::Value arithOp, IReg d, IReg l, uint16_t imm)
+    template <Width::Value width> inline bool BinaryImm(Common::Value arithOp, IReg d, IReg l, uint64_t imm)
     {
-        return Binary<width>(arithOp, d, l, Value::Primitive { .u64 = DecodeImmediate<immKind>(literals, imm) });
+        return Binary<width>(arithOp, d, l, Value::Primitive { .u64 = imm });
     }
 
     template <Width::Value width> inline bool Binary(Common::Value arithOp, IReg d, IReg l, Value::Primitive val)
@@ -528,30 +525,22 @@ public:
         }
     }
 
-    template <RT::ImmKind::Value immKind, Width::Value width>
-    inline int64_t Bcc(CC cc, FReg l, FReg r, uint16_t offsetValue)
+    template <Width::Value width> inline int64_t Bcc(CC cc, FReg l, FReg r, int32_t offset)
     {
-        return Cmp<width>(cc, l, r) ? DecodeImmediate<immKind>(literals, offsetValue) : 0;
+        return Cmp<width>(cc, l, r) ? offset : 0;
     }
 
-    template <RT::ImmKind::Value immKind, Width::Value width>
-    inline int64_t Bcc(CC cc, Reg l, Reg r, uint16_t offsetValue)
+    template <Width::Value width> inline int64_t Bcc(CC cc, Reg l, Reg r, int32_t offset)
     {
         if (cc.IsFloatingPoint()) {
-            return Bcc<immKind, width>(cc, l.FR(), r.FR(), offsetValue);
+            return Bcc<width>(cc, l.FR(), r.FR(), offset);
         }
-        return Cmp<width>(cc, l.IR(), r.IR())
-                   ? static_cast<int64_t>(DecodeImmediate<immKind>(literals, offsetValue))
-                   : 0;
+        return Cmp<width>(cc, l.IR(), r.IR()) ? offset : 0;
     }
 
-    template <RT::ImmKind::Value immValueKind, RT::ImmKind::Value immOffsetKind, Width::Value width>
-    inline int64_t BccImm(CC cc, IReg l, uint16_t r, uint16_t offsetValue)
+    template <Width::Value width> inline int64_t BccImm(CC cc, IReg l, uint64_t r, int32_t offset)
     {
-        uint64_t rValue = DecodeImmediate<immValueKind>(literals, r);
-        return CmpPrim<width>(cc, l, Value::Primitive { .u64 = rValue })
-                   ? static_cast<int64_t>(DecodeImmediate<immOffsetKind>(literals, offsetValue))
-                   : 0;
+        return CmpPrim<width>(cc, l, Value::Primitive { .u64 = r }) ? offset : 0;
     }
 
     inline int64_t Jmp(uint32_t offsetValue) { return static_cast<int32_t>(offsetValue); }
@@ -574,10 +563,9 @@ public:
         ectype->Put(d, Value::Primitive { .u64 = res });
     }
 
-    template <RT::ImmKind::Value immKind, Width::Value width> inline void SCCImm(CC cc, IReg d, IReg l, uint16_t imm)
+    template <Width::Value width> inline void SCCImm(CC cc, IReg d, IReg l, uint64_t imm)
     {
-        uint64_t res =
-            CmpPrim<width>(cc, l, Value::Primitive { .u64 = DecodeImmediate<immKind>(literals, imm) }) ? 1 : 0;
+        uint64_t res = CmpPrim<width>(cc, l, Value::Primitive { .u64 = imm }) ? 1 : 0;
         ectype->Put(d, Value::Primitive { .u64 = res });
     }
 
@@ -810,7 +798,6 @@ private:
     Ectype* ectype;
     Frame frame;
     RTSupport::ThreadHandle handle;
-    LiteralTable* literals;
 };
 
 } // namespace Interpretation

@@ -78,7 +78,7 @@ static std::string RtLog(Cbc::RT::InitOption args)
     Stream::StringBuffer stream;
     uint8_t bytecode[] = { static_cast<uint8_t>(args.opc),
                            static_cast<uint8_t>((args.underlyingTi.Raw() << 4) | args.src.Raw()) };
-    Cbc::RT::Log(nullptr, stream, bytecode, bytecode, Interpretation::Log::skipThreshold + 1);
+    Cbc::RT::Log(stream, bytecode, bytecode, Interpretation::Log::skipThreshold + 1);
     return stream.ToString();
 }
 
@@ -107,7 +107,7 @@ TEST(CbcRtDisasmTest, SingleInstructionAtOffset)
 {
     uint8_t bytecode[] = { Cbc::RT::Opcode::NOP, Cbc::RT::Opcode::INIT_SOME_GENERIC_OPT0, 0x12, Cbc::RT::Opcode::RET };
     Stream::StringBuffer stream;
-    Cbc::RT::Log(nullptr, stream, bytecode + 1, bytecode, Interpretation::Log::skipThreshold + 1);
+    Cbc::RT::Log(stream, bytecode + 1, bytecode, Interpretation::Log::skipThreshold + 1);
     EXPECT_EQ("0x001: init.some.g0 IR2 IR1\n", stream.ToString());
     EXPECT_EQ(Cbc::RT::Opcode::RET, bytecode[3]);
 }
@@ -115,6 +115,6 @@ TEST(CbcRtDisasmTest, SingleInstructionAtOffset)
 TEST(CbcRtDisasmTest, SkipsAtThreshold)
 {
     Stream::StringBuffer stream;
-    Cbc::RT::Log(nullptr, stream, nullptr, nullptr, Interpretation::Log::skipThreshold);
+    Cbc::RT::Log(stream, nullptr, nullptr, Interpretation::Log::skipThreshold);
     EXPECT_TRUE(stream.ToString().empty());
 }

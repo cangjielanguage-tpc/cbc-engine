@@ -920,7 +920,7 @@ struct Imm8 {
     inline operator uint8_t() const { return imm; }
 };
 
-/// 12 bit; immediate or literal
+/// 12-bit immediate
 class Imm12 {
 public:
     inline Imm12(uint16_t _imm) : imm(_imm) { ASSERT((_imm & 0xF000) == 0 || (_imm & 0xF000) == 0xF000); }
@@ -963,7 +963,7 @@ struct XX {
     }
 };
 
-/// 16 bit; immediate or literal
+/// 16-bit immediate
 union Imm16 {
     uint16_t imm;
     Utils::Float16 fimm;
@@ -1032,23 +1032,6 @@ struct RImm4 {
             .imm4 = b >> 4,
         };
     }
-};
-
-/// 16 bit; Reg and 12-bit immediate
-struct RImm12 {
-    Reg r;
-    Imm12 imm12;
-
-    inline static RImm12 Decode(Decoder::ByteReader& reader)
-    {
-        uint16_t b2 = reader.Read16();
-        return RImm12 {
-            .r     = b2 & 0xf,
-            .imm12 = Imm12 { static_cast<uint16_t>(b2 >> 4) },
-        };
-    }
-
-    inline static uint16_t Raw(RImm12 xi12) { return static_cast<uint16_t>(xi12.r | (xi12.imm12 << 4)); }
 };
 
 } // namespace Format

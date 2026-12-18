@@ -168,11 +168,11 @@ TEST(EmitTest, Simple_ArithB3xrrr)
     EXPECT_EQ(res.u32, 3);
 }
 
-TEST(EmitTest, Simple_ArithB4xi12rr)
+TEST(EmitTest, ArithmeticWithShortAndWideImmediates)
 {
     Emitter e;
     e.AddI(Width::W32, IReg::IR1, IReg::IR2, 0xff);
-    e.AddI(Width::W32, IReg::IR1, IReg::IR1, 0xff00); // through literal
+    e.AddI(Width::W32, IReg::IR1, IReg::IR1, 0xff00);
     e.BinaryImm(Common::SUB, Width::W32, IReg::IR1, IReg::IR1, 0xfff);
     e.Ret();
 
@@ -181,8 +181,8 @@ TEST(EmitTest, Simple_ArithB4xi12rr)
         code,
         "0x000: add.32 IR1 IR2 255",
         "0x004: add.32 IR1 IR1 65280",
-        "0x008: sub.32 IR1 IR1 4095",
-        "0x00c: ret"
+        "0x00f: sub.32 IR1 IR1 4095",
+        "0x01a: ret"
     );
     auto res = Interpret(code, U32(0), U32(1));
     EXPECT_EQ(res.u32, 0xf001);
@@ -235,8 +235,8 @@ TEST(EmitTest, Simple_Bcc)
     CHECK_DISASM(
         code,
         "0x000: bcc.32 eq IR1 IR2 3",
-        "0x004: add.32 IR1 IR1 IR2",
-        "0x007: ret"
+        "0x007: add.32 IR1 IR1 IR2",
+        "0x00a: ret"
     );
 
     auto res = Interpret(code, U32(2), U32(2));
@@ -259,8 +259,8 @@ TEST(EmitTest, Simple_Bcc_Loop)
     CHECK_DISASM(
         code,
         "0x000: add.32 IR1 IR1 1",
-        "0x004: bcc.32 lt IR1 IR2 -8",
-        "0x008: ret"
+        "0x004: bcc.32 lt IR1 IR2 -11",
+        "0x00b: ret"
     );
 
     auto res = Interpret(code, U32(0), U32(100));
@@ -681,45 +681,40 @@ TEST(EmitTest, LabelPosition)
     CHECK_DISASM(code, "0x000: nop");
 }
 
-TEST(EmitTest, AddressSymbolsAndStaticAccess)
+TEST(EmitTest, InlineAddressesAndStaticAccess)
 {
     Emitter e;
     uint64_t value1 = 0xAAAA1111AAAA1111ull;
     uint64_t value2 = 0xBBBB2222BBBB2222ull;
-    auto sym1       = e.NewAddressSym(reinterpret_cast<uintptr_t>(&value1));
-    auto sym2       = e.NewAddressSym(reinterpret_cast<uintptr_t>(&value2));
-    e.LoadStatic(LoadAccessKind::LD_64, IReg::IR1, sym1);
-    e.StoreStatic(StoreAccessKind::ST_16, IReg::IR2, sym2);
+    e.LoadStatic(LoadAccessKind::LD_64, IReg::IR1, reinterpret_cast<uintptr_t>(&value1));
+    e.StoreStatic(StoreAccessKind::ST_64, IReg::IR1, reinterpret_cast<uintptr_t>(&value2));
+    e.Ret();
 
     auto code = e.Build(heap);
-    ASSERT_EQ(code.literals->size(), 2u);
-    EXPECT_EQ(code.literals->at(0).u64, reinterpret_cast<uintptr_t>(&value1));
-    EXPECT_EQ(code.literals->at(1).u64, reinterpret_cast<uintptr_t>(&value2));
-
-    // LOAD_ADDR prints the load access kind correctly; the U16L operand prints
-    // the literal-table address (STORE_ADDR is checked in
-    // Disasm_StoreAddrPrintsStoreAccessKind).
-    std::string prefix = "0x000: ld.addr.64 IR1 0x";
-    EXPECT_EQ(LogCode(code).substr(0, prefix.size()), prefix);
+    CHECK_DISASM(code,
+        "0x000: ld.addr.64 IR1 " + Hex(&value1),
+        "0x00a: st.addr.64 IR1 " + Hex(&value2),
+        "0x014: ret");
+    EXPECT_EQ(Interpret(code, U64(0), U64(0)).u64, value1);
+    EXPECT_EQ(value2, value1);
 }
 
 TEST(EmitTest, Disasm_StoreAddrPrintsStoreAccessKind)
 {
     Emitter e;
     uint64_t value = 0;
-    auto sym       = e.NewAddressSym(reinterpret_cast<uintptr_t>(&value));
-    e.StoreStatic(StoreAccessKind::ST_16, IReg::IR2, sym);
-    e.StoreStatic(StoreAccessKind::ST_64, IReg::IR3, sym);
+    auto address   = reinterpret_cast<uintptr_t>(&value);
+    e.StoreStatic(StoreAccessKind::ST_16, IReg::IR2, address);
+    e.StoreStatic(StoreAccessKind::ST_64, IReg::IR3, address);
 
     auto code = e.Build(heap);
     // Contract: st.addr.$0stk — the store access kind must be printed with its
-    // own name table ("16", "64"), like STORE_OBJ does ("st.$0stk"); the U16L
-    // operand prints the literal-table address.
+    // own name table ("16", "64"), like STORE_OBJ does ("st.$0stk").
     auto addr = Hex(&value);
     CHECK_DISASM(
         code,
         "0x000: st.addr.16 IR2 " + addr,
-        "0x004: st.addr.64 IR3 " + addr
+        "0x00a: st.addr.64 IR3 " + addr
     );
 }
 
@@ -782,31 +777,27 @@ TEST(EmitTest, Spawn)
 TEST(EmitTest, DirectCalls)
 {
     Emitter e;
-    e.DirectCall2i(e.NewAddressSym(42));
-    e.DirectCall2c(e.NewAddressSym(77));
+    e.DirectCall2i(1ull << 40);
+    e.DirectCall2c(77);
 
     auto code = e.Build(heap);
-    ASSERT_EQ(code.literals->size(), 2u);
-    EXPECT_EQ(code.literals->at(0).u64, 42u);
-    EXPECT_EQ(code.literals->at(1).u64, 77u);
-
     CHECK_DISASM(
         code,
-        "0x000: call.2i 42",
-        "0x003: call.2c 77"
+        "0x000: call.2i 1099511627776",
+        "0x009: call.2c 77"
     );
 }
 
 TEST(EmitTest, DirectCall2n)
 {
     Emitter e;
-    e.DirectCall2n(e.NewAddressSym(99), 8, 3);
+    e.DirectCall2n(99, 8, 3);
+    e.Ret();
 
     auto code = e.Build(heap);
-    ASSERT_EQ(code.literals->size(), 1u);
-    EXPECT_EQ(code.literals->at(0).u64, 99u);
-
-    CHECK_DISASM(code, "0x000: call.2n 99 (3, 0x8)");
+    CHECK_DISASM(code,
+        "0x000: call.2n 99 (3, 0x8)",
+        "0x00b: ret");
 }
 
 TEST(EmitTest, CallCFunc)
@@ -1265,22 +1256,22 @@ TEST(EmitTest, StackParams)
     );
 }
 
-TEST(EmitTest, SCCImm_Literal)
+TEST(EmitTest, SCCImm_Wide)
 {
     Emitter e;
     e.SCCImm(CC::EQ, Width::W32, IReg::IR1, IReg::IR2, 1048576);
-    e.SCCImm(CC::NE, Width::W64, IReg::IR1, IReg::IR2, 1048576);
+    e.SCCImm(CC::NE, Width::W64, IReg::IR1, IReg::IR2, 1ull << 40);
+    e.Ret();
 
     auto code = e.Build(heap);
-    ASSERT_EQ(code.literals->size(), 2u);
-    EXPECT_EQ(code.literals->at(0).u64, 1048576u);
-    EXPECT_EQ(code.literals->at(1).u64, 1048576u);
-
     CHECK_DISASM(
         code,
         "0x000: scci.32 eq IR1 IR2 1048576",
-        "0x004: scci.64 ne IR1 IR2 1048576"
+        "0x00b: scci.64 ne IR1 IR2 1099511627776",
+        "0x016: ret"
     );
+    EXPECT_EQ(Interpret(code, U64(0), U64(1ull << 40)).u64, 0u);
+    EXPECT_EQ(Interpret(code, U64(0), U64(0)).u64, 1u);
 }
 
 // ---------------------------------------------------------------------------
