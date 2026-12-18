@@ -1,3 +1,10 @@
+// The int->int rows of the CheckedInteger suite are symbolically verified in
+// test/symbolic/interpreter/casts_checked.cpp (the gtest table they replaced was removed); the FP
+// rows below, PairEncodingRoundTrip and OpPairs have no symbolic counterpart and stay here. The
+// int->int UncheckedInteger rows went to test/symbolic/interpreter/casts_unchecked.cpp earlier; the
+// symbolic file defines the CastsCheckedSuite fixture class its SUITE_NAME derives from
+// (CastsTest is a plain TEST suite, not a class).
+
 #include <gtest/gtest.h>
 
 #include <cstdint>
@@ -17,34 +24,6 @@ using CastType = Cbc::Format::CastType;
 using Prim     = Interpretation::Value::Primitive;
 using Cbc::Format::CheckedCasts;
 using Cbc::Format::UncheckedCasts;
-
-Prim I8(int8_t v)
-{
-    Prim p {};
-    p.u64 = static_cast<uint64_t>(v);
-    return p;
-}
-
-Prim U8(uint8_t v)
-{
-    Prim p {};
-    p.u64 = v;
-    return p;
-}
-
-Prim I16(int16_t v)
-{
-    Prim p {};
-    p.u64 = static_cast<uint64_t>(v);
-    return p;
-}
-
-Prim U16(uint16_t v)
-{
-    Prim p {};
-    p.u64 = v;
-    return p;
-}
 
 Prim I32(int32_t v)
 {
@@ -244,104 +223,6 @@ TEST(CastsTest, UncheckedIntToF16)
     for (const auto& c : cases) {
         SCOPED_TRACE(OpName(c.op));
         EXPECT_EQ(Interpretation::Value::F16Bits(CastPrim(c.op, c.input)), c.expected);
-    }
-}
-
-TEST(CastsTest, CheckedInteger)
-{
-    const CheckedIntCase cases[] = {
-        { CheckedCastOp::Make(CastType::I8, CastType::U8), I8(127), 127, Type::Successful },
-        { CheckedCastOp::Make(CastType::I8, CastType::U8), I8(-1), 0, Type::CastOverflowU8Min },
-        { CheckedCastOp::Make(CastType::U8, CastType::I8), U8(127), 127, Type::Successful },
-        { CheckedCastOp::Make(CastType::U8, CastType::I8), U8(128), 0, Type::CastOverflowI8Max },
-
-        { CheckedCastOp::Make(CastType::I16, CastType::I8), I16(127), 127, Type::Successful },
-        { CheckedCastOp::Make(CastType::I16, CastType::I8), I16(128), 0, Type::CastOverflowI8Max },
-        { CheckedCastOp::Make(CastType::I16, CastType::I8), I16(-128), 0xffffffffffffff80ULL, Type::Successful },
-        { CheckedCastOp::Make(CastType::I16, CastType::I8), I16(-129), 0, Type::CastOverflowI8Min },
-        { CheckedCastOp::Make(CastType::I16, CastType::U8), I16(255), 255, Type::Successful },
-        { CheckedCastOp::Make(CastType::I16, CastType::U8), I16(256), 0, Type::CastOverflowU8Max },
-        { CheckedCastOp::Make(CastType::I16, CastType::U8), I16(-1), 0, Type::CastOverflowU8Min },
-        { CheckedCastOp::Make(CastType::I16, CastType::U16), I16(32767), 32767, Type::Successful },
-        { CheckedCastOp::Make(CastType::I16, CastType::U16), I16(-1), 0, Type::CastOverflowU16Min },
-        { CheckedCastOp::Make(CastType::U16, CastType::I8), U16(127), 127, Type::Successful },
-        { CheckedCastOp::Make(CastType::U16, CastType::I8), U16(128), 0, Type::CastOverflowI8Max },
-        { CheckedCastOp::Make(CastType::U16, CastType::U8), U16(255), 255, Type::Successful },
-        { CheckedCastOp::Make(CastType::U16, CastType::U8), U16(256), 0, Type::CastOverflowU8Max },
-        { CheckedCastOp::Make(CastType::U16, CastType::I16), U16(32767), 32767, Type::Successful },
-        { CheckedCastOp::Make(CastType::U16, CastType::I16), U16(32768), 0, Type::CastOverflowI16Max },
-
-        { CheckedCastOp::Make(CastType::I32, CastType::I8), I32(127), 127, Type::Successful },
-        { CheckedCastOp::Make(CastType::I32, CastType::I8), I32(128), 0, Type::CastOverflowI8Max },
-        { CheckedCastOp::Make(CastType::I32, CastType::I8), I32(-129), 0, Type::CastOverflowI8Min },
-        { CheckedCastOp::Make(CastType::I32, CastType::U8), I32(255), 255, Type::Successful },
-        { CheckedCastOp::Make(CastType::I32, CastType::U8), I32(256), 0, Type::CastOverflowU8Max },
-        { CheckedCastOp::Make(CastType::I32, CastType::U8), I32(-1), 0, Type::CastOverflowU8Min },
-        { CheckedCastOp::Make(CastType::I32, CastType::I16), I32(32767), 32767, Type::Successful },
-        { CheckedCastOp::Make(CastType::I32, CastType::I16), I32(32768), 0, Type::CastOverflowI16Max },
-        { CheckedCastOp::Make(CastType::I32, CastType::I16), I32(-32769), 0, Type::CastOverflowI16Min },
-        { CheckedCastOp::Make(CastType::I32, CastType::U16), I32(65535), 65535, Type::Successful },
-        { CheckedCastOp::Make(CastType::I32, CastType::U16), I32(65536), 0, Type::CastOverflowU16Max },
-        { CheckedCastOp::Make(CastType::I32, CastType::U16), I32(-1), 0, Type::CastOverflowU16Min },
-        { CheckedCastOp::Make(CastType::I32, CastType::U32), I32(0), 0, Type::Successful },
-        { CheckedCastOp::Make(CastType::I32, CastType::U32), I32(-1), 0, Type::CastOverflowU32Min },
-        { CheckedCastOp::Make(CastType::I32, CastType::U32), I32(0x7fffffff), 0x7fffffff, Type::Successful },
-        { CheckedCastOp::Make(CastType::U32, CastType::I8), U32(127), 127, Type::Successful },
-        { CheckedCastOp::Make(CastType::U32, CastType::I8), U32(128), 0, Type::CastOverflowI8Max },
-        { CheckedCastOp::Make(CastType::U32, CastType::U8), U32(255), 255, Type::Successful },
-        { CheckedCastOp::Make(CastType::U32, CastType::U8), U32(256), 0, Type::CastOverflowU8Max },
-        { CheckedCastOp::Make(CastType::U32, CastType::I16), U32(32767), 32767, Type::Successful },
-        { CheckedCastOp::Make(CastType::U32, CastType::I16), U32(32768), 0, Type::CastOverflowI16Max },
-        { CheckedCastOp::Make(CastType::U32, CastType::U16), U32(65535), 65535, Type::Successful },
-        { CheckedCastOp::Make(CastType::U32, CastType::U16), U32(65536), 0, Type::CastOverflowU16Max },
-        { CheckedCastOp::Make(CastType::U32, CastType::I32), U32(0x7fffffff), 0x7fffffff, Type::Successful },
-        { CheckedCastOp::Make(CastType::U32, CastType::I32), U32(0x80000000), 0, Type::CastOverflowI32Max },
-
-        { CheckedCastOp::Make(CastType::I64, CastType::I8), I64(127), 127, Type::Successful },
-        { CheckedCastOp::Make(CastType::I64, CastType::I8), I64(128), 0, Type::CastOverflowI8Max },
-        { CheckedCastOp::Make(CastType::I64, CastType::I8), I64(-129), 0, Type::CastOverflowI8Min },
-        { CheckedCastOp::Make(CastType::I64, CastType::U8), I64(255), 255, Type::Successful },
-        { CheckedCastOp::Make(CastType::I64, CastType::U8), I64(256), 0, Type::CastOverflowU8Max },
-        { CheckedCastOp::Make(CastType::I64, CastType::U8), I64(-1), 0, Type::CastOverflowU8Min },
-        { CheckedCastOp::Make(CastType::I64, CastType::I16), I64(32767), 32767, Type::Successful },
-        { CheckedCastOp::Make(CastType::I64, CastType::I16), I64(32768), 0, Type::CastOverflowI16Max },
-        { CheckedCastOp::Make(CastType::I64, CastType::I16), I64(-32769), 0, Type::CastOverflowI16Min },
-        { CheckedCastOp::Make(CastType::I64, CastType::U16), I64(65535), 65535, Type::Successful },
-        { CheckedCastOp::Make(CastType::I64, CastType::U16), I64(65536), 0, Type::CastOverflowU16Max },
-        { CheckedCastOp::Make(CastType::I64, CastType::U16), I64(-1), 0, Type::CastOverflowU16Min },
-        { CheckedCastOp::Make(CastType::I64, CastType::I32), I64(0x7fffffff), 0x7fffffff, Type::Successful },
-        { CheckedCastOp::Make(CastType::I64, CastType::I32), I64(0x80000000), 0, Type::CastOverflowI32Max },
-        { CheckedCastOp::Make(CastType::I64, CastType::I32), I64(-2147483649LL), 0, Type::CastOverflowI32Min },
-        { CheckedCastOp::Make(CastType::I64, CastType::U32), I64(0xffffffff), 0xffffffff, Type::Successful },
-        { CheckedCastOp::Make(CastType::I64, CastType::U32), I64(0x100000000LL), 0, Type::CastOverflowU32Max },
-        { CheckedCastOp::Make(CastType::I64, CastType::U32), I64(-1), 0, Type::CastOverflowU32Min },
-        { CheckedCastOp::Make(CastType::I64, CastType::U64), I64(0), 0, Type::Successful },
-        { CheckedCastOp::Make(CastType::I64, CastType::U64), I64(-1), 0, Type::CastOverflowU64Min },
-        { CheckedCastOp::Make(CastType::I64, CastType::U64),
-          I64(0x7fffffffffffffffLL),
-          0x7fffffffffffffffULL,
-          Type::Successful },
-        { CheckedCastOp::Make(CastType::U64, CastType::I8), U64(127), 127, Type::Successful },
-        { CheckedCastOp::Make(CastType::U64, CastType::I8), U64(128), 0, Type::CastOverflowI8Max },
-        { CheckedCastOp::Make(CastType::U64, CastType::U8), U64(255), 255, Type::Successful },
-        { CheckedCastOp::Make(CastType::U64, CastType::U8), U64(256), 0, Type::CastOverflowU8Max },
-        { CheckedCastOp::Make(CastType::U64, CastType::I16), U64(32767), 32767, Type::Successful },
-        { CheckedCastOp::Make(CastType::U64, CastType::I16), U64(32768), 0, Type::CastOverflowI16Max },
-        { CheckedCastOp::Make(CastType::U64, CastType::U16), U64(65535), 65535, Type::Successful },
-        { CheckedCastOp::Make(CastType::U64, CastType::U16), U64(65536), 0, Type::CastOverflowU16Max },
-        { CheckedCastOp::Make(CastType::U64, CastType::I32), U64(0x7fffffff), 0x7fffffff, Type::Successful },
-        { CheckedCastOp::Make(CastType::U64, CastType::I32), U64(0x80000000), 0, Type::CastOverflowI32Max },
-        { CheckedCastOp::Make(CastType::U64, CastType::U32), U64(0xffffffff), 0xffffffff, Type::Successful },
-        { CheckedCastOp::Make(CastType::U64, CastType::U32), U64(0x100000000ULL), 0, Type::CastOverflowU32Max },
-        { CheckedCastOp::Make(CastType::U64, CastType::I64),
-          U64(0x7fffffffffffffffULL),
-          0x7fffffffffffffffULL,
-          Type::Successful },
-        { CheckedCastOp::Make(CastType::U64, CastType::I64), U64(0x8000000000000000ULL), 0, Type::CastOverflowI64Max },
-    };
-
-    for (const auto& c : cases) {
-        ExpectCheckedInt(c.op, c.input, c.expected, c.exception);
     }
 }
 
