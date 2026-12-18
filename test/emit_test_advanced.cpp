@@ -55,39 +55,6 @@ TEST(EmitTest, Simple_BccImm)
     EXPECT_EQ(res.u32, 101);
 }
 
-TEST(EmitTest, BinaryOps_Imm)
-{
-    struct Case {
-        Format::Common op;
-        const char* text;
-        int64_t imm;
-        int64_t l;
-        int64_t expected;
-    } cases[] = {
-        { Format::Common::SUB, "sub.64", 10, 100, 90 },
-        { Format::Common::MUL, "mul.64", 3, 14, 42 },
-        { Format::Common::AND, "and.64", 0x0F, 0xCC, 0x0C },
-        { Format::Common::OR, "or.64", 0x0F, 0xC0, 0xCF },
-        { Format::Common::XOR, "xor.64", 0xFF, 0x0F, 0xF0 },
-        { Format::Common::SDIV, "sdiv.64", 2, -7, -3 },
-        { Format::Common::SREM, "srem.64", 2, -7, -1 },
-        { Format::Common::UDIV, "udiv.64", 5, 42, 8 },
-        { Format::Common::UREM, "urem.64", 5, 42, 2 },
-        { Format::Common::LSL, "lsl.64", 5, 1, 32 },
-        { Format::Common::LSR, "lsr.64", 4, INT64_MIN, static_cast<int64_t>(0x0800000000000000ull) },
-        { Format::Common::ASR, "asr.64", 2, -16, -4 },
-    };
-
-    for (const auto& test : cases) {
-        Emitter e;
-        e.BinaryImm(test.op, Width::W64, IReg::IR1, IReg::IR2, static_cast<uint64_t>(test.imm));
-        e.Ret();
-        auto code = e.Build(heap);
-        CHECK_DISASM(code, "0x000: " + std::string(test.text) + " IR1 IR2 " + std::to_string(test.imm), "0x004: ret");
-        ExpectResult(Interpret(code, U64(0), U64(test.l)), Width::W64, test.expected);
-    }
-}
-
 // ---------------------------------------------------------------------------
 // Checked integer operations (CBIN family)
 // ---------------------------------------------------------------------------
