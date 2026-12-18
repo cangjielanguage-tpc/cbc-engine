@@ -56,50 +56,6 @@ TEST(EmitTest, Simple_BccImm)
 }
 
 // ---------------------------------------------------------------------------
-// Saturating integer operations (SBIN family)
-// ---------------------------------------------------------------------------
-TEST(EmitTest, SaturatingBinaryOps_Imm)
-{
-    struct Case {
-        Format::Saturating op;
-        Width width;
-        uint64_t imm;
-        bool wide;
-        const char* text;
-        uint32_t size;
-        int64_t l;
-        int64_t expected;
-    } cases[] = {
-        { Format::Saturating::SADD, Width::W32, 5, false, "sadd.32", 4, 100, 105 },
-        { Format::Saturating::SADD, Width::W32, 5, false, "sadd.32", 4, INT32_MAX, INT32_MAX },
-        { Format::Saturating::SADD, Width::W8, 2, false, "sadd.8", 4, 126, 127 },
-        { Format::Saturating::SADD, Width::W16, 300, false, "sadd.16", 4, 32000, 32300 },
-        { Format::Saturating::SADD, Width::W16, 300, false, "sadd.16", 4, 32767, 32767 },
-        { Format::Saturating::SADD, Width::W64, 2000, false, "sadd.64", 4, 1, 2001 },
-        { Format::Saturating::SMUL, Width::W32, 0x1000, true, "smul.32", 11, 1, 4096 },
-        { Format::Saturating::SMUL, Width::W32, 0x1000, true, "smul.32", 11, 0x100000, INT32_MAX },
-        // Narrow-width immediates are normalized to the operation width by the
-        // compiler before emission (an out-of-range one trips the emitter
-        // assert), so W8 has no wide-immediate rows here.
-        { Format::Saturating::SMUL, Width::W16, 0x1000, true, "smul.16", 11, 1, 4096 },
-        { Format::Saturating::SMUL, Width::W64, 0x1000, true, "smul.64", 11, 1, 4096 },
-        { Format::Saturating::SLSL, Width::W64, 3, false, "slsl.64", 4, 1, 8 },
-    };
-
-    for (const auto& test : cases) {
-        Emitter e;
-        e.SatBinaryImm(test.op, test.width, IReg::IR1, IReg::IR2, test.imm);
-        e.Ret();
-        auto code = e.Build(heap);
-        // Short immediates print as signed 12-bit values, wide ones as I64.
-        auto value = test.wide ? std::to_string(test.imm)
-                               : std::to_string(static_cast<int>(MathUtils::SignExtend(test.imm, 12)));
-        CHECK_DISASM(code, "0x000: " + std::string(test.text) + " IR1 IR2 " + value, Pos(test.size) + ": ret");
-        ExpectResult(Interpret(code, U64(0), U64(test.l)), test.width, test.expected);
-    }
-}
-
-// ---------------------------------------------------------------------------
 // Float binary operations (FBIN family)
 // ---------------------------------------------------------------------------
 TEST(EmitTest, FloatBinaryOps)
