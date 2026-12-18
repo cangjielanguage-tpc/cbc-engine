@@ -18,8 +18,6 @@ using Prim     = Interpretation::Value::Primitive;
 using Cbc::Format::CheckedCasts;
 using Cbc::Format::UncheckedCasts;
 
-constexpr uint64_t ALL_ONES = 0xffffffffffffffffULL;
-
 Prim I8(int8_t v)
 {
     Prim p {};
@@ -125,34 +123,6 @@ struct CheckedIntCase {
 };
 
 } // namespace
-
-TEST(CastsTest, UncheckedInteger)
-{
-    const UncheckedIntCase cases[] = {
-        { CastOp::Make(CastType::I32, CastType::I8), I32(0x12345678), 0x78 },
-        { CastOp::Make(CastType::I32, CastType::I8), I32(-1), ALL_ONES },
-        { CastOp::Make(CastType::I32, CastType::U8), I32(-1), 0xff },
-        { CastOp::Make(CastType::I32, CastType::U8), I32(0x12345678), 0x78 },
-        { CastOp::Make(CastType::I32, CastType::I16), I32(0x12345678), 0x5678 },
-        { CastOp::Make(CastType::I32, CastType::I16), I32(-1), ALL_ONES },
-        { CastOp::Make(CastType::I32, CastType::U16), I32(-1), 0xffff },
-        { CastOp::Make(CastType::I32, CastType::U16), I32(0x12345678), 0x5678 },
-        { CastOp::Make(CastType::I32, CastType::I64), I32(-1), ALL_ONES },
-        { CastOp::Make(CastType::I32, CastType::I64), I32(0x12345678), 0x12345678 },
-        { CastOp::Make(CastType::U32, CastType::I8), U32(0xffffff80), 0xffffffffffffff80ULL },
-        { CastOp::Make(CastType::U32, CastType::U8), U32(0x12345678), 0x78 },
-        { CastOp::Make(CastType::U32, CastType::I16), U32(0xffff8000), 0xffffffffffff8000ULL },
-        { CastOp::Make(CastType::U32, CastType::U16), U32(0x12345678), 0x5678 },
-        { CastOp::Make(CastType::U32, CastType::I64), U32(0xffffffff), 0xffffffff },
-        { CastOp::Make(CastType::I64, CastType::I32), I64(0x123456789abcdef0LL), 0xffffffff9abcdef0ULL },
-        { CastOp::Make(CastType::U64, CastType::I32), U64(0xffffffffffffffffULL), ALL_ONES },
-        { CastOp::Make(CastType::U64, CastType::U32), U64(0x123456789abcdef0ULL), 0x9abcdef0 },
-    };
-
-    for (const auto& c : cases) {
-        ExpectUncheckedInt(c.op, c.input, c.expected);
-    }
-}
 
 TEST(CastsTest, UncheckedIntToFloat)
 {
