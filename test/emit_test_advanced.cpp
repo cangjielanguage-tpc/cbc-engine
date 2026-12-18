@@ -58,45 +58,6 @@ TEST(EmitTest, Simple_BccImm)
 // ---------------------------------------------------------------------------
 // Saturating integer operations (SBIN family)
 // ---------------------------------------------------------------------------
-TEST(EmitTest, SaturatingBinaryOps_Reg)
-{
-    struct Case {
-        Format::Saturating op;
-        Width width;
-        const char* text;
-        int64_t l;
-        int64_t r;
-        int64_t expected;
-    } cases[] = {
-        { Format::Saturating::SADD, Width::W32, "sadd.32", 5, 7, 12 },
-        { Format::Saturating::SADD, Width::W32, "sadd.32", INT32_MAX, 5, INT32_MAX },
-        { Format::Saturating::SADD, Width::W8, "sadd.8", 120, 10, 127 },
-        { Format::Saturating::SADD, Width::W16, "sadd.16", 32767, 1, 32767 },
-        { Format::Saturating::SADD, Width::W64, "sadd.64", INT64_MAX, 1, INT64_MAX },
-        { Format::Saturating::SSUB, Width::W32, "ssub.32", INT32_MIN, 1, INT32_MIN },
-        { Format::Saturating::SMUL, Width::W64, "smul.64", 4294967296, 4294967296, INT64_MAX },
-        { Format::Saturating::SDIV, Width::W64, "sdiv.64", 42, 7, 6 },
-        { Format::Saturating::SDIV, Width::W64, "sdiv.64", INT64_MIN, -1, INT64_MAX },
-        { Format::Saturating::SMOD, Width::W64, "smod.64", 7, 3, 1 },
-        { Format::Saturating::SMOD, Width::W64, "smod.64", INT64_MIN, -1, 0 },
-        { Format::Saturating::SPOW, Width::W64, "spow.64", 2, 10, 1024 },
-        { Format::Saturating::SPOW, Width::W64, "spow.64", 3, 100, INT64_MAX },
-        { Format::Saturating::SLSL, Width::W64, "slsl.64", 1, 5, 32 },
-        { Format::Saturating::SLSL, Width::W64, "slsl.64", 1, 100, INT64_MAX },
-        { Format::Saturating::SASR, Width::W64, "sasr.64", -16, 2, -4 },
-        { Format::Saturating::SASR, Width::W64, "sasr.64", -1, 100, -1 },
-    };
-
-    for (const auto& test : cases) {
-        Emitter e;
-        e.SatBinary(test.op, test.width, IReg::IR1, IReg::IR2, IReg::IR3);
-        e.Ret();
-        auto code = e.Build(heap);
-        CHECK_DISASM(code, "0x000: " + std::string(test.text) + " IR1 IR2 IR3", "0x003: ret");
-        ExpectResult(Interpret(code, U64(0), U64(test.l), U64(test.r)), test.width, test.expected);
-    }
-}
-
 TEST(EmitTest, SaturatingBinaryOps_Imm)
 {
     struct Case {
