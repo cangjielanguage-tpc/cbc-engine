@@ -36,22 +36,14 @@ SUPPORTED_TARGETS = {
 ANDROID_PLATFORM = "android-26"
 ANDROID_ABI = "arm64-v8a"
 HELPER_TARGETS = {
-    ("linux", "x86_64"): ("x86_64-linux-gnu", "libcbcengine-helper.so"),
-    ("linux", "aarch64"): ("aarch64-linux-gnu", "libcbcengine-helper.so"),
-    ("ios", "aarch64"): ("aarch64-apple-ios", "libcbcengine-helper.dylib"),
-    ("ios-sim", "aarch64"): ("aarch64-apple-ios-simulator", "libcbcengine-helper.dylib"),
-    ("ios-sim", "x86_64"): ("x86_64-apple-ios-simulator", "libcbcengine-helper.dylib"),
-    ("macos", "aarch64"): ("aarch64-apple-darwin", "libcbcengine-helper.dylib"),
-    ("macos", "x86_64"): ("x86_64-apple-darwin", "libcbcengine-helper.dylib"),
+    ("linux", "x86_64"): "x86_64-linux-gnu",
+    ("linux", "aarch64"): "aarch64-linux-gnu",
+    ("ios", "aarch64"): "aarch64-apple-ios",
+    ("ios-sim", "aarch64"): "aarch64-apple-ios-simulator",
+    ("ios-sim", "x86_64"): "x86_64-apple-ios-simulator",
+    ("macos", "aarch64"): "aarch64-apple-darwin",
+    ("macos", "x86_64"): "x86_64-apple-darwin",
 }
-APPLE_HELPER_SDKS = {
-    ("ios", "aarch64"): "iphoneos",
-    ("ios-sim", "aarch64"): "iphonesimulator",
-    ("ios-sim", "x86_64"): "iphonesimulator",
-    ("macos", "aarch64"): "macosx",
-    ("macos", "x86_64"): "macosx",
-}
-HELPER_STATIC_LIB_NAME = "libcbcengine-helper.a"
 HELPER_CHIR_NAME = "cbcengine-helper.chir"
 
 
@@ -130,8 +122,6 @@ class CmakeOptions:
                 f"-DANDROID_STL={args.android_stl}",
             ]
         elif args.target_os in ["ios", "ios-sim", "macos"]:
-            if detect_host_os() != "macos":
-                fail(f"{args.target_os} builds require macOS and the Xcode command-line tools")
             toolchain_path = self.project_dir / f"cmake/toolchains/{args.target_arch}-{args.target_os}-clang.cmake"
             if not toolchain_path.is_file():
                 fail(f"Toolchain file does not exist: {toolchain_path}")
@@ -148,7 +138,6 @@ class CmakeOptions:
     def cbc_engine_opts(self) -> list[str]:
         build_testing = "ON" if self.args.run_tests else "OFF"
         build_int_syms = "ON" if self.args.enable_int_syms else "OFF"
-        build_static_helper = "ON" if getattr(self.args, "enable_static_helper", False) else "OFF"
         build_sanitizers = "ON" if getattr(self.args, "sanitizers", False) else "OFF"
         build_coverage = "ON" if getattr(self.args, "coverage", False) else "OFF"
         build_compiler_warnings = "ON" if self.args.compiler_warning else "OFF"
@@ -156,7 +145,6 @@ class CmakeOptions:
             f"-DBUILD_TESTING={build_testing}",
             f"-DINT_SYMS={build_int_syms}",
             f"-DCBC_ENGINE_STRIP={'ON' if getattr(self.args, 'strip', False) else 'OFF'}",
-            f"-DSTATIC_HELPER={build_static_helper}",
             f"-DENABLE_SANITIZERS={build_sanitizers}",
             f"-DENABLE_COVERAGE={build_coverage}",
             f"-DCOMPILER_WARNINGS={build_compiler_warnings}",
@@ -166,45 +154,10 @@ class CmakeOptions:
         ]
 
 
-def get_xcode_sdkroot(sdk) -> str:
-    try:
-        sdkroot = subprocess.check_output(
-            ["xcrun", "--sdk", sdk, "--show-sdk-path"],
-            text=True,
-        ).strip()
-
-        if not sdkroot:
-            fail(f"xcrun returned an empty SDK path for {sdk}")
-        return sdkroot
-    except FileNotFoundError:
-        fail("xcrun was not found. Install the Xcode command-line tools.")
-    except subprocess.CalledProcessError as e:
-        print(f"Error: xcrun failed with exit code {e.returncode}")
-        sys.exit(e.returncode)
-    assert False, "unreachable"
-
-
-def prepare_helper_environment(target_os, target_arch):
-    env = os.environ.copy()
-
-    if target_os in ["ios", "ios-sim", "macos"]:
-        if detect_host_os() != "macos":
-            fail(f"{target_os} helper library builds require macOS and the Xcode command-line tools")
-
-        sdk = APPLE_HELPER_SDKS[(target_os, target_arch)]
-        sdkroot = get_xcode_sdkroot(sdk)
-        env["SDKROOT"] = sdkroot
-
-    return env
-
-
 def build(args, project_dir: Path, build_dir: Path, generate_coverage_report=True):
     validate_target(args.target_os, args.target_arch)
     host_os = detect_host_os()
     host_arch = detect_host_arch()
-
-    if getattr(args, "enable_static_helper", False) and args.target_os not in ["ios", "ios-sim"]:
-        fail("--static-helper is supported only for iOS device and simulator builds")
 
     if args.coverage and not args.run_tests:
         fail("--coverage is only supported together with --run-tests")
@@ -337,7 +290,7 @@ def build_helper_lib(args, project_dir, build_dir):
 
     cangjie_home = os.environ.get("CANGJIE_HOME")
     if cangjie_home is None:
-        return fail("CANGJIE_HOME must be set for helper library builds. Source <CANGJIE_SDK>/envsetup.sh first.")
+        return fail("CANGJIE_HOME must be set for helper chir builds. Source <CANGJIE_SDK>/envsetup.sh first.")
 
     cjc_path = Path(cangjie_home) / "bin/cjc"
     if not cjc_path.is_file():
@@ -348,32 +301,13 @@ def build_helper_lib(args, project_dir, build_dir):
     if not helper_cj_source.is_file():
         fail(f"Helper source does not exist: {helper_cj_source}")
 
-    target, helper_lib_name = HELPER_TARGETS[helper_target]
-    env = prepare_helper_environment(args.target_os, args.target_arch)
+    target = HELPER_TARGETS[helper_target]
     build_path = Path(build_dir)
     build_path.mkdir(parents=True, exist_ok=True)
-    output_path = build_path / helper_lib_name
+    output_path = build_path / HELPER_CHIR_NAME
 
-    print(f"--- Building {helper_lib_name} for {target_name(args.target_os, args.target_arch)} ---")
+    print(f"--- Building {HELPER_CHIR_NAME} for {target_name(args.target_os, args.target_arch)} ---")
 
-    link_command = [
-        str(cjc_path),
-        "--fobf-layout",
-        "--fno-obf-export-symbols",
-        "--fobf-source-path",
-        "--obf-sym-output-mapping",
-        "libcbcengine-helper.obf.map",
-        "--target",
-        target,
-        str(helper_cj_source),
-        "--output-type=dylib",
-        "-o",
-        str(output_path),
-    ]
-    run_command_args(link_command, cwd=build_dir, env=env)
-    print(f"Output: {output_path}")
-
-    chir_output_path = build_path / HELPER_CHIR_NAME
     chir_command = [
         str(cjc_path),
         "--emit-chir",
@@ -382,24 +316,10 @@ def build_helper_lib(args, project_dir, build_dir):
         str(helper_cj_source),
         "--output-type=staticlib",
         "-o",
-        str(chir_output_path),
+        str(output_path),
     ]
-    run_command_args(chir_command, cwd=build_dir, env=env)
-    print(f"Output: {chir_output_path}")
-
-    if args.target_os in ["ios", "ios-sim"]:
-        static_output_path = build_path / HELPER_STATIC_LIB_NAME
-        static_link_command = [
-            str(cjc_path),
-            "--target",
-            target,
-            str(helper_cj_source),
-            "--output-type=staticlib",
-            "-o",
-            str(static_output_path),
-        ]
-        run_command_args(static_link_command, cwd=build_dir, env=env)
-        print(f"Output: {static_output_path}")
+    run_command_args(chir_command, cwd=build_dir)
+    print(f"Output: {output_path}")
 
 
 def precommit(args, project_dir, build_dir: Path):
@@ -507,10 +427,6 @@ def main():
                               dest="enable_int_syms",
                               action="store_true",
                               help="Enable interpreter labels symbols(slight performance penalty)")
-    build_parser.add_argument("--static-helper",
-                              dest="enable_static_helper",
-                              action="store_true",
-                              help="Resolve helper symbols from the statically linked Apple application")
     build_parser.add_argument("--sanitizers",
                               action="store_true",
                               help="Enable asan+ubsan sanitizers (for unit test runs)")
@@ -519,7 +435,7 @@ def main():
                               help="Enable clang source-based coverage and report after tests "
                                    "(requires --run-tests; llvm-cov/llvm-profdata in PATH)")
 
-    helper_parser = subparsers.add_parser("build-helper-lib", parents=[common_parser], help="build libcbcengine-helper shared library")
+    helper_parser = subparsers.add_parser("build-helper-lib", parents=[common_parser], help="build cbcengine-helper.chir")
     helper_parser.set_defaults(dispatch=lambda args: perform_build(args, build_helper_lib))
 
     launcher_parser = subparsers.add_parser("build-launcher", parents=[common_parser], help="build launcher")

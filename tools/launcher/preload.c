@@ -23,20 +23,10 @@
 
 #include "engine-common.h"
 
-#ifndef CBC_HELPER_LIB
-#if defined(__APPLE__)
-#define CBC_HELPER_LIB "@rpath/libcbcengine-helper.dylib"
-#else
-#define CBC_HELPER_LIB "libcbcengine-helper.so"
-#endif
-#endif
-
 /*
  * Full engine initialization for the preload flow. The executable resolver
  * covers the AOT binary itself and its transitive dependencies (the cangjie
- * runtime), which provide the staging symbol. The cjnative builtins live in
- * the engine helper library, which nothing links against, so it is loaded
- * into the global scope explicitly.
+ * runtime), which provide the staging symbols.
  */
 static void cbc_preload_init_engine(void) {
     load_engine_symbols();

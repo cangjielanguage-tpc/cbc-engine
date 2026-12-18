@@ -338,14 +338,6 @@ set_target_properties(cbcengine_static PROPERTIES
 target_include_directories(cbcengine_static PUBLIC include third_party/mrt/include)
 target_link_libraries(cbcengine_static PRIVATE cbc_lib ${CMAKE_DL_LIBS})
 
-option(STATIC_HELPER "Resolve cbcengine helper symbols from the application" OFF)
-if(STATIC_HELPER)
-  if(NOT APPLE)
-    message(FATAL_ERROR "STATIC_HELPER is supported only for Apple targets")
-  endif()
-  target_compile_definitions(cbcengine_static PRIVATE STATIC_HELPER)
-endif()
-
 set(cbcengine_archive "${CMAKE_CURRENT_BINARY_DIR}/${CMAKE_STATIC_LIBRARY_PREFIX}cbcengine${CMAKE_STATIC_LIBRARY_SUFFIX}")
 set_source_files_properties("${cbcengine_archive}" PROPERTIES GENERATED TRUE HEADER_FILE_ONLY TRUE)
 add_library(cbcengine_shared SHARED "${cbcengine_archive}")
@@ -394,16 +386,13 @@ elseif(APPLE)
   target_link_options(cbcengine_shared PRIVATE "$<$<CONFIG:Release>:LINKER:-dead_strip>")
 endif()
 
-# rt_syms.cpp dlopens "@rpath/libcbcengine-helper.dylib"; libcbcengine.dylib
-# needs its own rpath or dyld fails with "no LC_RPATH's found"
-# (DYLD_FALLBACK_LIBRARY_PATH is not consulted for @rpath dlopens, and the
-# hardened runtime strips DYLD_* env vars). The stdx extension dylibs are
-# dlopened by bare name at interpreter init; on Linux a dlopen only consults
-# the calling object's DT_RUNPATH, so libcbcengine carries the stdx path
-# itself. The stdx path resolves in the packed toolchain
-# (runtime/lib/<arch>_cjnative is four levels below the toolchain root) and
-# is simply dead in the build tree. iOS builds use STATIC_HELPER and never
-# dlopen the helper; the extra rpaths are harmless there.
+# The stdx extension dylibs are dlopened by bare name at interpreter init; on
+# Linux a dlopen only consults the calling object's DT_RUNPATH, so
+# libcbcengine carries the stdx path itself. On Apple the launcher carries
+# the same rpath (see tools/launcher), and the lib keeps its own so the
+# dlopens also resolve when libcbcengine is the caller. The stdx path
+# resolves in the packed toolchain (runtime/lib/<arch>_cjnative is four
+# levels below the toolchain root).
 if(APPLE)
   target_link_options(cbcengine_shared PRIVATE
     "-Wl,-rpath,@loader_path"
