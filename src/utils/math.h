@@ -38,6 +38,8 @@ inline bool IsNBitsSigned(uint64_t value, uint32_t bits) { return IsNBitsSigned(
 
 template <typename T> inline T SignExtend(T value, uint32_t bits)
 {
+    if (bits == 0) // zero-width field: no sign bit, no bits
+        return 0;
     if (bits == sizeof(T) * CHAR_BIT)
         return value;
     T const one = static_cast<T>(1);

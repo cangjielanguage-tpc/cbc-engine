@@ -16,6 +16,7 @@ FetchContent_MakeAvailable(googletest)
 include(GoogleTest)
 
 file(GLOB_RECURSE TEST_SOURCES CONFIGURE_DEPENDS "*.cpp")
+list(FILTER TEST_SOURCES EXCLUDE REGEX "/klee/") # intentionally ignore klee folder
 
 set(TEST_RESOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/resources")
 set(TEST_AUTOGEN_DIR "${CMAKE_CURRENT_SOURCE_DIR}/auto-generated")
