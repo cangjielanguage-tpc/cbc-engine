@@ -3,14 +3,13 @@
 #include <atomic>
 #include <memory>
 #include <mutex>
-#include <optional>
 #include <string_view>
 #include <variant>
 
 #include "cbc/move_resolver.h"
 #include "code.h"
 #include "engine/engine.h"
-#include "utils/vector.h"
+#include "utils/span.h"
 
 /// Exposed flag for debugging purposes.
 /// If set, `FunctionHandle` instances would store method names.
@@ -54,10 +53,9 @@ struct CFuncInfo {
     struct Argument {
         Cbc::CbcTypeKind kind;
         Cbc::Location location;
-        bool pointer;
     };
 
-    Utils::Vector<Argument> arguments;
+    Utils::Span<const Argument> arguments;
     Cbc::CbcTypeKind resultKind;
     Cbc::Location resultLocation; // NIL if function returns scalar
     uint32_t tailSize;
@@ -86,7 +84,7 @@ struct DynamicFunctionHandle {
     char* debugName;
 
     std::mutex lock;
-    std::optional<CFuncInfo*> cfuncInfo;
+    std::atomic<CFuncInfo*> cfuncInfo { nullptr };
 };
 
 /// Represents AOT compiled function.

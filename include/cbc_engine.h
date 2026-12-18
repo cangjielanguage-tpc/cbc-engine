@@ -163,7 +163,7 @@ typedef struct CbcFunction {
 } CbcFunction;
 
 /// Invoke a dynamic interpreted handle on an initialized, registered Cangjie thread.
-/// Arguments follow signature order with C default promotions; pointers use void*.
+/// Arguments follow signature order with C default promotions;
 /// Structs can only be passed by value (in accordance with Cangjie ABI).
 /// Result points to storage of the declared return type, or is NULL for void.
 /// Escaping exceptions return to native code with an unspecified result, then rethrow at I2N.

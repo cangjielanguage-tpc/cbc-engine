@@ -16,8 +16,6 @@
     #define engine_n2i_call_pc_start _engine_n2i_call_pc_start
     #define engine_n2i_call_pc_end _engine_n2i_call_pc_end
     #define engine_call_n2i _engine_call_n2i
-    #define engine_enter_saferegion _engine_enter_saferegion
-    #define engine_leave_saferegion _engine_leave_saferegion
     #define engine_get_published_unwind_context _engine_get_published_unwind_context
     #define engine_set_published_unwind_context _engine_set_published_unwind_context
     #define engine_set_stack_grow _engine_set_stack_grow
@@ -127,8 +125,6 @@ declare_hidden engine_exception_start
 declare_hidden engine_exception_end
 declare_hidden engine_future_execute_function
 declare_hidden engine_set_runtime_cjthread_handle_function
-declare_hidden engine_enter_saferegion
-declare_hidden engine_leave_saferegion
 declare_hidden engine_get_published_unwind_context
 declare_hidden engine_set_published_unwind_context
 declare_hidden engine_set_stack_grow
@@ -174,10 +170,6 @@ engine_set_runtime_cjthread_handle_function:
   .skip 8
 engine_newobject_pinned_function:
   .skip 8
-engine_enter_saferegion:
-  .skip 8
-engine_leave_saferegion:
-  .skip 8
 engine_get_published_unwind_context:
   .skip 8
 engine_set_published_unwind_context:
@@ -207,7 +199,7 @@ FUNC_START engine_call_n2i
 // | Saved unwind state                 | -0x08
 // | Saved native PC                    | -0x10
 // | Saved native FA                    | -0x18
-// | Left saferegion flag               | -0x20
+// | Unused                            | -0x20
 // | Saved rbx (ECTYPE_REG)             | -0x28
 // | Saved r13                          | -0x30
 // | Saved r14                          | -0x38
@@ -232,10 +224,7 @@ FUNC_START engine_call_n2i
   mov   ECTYPE_REG, rsi
   mov   TLS_REG, rdx
 
-  // Leave saferegion and snapshot native context.
-  call  [rip + engine_leave_saferegion]
-  movzx eax, al
-  mov   [rbp - 0x20], rax
+  // Snapshot native context.
   lea   rdi, [rbp - N2I_SAVED_FA_OFFSET] // DYN_UnwindContext: FA, PC, state
   call  [rip + engine_get_published_unwind_context]
 
@@ -274,12 +263,6 @@ FUNC_START engine_call_n2i
   mov   rdx, [rbp - 0x08]
   call  [rip + engine_set_published_unwind_context]
 
-  cmp   QWORD PTR [rbp - 0x20], 0
-  je    .Ln2i_restore_regs
-  xor   edi, edi
-  call  [rip + engine_enter_saferegion]
-
-.Ln2i_restore_regs:
   mov   rbx, [rbp - 0x28]
   mov   r13, [rbp - 0x30]
   mov   r14, [rbp - 0x38]

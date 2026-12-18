@@ -39,8 +39,6 @@ extern void engine_c_abi_adapter_end();
 extern void (*engine_stack_grow_stub)();
 extern void (*engine_i2n_stub)();
 extern void* (*engine_tls_function)();
-extern bool (*engine_enter_saferegion)(bool updateUnwindContext);
-extern bool (*engine_leave_saferegion)();
 extern void (*engine_get_published_unwind_context)(DYN_UnwindContext* context);
 extern void (*engine_set_published_unwind_context)(void* fa, void* pc, DYN_UnwindState state);
 extern void (*engine_set_stack_grow)(bool enable);

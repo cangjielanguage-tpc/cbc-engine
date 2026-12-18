@@ -14,8 +14,6 @@
     #define engine_call_n2i _engine_call_n2i
     #define engine_n2i_call_pc_start _engine_n2i_call_pc_start
     #define engine_n2i_call_pc_end _engine_n2i_call_pc_end
-    #define engine_enter_saferegion _engine_enter_saferegion
-    #define engine_leave_saferegion _engine_leave_saferegion
     #define engine_get_published_unwind_context _engine_get_published_unwind_context
     #define engine_set_published_unwind_context _engine_set_published_unwind_context
     #define engine_set_stack_grow _engine_set_stack_grow
@@ -125,8 +123,6 @@ declare_hidden engine_c2i_call_pc_start
 declare_hidden engine_c2i_call_pc_end
 declare_hidden engine_n2i_call_pc_start
 declare_hidden engine_n2i_call_pc_end
-declare_hidden engine_enter_saferegion
-declare_hidden engine_leave_saferegion
 declare_hidden engine_get_published_unwind_context
 declare_hidden engine_set_published_unwind_context
 declare_hidden engine_set_stack_grow
@@ -207,10 +203,6 @@ engine_set_runtime_cjthread_handle_function:
   .skip 8
 engine_newobject_pinned_function:
   .skip 8
-engine_enter_saferegion:
-  .skip 8
-engine_leave_saferegion:
-  .skip 8
 engine_get_published_unwind_context:
   .skip 8
 engine_set_published_unwind_context:
@@ -236,7 +228,7 @@ CFI_LABEL engine_n2i_call_pc_start
 // | Saved unwind state                 | -0x08
 // | Saved native PC                    | -0x10
 // | Saved native FA                    | -0x18
-// | Left saferegion flag               | -0x20
+// | Unused                             | -0x20
 // | Saved x19, x20                     | -0x30
 // | Saved x21, x28                     | -0x40
 // | FunctionHandle, tail storage       | -0x50
@@ -255,12 +247,7 @@ CFI_LABEL engine_n2i_call_pc_start
   mov   ECTYPE_REG, x1
   mov   TLS_REG, x2
 
-  // Leave saferegion and snapshot native context.
-  adrp  x10, Page(engine_leave_saferegion)
-  ldr   x10, [x10, PageOff(engine_leave_saferegion)]
-  blr   x10
-  and   x0, x0, #1
-  str   x0, [x29, #-0x20]
+  // Snapshot native context.
   sub   x0, x29, #N2I_SAVED_FA_OFFSET // DYN_UnwindContext: FA, PC, state
   adrp  x10, Page(engine_get_published_unwind_context)
   ldr   x10, [x10, PageOff(engine_get_published_unwind_context)]
@@ -306,14 +293,6 @@ CFI_LABEL .Ln2i_restore_context
   ldr   x10, [x10, PageOff(engine_set_published_unwind_context)]
   blr   x10
 
-  ldr   x9, [x29, #-0x20]
-  cbz   x9, .Ln2i_restore_regs
-  mov   x0, #0
-  adrp  x10, Page(engine_enter_saferegion)
-  ldr   x10, [x10, PageOff(engine_enter_saferegion)]
-  blr   x10
-
-CFI_LABEL .Ln2i_restore_regs
   ldp   x19, x20, [x29, #-0x30]
   ldp   x21, x28, [x29, #-0x40]
   mov   sp, x29
