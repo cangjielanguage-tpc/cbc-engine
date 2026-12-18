@@ -257,7 +257,6 @@ template <> Code Reader::Read(Engine::Session& session, Image::FileId fileId, Of
     bool mayHaveNativeCalls = static_cast<bool>(reader.ReadU8());
 
     uint32_t codeSize       = reader.ReadULEB();
-    uint32_t literalsOffset = reader.ReadULEB(); // TODO: remove
 
     auto codePtr = static_cast<uint8_t*>(session.Allocator().Allocate(codeSize, alignof(uint8_t)));
     reader.Read(codePtr, codeSize);

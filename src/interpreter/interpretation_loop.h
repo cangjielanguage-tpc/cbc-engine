@@ -10,6 +10,12 @@
 
 namespace Interpretation {
 
+struct StringStorage {
+    RTSupport::TypeInfo typeInfo;
+    uint64_t size;
+    char string[];
+};
+
 enum BuiltinType : uint8_t {
     BUILTIN_UNIT,
     BUILTIN_BOOLEAN,

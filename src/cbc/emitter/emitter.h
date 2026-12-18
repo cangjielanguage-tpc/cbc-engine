@@ -12,7 +12,6 @@
 #include "encoding_rt.h"
 #include "interpreter/code.h"
 #include "interpreter/interpretation_loop.h"
-#include "interpreter/string_storage.h"
 #include "runtimesupport/runtime.h"
 #include "utils/float16.h"
 #include "utils/heap.h"
