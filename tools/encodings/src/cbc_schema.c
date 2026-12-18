@@ -45,14 +45,17 @@ static CbcFieldSchema const extension_fields[] = {
     {CBC_PROP_CONSTRAINTS,   .kind = CBC_VALUE_SEQUENCE}
 };
 static CbcFieldSchema const code_fields[] = {
-    {CBC_PROP_SEGMENT,               .kind = CBC_VALUE_RECORD},
+    {CBC_PROP_SEGMENT,              .kind = CBC_VALUE_RECORD},
     {CBC_PROP_UNTYPED_STACK_SLOTS,   .kind = CBC_VALUE_UNSIGNED},
     {CBC_PROP_NONVOL_I_REGS,         .kind = CBC_VALUE_UNSIGNED},
     {CBC_PROP_NONVOL_F_REGS,         .kind = CBC_VALUE_UNSIGNED},
     {CBC_PROP_MAX_CALLEE_STACK_ARGS, .kind = CBC_VALUE_UNSIGNED},
     {CBC_PROP_NATIVE_CALLS,          .kind = CBC_VALUE_UNSIGNED},
     {CBC_PROP_STACK_ALLOCATED_TYPES, .kind = CBC_VALUE_SEQUENCE},
-    {CBC_PROP_VARIABLE_SIZE_TYPES,   .kind = CBC_VALUE_SEQUENCE}
+    {CBC_PROP_VARIABLE_SIZE_TYPES,   .kind = CBC_VALUE_SEQUENCE},
+    {CBC_PROP_EXCEPTIONS,            .kind = CBC_VALUE_SEQUENCE},
+    {CBC_PROP_GC_MAPS,               .kind = CBC_VALUE_SEQUENCE},
+    {CBC_PROP_STACK_MAPS,            .kind = CBC_VALUE_SEQUENCE}
 };
 static CbcFieldSchema const basic_sig[] = {
     {CBC_PROP_TYPE,     .kind = CBC_VALUE_SYMBOL},
@@ -146,9 +149,33 @@ static CbcFieldSchema const segment_fields[] = {
     {CBC_PROP_INSTRUCTIONS, .kind = CBC_VALUE_SEQUENCE}
 };
 
+static CbcFieldSchema const exception_fields[] = {
+    {CBC_PROP_START,  .kind = CBC_VALUE_SYMBOL},
+    {CBC_PROP_END,    .kind = CBC_VALUE_SYMBOL},
+    {CBC_PROP_TARGET, .kind = CBC_VALUE_SYMBOL}
+};
+static CbcFieldSchema const gc_map_fields[] = {
+    {CBC_PROP_POSITION,         .kind = CBC_VALUE_SYMBOL},
+    {CBC_PROP_REGISTER_MASK,    .kind = CBC_VALUE_UNSIGNED},
+    {CBC_PROP_REFERENCE_SLOTS,  .kind = CBC_VALUE_SEQUENCE},
+    {CBC_PROP_DERIVED_POINTERS, .kind = CBC_VALUE_SEQUENCE}
+};
+static CbcFieldSchema const derived_fields[] = {
+    {CBC_PROP_BASE,    .kind = CBC_VALUE_UNSIGNED},
+    {CBC_PROP_DERIVED, .kind = CBC_VALUE_UNSIGNED}
+};
+static CbcFieldSchema const stack_map_fields[] = {
+    {CBC_PROP_POSITION,  .kind = CBC_VALUE_SYMBOL},
+    {CBC_PROP_RESOURCES, .kind = CBC_VALUE_SEQUENCE}
+};
+
 #define LENGTH(array) (sizeof(array) / sizeof((array)[0]))
 
 static CbcRecordSchema const schemas[] = {
+    {CBC_ETAG_EXCEPTION_REGION, -1,            -1,                        exception_fields,  LENGTH(exception_fields)},
+    {CBC_ETAG_GC_MAP,           -1,            -1,                        gc_map_fields,     LENGTH(gc_map_fields)},
+    {CBC_ETAG_DERIVED_POINTER,  -1,            -1,                        derived_fields,    LENGTH(derived_fields)},
+    {CBC_ETAG_STACK_MAP,        -1,            -1,                        stack_map_fields,  LENGTH(stack_map_fields)},
     {CBC_ETAG_FILE,             -1,            -1,                        file_fields,       LENGTH(file_fields)},
     {CBC_ETAG_TYPE_DEF,         -1,            -1,                        type_fields,       LENGTH(type_fields)},
     {CBC_ETAG_METHOD_DEF,       -1,            -1,                        method_fields,     LENGTH(method_fields)},

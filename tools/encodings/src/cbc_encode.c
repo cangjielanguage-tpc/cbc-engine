@@ -285,6 +285,11 @@ Entity cbc_encode_cons_field_def(CbcEncoder* encoder, Entity name, Entity field_
 }
 
 Entity cbc_encode_cons_method_code(CbcEncoder* encoder, Entity segment, Entity untyped_stack_slots, Entity nonvol_i_regs, Entity nonvol_f_regs, Entity max_callee_stack_args, Entity native_calls, Entity stack_allocated_types, Entity variable_size_types) {
+    Entity empty = cbc_encode_list(encoder, NULL, 0);
+    return cbc_encode_cons_method_code_with_maps(encoder, segment, untyped_stack_slots, nonvol_i_regs, nonvol_f_regs, max_callee_stack_args, native_calls, stack_allocated_types, variable_size_types, empty, empty, empty);
+}
+
+Entity cbc_encode_cons_method_code_with_maps(CbcEncoder* encoder, Entity segment, Entity untyped_stack_slots, Entity nonvol_i_regs, Entity nonvol_f_regs, Entity max_callee_stack_args, Entity native_calls, Entity stack_allocated_types, Entity variable_size_types, Entity exceptions, Entity gc_maps, Entity stack_maps) {
     return NEW_SORTED_LIST(encoder,
         field(encoder, CBC_PROP_ETAG, encoder->tags[CBC_ETAG_METHOD_CODE]),
         field(encoder, CBC_PROP_SEGMENT, segment),
@@ -294,7 +299,10 @@ Entity cbc_encode_cons_method_code(CbcEncoder* encoder, Entity segment, Entity u
         field(encoder, CBC_PROP_MAX_CALLEE_STACK_ARGS, max_callee_stack_args),
         field(encoder, CBC_PROP_NATIVE_CALLS, native_calls),
         field(encoder, CBC_PROP_STACK_ALLOCATED_TYPES, stack_allocated_types),
-        field(encoder, CBC_PROP_VARIABLE_SIZE_TYPES, variable_size_types));
+        field(encoder, CBC_PROP_VARIABLE_SIZE_TYPES, variable_size_types),
+        field(encoder, CBC_PROP_EXCEPTIONS, exceptions),
+        field(encoder, CBC_PROP_GC_MAPS, gc_maps),
+        field(encoder, CBC_PROP_STACK_MAPS, stack_maps));
 }
 
 Entity cbc_encode_cons_constant(CbcEncoder* encoder, Tag kind, uint64_t value) {
@@ -419,4 +427,35 @@ Entity cbc_encode_cons_segment(CbcEncoder* encoder, Entity instructions) {
     return NEW_SORTED_LIST(encoder,
         field(encoder, CBC_PROP_ETAG, encoder->tags[CBC_ETAG_SEGMENT]),
         field(encoder, CBC_PROP_INSTRUCTIONS, instructions));
+}
+
+Entity cbc_encode_exception_region(CbcEncoder* encoder, char const* start, char const* end, char const* target) {
+    return NEW_SORTED_LIST(encoder,
+        field(encoder, CBC_PROP_ETAG, encoder->tags[CBC_ETAG_EXCEPTION_REGION]),
+        field(encoder, CBC_PROP_START, expr_intern_string(&encoder->exprs_universe, start, (uint32_t) strlen(start))),
+        field(encoder, CBC_PROP_END, expr_intern_string(&encoder->exprs_universe, end, (uint32_t) strlen(end))),
+        field(encoder, CBC_PROP_TARGET, expr_intern_string(&encoder->exprs_universe, target, (uint32_t) strlen(target))));
+}
+
+Entity cbc_encode_gc_map(CbcEncoder* encoder, char const* position, uint16_t register_mask, Entity reference_slots, Entity derived_pointers) {
+    return NEW_SORTED_LIST(encoder,
+        field(encoder, CBC_PROP_ETAG, encoder->tags[CBC_ETAG_GC_MAP]),
+        field(encoder, CBC_PROP_POSITION, expr_intern_string(&encoder->exprs_universe, position, (uint32_t) strlen(position))),
+        field(encoder, CBC_PROP_REGISTER_MASK, intern_inum(encoder, register_mask)),
+        field(encoder, CBC_PROP_REFERENCE_SLOTS, reference_slots),
+        field(encoder, CBC_PROP_DERIVED_POINTERS, derived_pointers));
+}
+
+Entity cbc_encode_derived_pointer(CbcEncoder* encoder, uint32_t base, uint32_t derived) {
+    return NEW_SORTED_LIST(encoder,
+        field(encoder, CBC_PROP_ETAG, encoder->tags[CBC_ETAG_DERIVED_POINTER]),
+        field(encoder, CBC_PROP_BASE, intern_inum(encoder, base)),
+        field(encoder, CBC_PROP_DERIVED, intern_inum(encoder, derived)));
+}
+
+Entity cbc_encode_stack_map(CbcEncoder* encoder, char const* position, Entity resources) {
+    return NEW_SORTED_LIST(encoder,
+        field(encoder, CBC_PROP_ETAG, encoder->tags[CBC_ETAG_STACK_MAP]),
+        field(encoder, CBC_PROP_POSITION, expr_intern_string(&encoder->exprs_universe, position, (uint32_t) strlen(position))),
+        field(encoder, CBC_PROP_RESOURCES, resources));
 }

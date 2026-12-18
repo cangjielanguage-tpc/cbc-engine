@@ -19,6 +19,9 @@ protected:
         return cbc_encode_list(&encoder, values.begin(), values.size());
     }
     Entity String(char const* text) { return cbc_encode_intern_string(&encoder, text, std::strlen(text)); }
+    Entity RawSelector(CbcEncoder* target, CbcOperandKind kind, char const* text) {
+        return cbc_encode_operand(target, kind, cbc_encode_intern_string(target, text, std::strlen(text)));
+    }
     Entity Number(uint64_t value) { return cbc_encode_intern_inum(&encoder, value); }
     Entity Pair(Tag tag, Entity value) { return List({cbc_encode_tag(&encoder, tag), value}); }
     CbcValidationStatus Validate(Entity entity) {
@@ -87,7 +90,7 @@ TEST_F(ValidationTest, CompleteFileUsesTwoIndependentPasses) {
     Entity none = cbc_none(&encoder);
     Entity zero = Number(0);
     Entity signature = cbc_encode_cons_typesig(&encoder, CBC_TYPE_I32, empty);
-    Entity values[] = {cbc_encode_enum(&encoder, CBC_RETURN_OP, "RET32"), cbc_encode_ireg(&encoder, 1)};
+    Entity values[] = {cbc_encode_return_op(&encoder, CBC_RETURN_RET32), cbc_encode_ireg(&encoder, 1)};
     Entity instruction = cbc_encode_instruction(&encoder, CBC_INSTR_RETURN_IREG, values, 2);
     Entity segment = cbc_encode_cons_segment(&encoder, List({instruction}));
     Entity code = cbc_encode_cons_method_code(&encoder, segment, zero, zero, zero, zero, zero, empty, empty);
@@ -152,8 +155,8 @@ TEST_F(ValidationTest, OperandBoundsGroupsSelectorsAndReferences) {
     EXPECT_EQ(CBC_INVALID_VALUE, Validate(cbc_encode_ireg(&encoder, 15)));
     EXPECT_EQ(CBC_INVALID_VALUE, Validate(cbc_encode_freg(&encoder, 16)));
     EXPECT_EQ(CBC_INVALID_VALUE, Validate(cbc_encode_operand(&encoder, CBC_OPERAND_TYPED_SLOT, Number(65536))));
-    EXPECT_EQ(CBC_INVALID_SELECTOR, Validate(cbc_encode_enum(&encoder, CBC_COMMON_OP, "ADD8")));
-    EXPECT_EQ(CBC_VALID, Validate(cbc_encode_enum(&encoder, CBC_COMMON_OP, "ADD")));
+    EXPECT_EQ(CBC_INVALID_SELECTOR, Validate(RawSelector(&encoder, CBC_COMMON_OP, "ADD8")));
+    EXPECT_EQ(CBC_VALID, Validate(cbc_encode_common_op(&encoder, CBC_COMMON_ADD)));
     EXPECT_EQ(CBC_INVALID_RECORD, Validate(cbc_encode_operand(&encoder, CBC_OPERAND_SIGNATURE,
         cbc_encode_cons_string_literal(&encoder, String("wrong")))));
     Entity members[] = {cbc_encode_ireg(&encoder, 1), cbc_encode_freg(&encoder, 2)};
@@ -171,18 +174,18 @@ TEST_F(ValidationTest, OperandBoundsGroupsSelectorsAndReferences) {
 TEST_F(ValidationTest, InstructionArityKindsAndSemanticDependencies) {
     EXPECT_EQ(CBC_VALID, Validate(cbc_encode_instruction(&encoder, CBC_INSTR_NOP, nullptr, 0)));
     EXPECT_EQ(CBC_INVALID_ARITY, Validate(cbc_encode_instruction(&encoder, CBC_INSTR_RETURN_IREG, nullptr, 0)));
-    Entity values[] = {cbc_encode_enum(&encoder, CBC_INTEGER_WIDTH, "32"), cbc_encode_ireg(&encoder, 1),
+    Entity values[] = {cbc_encode_integer_width(&encoder, CBC_WIDTH_32), cbc_encode_ireg(&encoder, 1),
         cbc_encode_int_immediate(&encoder, -1)};
     EXPECT_EQ(CBC_VALID, Validate(cbc_encode_instruction(&encoder, CBC_INSTR_MOVI, values, 3)));
-    values[0] = cbc_encode_enum(&encoder, CBC_INTEGER_WIDTH, "16");
+    values[0] = RawSelector(&encoder, CBC_INTEGER_WIDTH, "16");
     EXPECT_EQ(CBC_INVALID_SELECTOR, Validate(cbc_encode_instruction(&encoder, CBC_INSTR_MOVI, values, 3)));
-    values[0] = cbc_encode_enum(&encoder, CBC_INTEGER_WIDTH, "32");
+    values[0] = cbc_encode_integer_width(&encoder, CBC_WIDTH_32);
     values[1] = cbc_encode_freg(&encoder, 1);
     EXPECT_EQ(CBC_INVALID_OPERAND, Validate(cbc_encode_instruction(&encoder, CBC_INSTR_MOVI, values, 3)));
-    Entity cast[] = {cbc_encode_enum(&encoder, CBC_CAST_FROM, "I8"), cbc_encode_enum(&encoder, CBC_CAST_TO, "F64"),
+    Entity cast[] = {cbc_encode_cast_from(&encoder, CBC_CAST_I8), cbc_encode_cast_to(&encoder, CBC_CAST_F64),
         cbc_encode_freg(&encoder, 1), cbc_encode_ireg(&encoder, 1)};
     EXPECT_EQ(CBC_INVALID_COMBINATION, Validate(cbc_encode_instruction(&encoder, CBC_INSTR_CAST_FREG_IREG, cast, 4)));
-    cast[0] = cbc_encode_enum(&encoder, CBC_CAST_FROM, "I32");
+    cast[0] = cbc_encode_cast_from(&encoder, CBC_CAST_I32);
     EXPECT_EQ(CBC_VALID, Validate(cbc_encode_instruction(&encoder, CBC_INSTR_CAST_FREG_IREG, cast, 4)));
 }
 
@@ -246,12 +249,12 @@ TEST_F(ValidationTest, FlagDomainsAndBooleanFieldsAreValidated) {
 }
 
 TEST_F(ValidationTest, BranchReferenceImmediateMustBeZero) {
-    Entity values[] = {cbc_encode_enum(&encoder, CBC_BRANCH_OP, "REQ"), cbc_encode_ireg(&encoder, 1),
-        cbc_encode_int_immediate(&encoder, 0), cbc_encode_instruction_number(&encoder, 0)};
+    Entity values[] = {cbc_encode_branch_op(&encoder, CBC_BRANCH_REQ), cbc_encode_ireg(&encoder, 1),
+        cbc_encode_int_immediate(&encoder, 0), cbc_encode_label(&encoder, "done")};
     EXPECT_EQ(CBC_VALID, Validate(cbc_encode_instruction(&encoder, CBC_INSTR_BCC32I, values, 4)));
     values[2] = cbc_encode_int_immediate(&encoder, 1);
     EXPECT_EQ(CBC_INVALID_COMBINATION, Validate(cbc_encode_instruction(&encoder, CBC_INSTR_BCC32I, values, 4)));
-    values[0] = cbc_encode_enum(&encoder, CBC_BRANCH_OP, "FEQ");
+    values[0] = cbc_encode_branch_op(&encoder, CBC_BRANCH_FEQ);
     EXPECT_EQ(CBC_INVALID_COMBINATION, Validate(cbc_encode_instruction(&encoder, CBC_INSTR_BCC32I, values, 4)));
 }
 
@@ -287,7 +290,7 @@ TEST_F(ValidationTest, ExplicitEnumDescriptorsEnumerateEveryAcceptedName) {
         for (size_t index = 0; index < descriptor->enumeration->count; index++) {
             CbcSelector const& value = descriptor->enumeration->values[index];
             ASSERT_NE(nullptr, value.name);
-            EXPECT_EQ(CBC_VALID, Validate(cbc_encode_enum(&encoder, item.kind, value.name))) << value.name;
+            EXPECT_EQ(CBC_VALID, Validate(RawSelector(&encoder, item.kind, value.name))) << value.name;
             for (size_t previous = 0; previous < index; previous++) {
                 EXPECT_STRNE(value.name, descriptor->enumeration->values[previous].name);
             }
@@ -297,7 +300,7 @@ TEST_F(ValidationTest, ExplicitEnumDescriptorsEnumerateEveryAcceptedName) {
             EXPECT_STREQ(value.name, found.name);
             EXPECT_EQ(value.immediate, found.immediate);
         }
-        EXPECT_EQ(CBC_INVALID_SELECTOR, Validate(cbc_encode_enum(&encoder, item.kind, "not.a.value")));
+        EXPECT_EQ(CBC_INVALID_SELECTOR, Validate(RawSelector(&encoder, item.kind, "not.a.value")));
     }
 }
 
@@ -324,15 +327,15 @@ TEST_F(ValidationTest, GroupDescriptorsExposeMembersAndDiscreteBounds) {
 }
 
 TEST_F(ValidationTest, ArithmeticRegisterAndImmediateFormsRemainDistinct) {
-    Entity values[] = {cbc_encode_enum(&encoder, CBC_COMMON_OP, "ADD"),
-        cbc_encode_enum(&encoder, CBC_INTEGER_WIDTH, "64"), cbc_encode_ireg(&encoder, 1),
+    Entity values[] = {cbc_encode_common_op(&encoder, CBC_COMMON_ADD),
+        cbc_encode_integer_width(&encoder, CBC_WIDTH_64), cbc_encode_ireg(&encoder, 1),
         cbc_encode_ireg(&encoder, 2), cbc_encode_ireg(&encoder, 3)};
     EXPECT_EQ(CBC_VALID, Validate(cbc_encode_instruction(&encoder, CBC_INSTR_COMMON, values, 5)));
     EXPECT_EQ(CBC_INVALID_OPERAND, Validate(cbc_encode_instruction(&encoder, CBC_INSTR_COMMONI, values, 5)));
     values[4] = cbc_encode_int_immediate(&encoder, 7);
     EXPECT_EQ(CBC_VALID, Validate(cbc_encode_instruction(&encoder, CBC_INSTR_COMMONI, values, 5)));
     EXPECT_EQ(CBC_INVALID_OPERAND, Validate(cbc_encode_instruction(&encoder, CBC_INSTR_COMMON, values, 5)));
-    values[0] = cbc_encode_enum(&encoder, CBC_COMMON_OP, "ADD64I");
+    values[0] = RawSelector(&encoder, CBC_COMMON_OP, "ADD64I");
     EXPECT_EQ(CBC_INVALID_SELECTOR, Validate(cbc_encode_instruction(&encoder, CBC_INSTR_COMMONI, values, 5)));
 }
 
@@ -351,7 +354,7 @@ TEST_F(ValidationTest, MovesHaveIndependentFixedOperandForms) {
             : form.source == CBC_OPERAND_IREG ? cbc_encode_ireg(&encoder, 2)
             : form.source == CBC_OPERAND_INT_IMMEDIATE ? cbc_encode_int_immediate(&encoder, 2)
             : cbc_encode_float_immediate(&encoder, 2.0);
-        Entity values[] = {cbc_encode_enum(&encoder, form.width, "32"),
+        Entity values[] = {RawSelector(&encoder, form.width, "32"),
             form.destinationFloat ? cbc_encode_freg(&encoder, 1) : cbc_encode_ireg(&encoder, 1), source};
         EXPECT_EQ(CBC_VALID, Validate(cbc_encode_instruction(&encoder, form.kind, values, 3))) << form.kind;
         values[1] = form.destinationFloat ? cbc_encode_ireg(&encoder, 1) : cbc_encode_freg(&encoder, 1);
@@ -360,24 +363,24 @@ TEST_F(ValidationTest, MovesHaveIndependentFixedOperandForms) {
 }
 
 TEST_F(ValidationTest, FloatingUnaryBinaryAndIntegerExponentHaveDistinctShapes) {
-    Entity unary[] = {cbc_encode_enum(&encoder, CBC_FUNARY_OP, "SQRT"),
-        cbc_encode_enum(&encoder, CBC_FLOAT_WIDTH, "16"), cbc_encode_freg(&encoder, 1), cbc_encode_freg(&encoder, 2)};
+    Entity unary[] = {cbc_encode_funary_op(&encoder, CBC_FUNARY_SQRT),
+        cbc_encode_float_width(&encoder, CBC_WIDTH_16), cbc_encode_freg(&encoder, 1), cbc_encode_freg(&encoder, 2)};
     EXPECT_EQ(CBC_VALID, Validate(cbc_encode_instruction(&encoder, CBC_INSTR_FUNARY, unary, 4)));
-    unary[0] = cbc_encode_enum(&encoder, CBC_FUNARY_OP, "ADD");
+    unary[0] = RawSelector(&encoder, CBC_FUNARY_OP, "ADD");
     EXPECT_EQ(CBC_INVALID_SELECTOR, Validate(cbc_encode_instruction(&encoder, CBC_INSTR_FUNARY, unary, 4)));
-    Entity binary[] = {cbc_encode_enum(&encoder, CBC_FBIN_OP, "ADD"),
-        cbc_encode_enum(&encoder, CBC_FLOAT_WIDTH, "32"), cbc_encode_freg(&encoder, 1),
+    Entity binary[] = {cbc_encode_fbin_op(&encoder, CBC_FBIN_ADD),
+        cbc_encode_float_width(&encoder, CBC_WIDTH_32), cbc_encode_freg(&encoder, 1),
         cbc_encode_freg(&encoder, 2), cbc_encode_freg(&encoder, 3)};
     EXPECT_EQ(CBC_VALID, Validate(cbc_encode_instruction(&encoder, CBC_INSTR_FBIN, binary, 5)));
     EXPECT_EQ(CBC_INVALID_ARITY, Validate(cbc_encode_instruction(&encoder, CBC_INSTR_FBIN, binary, 4)));
-    binary[0] = cbc_encode_enum(&encoder, CBC_FBIN_OP, "NEG");
+    binary[0] = RawSelector(&encoder, CBC_FBIN_OP, "NEG");
     EXPECT_EQ(CBC_INVALID_SELECTOR, Validate(cbc_encode_instruction(&encoder, CBC_INSTR_FBIN, binary, 5)));
-    Entity powi[] = {cbc_encode_enum(&encoder, CBC_FLOAT_WIDTH, "32"), cbc_encode_freg(&encoder, 1),
+    Entity powi[] = {cbc_encode_float_width(&encoder, CBC_WIDTH_32), cbc_encode_freg(&encoder, 1),
         cbc_encode_freg(&encoder, 2), cbc_encode_ireg(&encoder, 3)};
     EXPECT_EQ(CBC_VALID, Validate(cbc_encode_instruction(&encoder, CBC_INSTR_FPOWI, powi, 4)));
-    powi[0] = cbc_encode_enum(&encoder, CBC_FLOAT_WIDTH, "16");
+    powi[0] = cbc_encode_float_width(&encoder, CBC_WIDTH_16);
     EXPECT_EQ(CBC_INVALID_COMBINATION, Validate(cbc_encode_instruction(&encoder, CBC_INSTR_FPOWI, powi, 4)));
-    powi[0] = cbc_encode_enum(&encoder, CBC_FLOAT_WIDTH, "64");
+    powi[0] = cbc_encode_float_width(&encoder, CBC_WIDTH_64);
     powi[3] = cbc_encode_freg(&encoder, 3);
     EXPECT_EQ(CBC_INVALID_OPERAND, Validate(cbc_encode_instruction(&encoder, CBC_INSTR_FPOWI, powi, 4)));
 }
@@ -388,9 +391,369 @@ TEST_F(ValidationTest, CastPairsAreVerifiedSeparatelyFromTypeMembership) {
         {"I32", "I64", false, true}, {"I32", "I64", true, false},
         {"I32", "I32", false, false}, {"U64", "U32", true, true}};
     for (auto item : cases) {
-        Entity values[] = {cbc_encode_enum(&encoder, CBC_CAST_FROM, item.from),
-            cbc_encode_enum(&encoder, CBC_CAST_TO, item.to), cbc_encode_ireg(&encoder, 1), cbc_encode_ireg(&encoder, 2)};
+        Entity values[] = {RawSelector(&encoder, CBC_CAST_FROM, item.from),
+            RawSelector(&encoder, CBC_CAST_TO, item.to), cbc_encode_ireg(&encoder, 1), cbc_encode_ireg(&encoder, 2)};
         EXPECT_EQ(item.valid ? CBC_VALID : CBC_INVALID_COMBINATION, Validate(cbc_encode_instruction(&encoder,
             item.checked ? CBC_INSTR_CHECKED_CAST_IREG_IREG : CBC_INSTR_CAST_IREG_IREG, values, 4)));
     }
+}
+
+TEST_F(ValidationTest, TypedSelectorsPreserveEverySymbolicValue) {
+    {
+        struct Case { CbcWidth value; char const* name; };
+        Case cases[] = {
+            {CBC_WIDTH_32, "32"},
+            {CBC_WIDTH_64, "64"},
+        };
+        EXPECT_EQ(2u, sizeof(cases) / sizeof(*cases));
+        for (auto item : cases) {
+            Entity encoded = cbc_encode_integer_width(&encoder, item.value);
+            EXPECT_EQ(RawSelector(&encoder, CBC_INTEGER_WIDTH, item.name), encoded) << item.name;
+            EXPECT_EQ(CBC_VALID, Validate(encoded));
+        }
+    }
+    {
+        struct Case { CbcWidth value; char const* name; };
+        Case cases[] = {
+            {CBC_WIDTH_16, "16"},
+            {CBC_WIDTH_32, "32"},
+            {CBC_WIDTH_64, "64"},
+        };
+        EXPECT_EQ(3u, sizeof(cases) / sizeof(*cases));
+        for (auto item : cases) {
+            Entity encoded = cbc_encode_float_width(&encoder, item.value);
+            EXPECT_EQ(RawSelector(&encoder, CBC_FLOAT_WIDTH, item.name), encoded) << item.name;
+            EXPECT_EQ(CBC_VALID, Validate(encoded));
+        }
+    }
+    {
+        struct Case { CbcWidth value; char const* name; };
+        Case cases[] = {
+            {CBC_WIDTH_8, "8"},
+            {CBC_WIDTH_16, "16"},
+            {CBC_WIDTH_32, "32"},
+            {CBC_WIDTH_64, "64"},
+        };
+        EXPECT_EQ(static_cast<size_t>(CBC_WIDTH_COUNT), sizeof(cases) / sizeof(*cases));
+        for (auto item : cases) {
+            Entity encoded = cbc_encode_arithmetic_width(&encoder, item.value);
+            EXPECT_EQ(RawSelector(&encoder, CBC_ARITHMETIC_WIDTH, item.name), encoded) << item.name;
+            EXPECT_EQ(CBC_VALID, Validate(encoded));
+        }
+    }
+    {
+        struct Case { CbcCastType value; char const* name; };
+        Case cases[] = {
+            {CBC_CAST_I8, "I8"},
+            {CBC_CAST_U8, "U8"},
+            {CBC_CAST_I16, "I16"},
+            {CBC_CAST_U16, "U16"},
+            {CBC_CAST_I32, "I32"},
+            {CBC_CAST_U32, "U32"},
+            {CBC_CAST_I64, "I64"},
+            {CBC_CAST_U64, "U64"},
+            {CBC_CAST_F16, "F16"},
+            {CBC_CAST_F32, "F32"},
+            {CBC_CAST_F64, "F64"},
+        };
+        EXPECT_EQ(static_cast<size_t>(CBC_CAST_TYPE_COUNT), sizeof(cases) / sizeof(*cases));
+        for (auto item : cases) {
+            Entity encoded = cbc_encode_cast_from(&encoder, item.value);
+            EXPECT_EQ(RawSelector(&encoder, CBC_CAST_FROM, item.name), encoded) << item.name;
+            EXPECT_EQ(CBC_VALID, Validate(encoded));
+        }
+    }
+    {
+        struct Case { CbcCastType value; char const* name; };
+        Case cases[] = {
+            {CBC_CAST_I8, "I8"},
+            {CBC_CAST_U8, "U8"},
+            {CBC_CAST_I16, "I16"},
+            {CBC_CAST_U16, "U16"},
+            {CBC_CAST_I32, "I32"},
+            {CBC_CAST_U32, "U32"},
+            {CBC_CAST_I64, "I64"},
+            {CBC_CAST_U64, "U64"},
+            {CBC_CAST_F16, "F16"},
+            {CBC_CAST_F32, "F32"},
+            {CBC_CAST_F64, "F64"},
+        };
+        EXPECT_EQ(static_cast<size_t>(CBC_CAST_TYPE_COUNT), sizeof(cases) / sizeof(*cases));
+        for (auto item : cases) {
+            Entity encoded = cbc_encode_cast_to(&encoder, item.value);
+            EXPECT_EQ(RawSelector(&encoder, CBC_CAST_TO, item.name), encoded) << item.name;
+            EXPECT_EQ(CBC_VALID, Validate(encoded));
+        }
+    }
+    {
+        struct Case { CbcFunaryOp value; char const* name; };
+        Case cases[] = {
+            {CBC_FUNARY_NEG, "NEG"},
+            {CBC_FUNARY_ABS, "ABS"},
+            {CBC_FUNARY_SQRT, "SQRT"},
+            {CBC_FUNARY_SIN, "SIN"},
+            {CBC_FUNARY_COS, "COS"},
+            {CBC_FUNARY_LOG, "LOG"},
+            {CBC_FUNARY_CEIL, "CEIL"},
+            {CBC_FUNARY_FLOOR, "FLOOR"},
+            {CBC_FUNARY_LOG10, "LOG10"},
+            {CBC_FUNARY_LOG2, "LOG2"},
+            {CBC_FUNARY_EXP, "EXP"},
+            {CBC_FUNARY_EXP2, "EXP2"},
+            {CBC_FUNARY_TRUNC, "TRUNC"},
+        };
+        EXPECT_EQ(static_cast<size_t>(CBC_FUNARY_COUNT), sizeof(cases) / sizeof(*cases));
+        for (auto item : cases) {
+            Entity encoded = cbc_encode_funary_op(&encoder, item.value);
+            EXPECT_EQ(RawSelector(&encoder, CBC_FUNARY_OP, item.name), encoded) << item.name;
+            EXPECT_EQ(CBC_VALID, Validate(encoded));
+        }
+    }
+    {
+        struct Case { CbcFbinOp value; char const* name; };
+        Case cases[] = {
+            {CBC_FBIN_ADD, "ADD"},
+            {CBC_FBIN_SUB, "SUB"},
+            {CBC_FBIN_MUL, "MUL"},
+            {CBC_FBIN_DIV, "DIV"},
+            {CBC_FBIN_POW, "POW"},
+        };
+        EXPECT_EQ(static_cast<size_t>(CBC_FBIN_COUNT), sizeof(cases) / sizeof(*cases));
+        for (auto item : cases) {
+            Entity encoded = cbc_encode_fbin_op(&encoder, item.value);
+            EXPECT_EQ(RawSelector(&encoder, CBC_FBIN_OP, item.name), encoded) << item.name;
+            EXPECT_EQ(CBC_VALID, Validate(encoded));
+        }
+    }
+    {
+        struct Case { CbcCommonOp value; char const* name; };
+        Case cases[] = {
+            {CBC_COMMON_ADD, "ADD"},
+            {CBC_COMMON_SUB, "SUB"},
+            {CBC_COMMON_MUL, "MUL"},
+            {CBC_COMMON_AND, "AND"},
+            {CBC_COMMON_OR, "OR"},
+            {CBC_COMMON_XOR, "XOR"},
+            {CBC_COMMON_SDIV, "SDIV"},
+            {CBC_COMMON_SREM, "SREM"},
+            {CBC_COMMON_UDIV, "UDIV"},
+            {CBC_COMMON_UREM, "UREM"},
+            {CBC_COMMON_LSR, "LSR"},
+            {CBC_COMMON_ASR, "ASR"},
+            {CBC_COMMON_LSL, "LSL"},
+            {CBC_COMMON_POW, "POW"},
+        };
+        EXPECT_EQ(static_cast<size_t>(CBC_COMMON_COUNT), sizeof(cases) / sizeof(*cases));
+        for (auto item : cases) {
+            Entity encoded = cbc_encode_common_op(&encoder, item.value);
+            EXPECT_EQ(RawSelector(&encoder, CBC_COMMON_OP, item.name), encoded) << item.name;
+            EXPECT_EQ(CBC_VALID, Validate(encoded));
+        }
+    }
+    {
+        struct Case { CbcCheckedOp value; char const* name; };
+        Case cases[] = {
+            {CBC_CHECKED_ADD, "ADD"},
+            {CBC_CHECKED_SUB, "SUB"},
+            {CBC_CHECKED_MUL, "MUL"},
+            {CBC_CHECKED_DIV, "DIV"},
+            {CBC_CHECKED_UADD, "UADD"},
+            {CBC_CHECKED_USUB, "USUB"},
+            {CBC_CHECKED_UMUL, "UMUL"},
+            {CBC_CHECKED_POW, "POW"},
+            {CBC_CHECKED_LSL, "LSL"},
+            {CBC_CHECKED_LSR, "LSR"},
+            {CBC_CHECKED_ASR, "ASR"},
+            {CBC_CHECKED_NEG, "NEG"},
+        };
+        EXPECT_EQ(static_cast<size_t>(CBC_CHECKED_COUNT), sizeof(cases) / sizeof(*cases));
+        for (auto item : cases) {
+            Entity encoded = cbc_encode_checked_op(&encoder, item.value);
+            EXPECT_EQ(RawSelector(&encoder, CBC_CHECKED_OP, item.name), encoded) << item.name;
+            EXPECT_EQ(CBC_VALID, Validate(encoded));
+        }
+    }
+    {
+        struct Case { CbcSaturatingOp value; char const* name; };
+        Case cases[] = {
+            {CBC_SATURATING_ADD, "ADD"},
+            {CBC_SATURATING_SUB, "SUB"},
+            {CBC_SATURATING_MUL, "MUL"},
+            {CBC_SATURATING_DIV, "DIV"},
+            {CBC_SATURATING_MOD, "MOD"},
+            {CBC_SATURATING_POW, "POW"},
+            {CBC_SATURATING_LSL, "LSL"},
+            {CBC_SATURATING_ASR, "ASR"},
+            {CBC_SATURATING_UADD, "UADD"},
+            {CBC_SATURATING_USUB, "USUB"},
+            {CBC_SATURATING_UMUL, "UMUL"},
+            {CBC_SATURATING_UDIV, "UDIV"},
+            {CBC_SATURATING_UMOD, "UMOD"},
+            {CBC_SATURATING_ULSL, "ULSL"},
+            {CBC_SATURATING_LSR, "LSR"},
+        };
+        EXPECT_EQ(static_cast<size_t>(CBC_SATURATING_COUNT), sizeof(cases) / sizeof(*cases));
+        for (auto item : cases) {
+            Entity encoded = cbc_encode_saturating_op(&encoder, item.value);
+            EXPECT_EQ(RawSelector(&encoder, CBC_SATURATING_OP, item.name), encoded) << item.name;
+            EXPECT_EQ(CBC_VALID, Validate(encoded));
+        }
+    }
+    {
+        struct Case { CbcBranchOp value; char const* name; };
+        Case cases[] = {
+            {CBC_BRANCH_EQ, "EQ"},
+            {CBC_BRANCH_NE, "NE"},
+            {CBC_BRANCH_GE, "GE"},
+            {CBC_BRANCH_GT, "GT"},
+            {CBC_BRANCH_LT, "LT"},
+            {CBC_BRANCH_LE, "LE"},
+            {CBC_BRANCH_UGE, "UGE"},
+            {CBC_BRANCH_UGT, "UGT"},
+            {CBC_BRANCH_ULT, "ULT"},
+            {CBC_BRANCH_ULE, "ULE"},
+            {CBC_BRANCH_TESTZ, "TESTZ"},
+            {CBC_BRANCH_TESTNZ, "TESTNZ"},
+            {CBC_BRANCH_TESTBIT, "TESTBIT"},
+            {CBC_BRANCH_TESTNBIT, "TESTNBIT"},
+            {CBC_BRANCH_REQ, "REQ"},
+            {CBC_BRANCH_RNE, "RNE"},
+            {CBC_BRANCH_FEQ, "FEQ"},
+            {CBC_BRANCH_FNE, "FNE"},
+            {CBC_BRANCH_FLT, "FLT"},
+            {CBC_BRANCH_FNLT, "FNLT"},
+            {CBC_BRANCH_FGT, "FGT"},
+            {CBC_BRANCH_FNGT, "FNGT"},
+            {CBC_BRANCH_FGE, "FGE"},
+            {CBC_BRANCH_FNGE, "FNGE"},
+            {CBC_BRANCH_FLE, "FLE"},
+            {CBC_BRANCH_FNLE, "FNLE"},
+        };
+        EXPECT_EQ(static_cast<size_t>(CBC_BRANCH_COUNT), sizeof(cases) / sizeof(*cases));
+        for (auto item : cases) {
+            Entity encoded = cbc_encode_branch_op(&encoder, item.value);
+            EXPECT_EQ(RawSelector(&encoder, CBC_BRANCH_OP, item.name), encoded) << item.name;
+            EXPECT_EQ(CBC_VALID, Validate(encoded));
+        }
+    }
+    {
+        struct Case { CbcLoadAccessKind value; char const* name; };
+        Case cases[] = {
+            {CBC_LOAD_U8, "LD_U8"},
+            {CBC_LOAD_U16, "LD_U16"},
+            {CBC_LOAD_32, "LD_32"},
+            {CBC_LOAD_LEA, "LD_LEA"},
+            {CBC_LOAD_S8, "LD_S8"},
+            {CBC_LOAD_S16, "LD_S16"},
+            {CBC_LOAD_F32, "LD_F32"},
+            {CBC_LOAD_F64, "LD_F64"},
+            {CBC_LOAD_U8TO64, "LD_U8TO64"},
+            {CBC_LOAD_F16, "LD_F16"},
+            {CBC_LOAD_U32TO64, "LD_U32TO64"},
+            {CBC_LOAD_64, "LD_64"},
+            {CBC_LOAD_S8TO64, "LD_S8TO64"},
+            {CBC_LOAD_S16TO64, "LD_S16TO64"},
+            {CBC_LOAD_S32TO64, "LD_S32TO64"},
+            {CBC_LOAD_REF, "LD_REF"},
+        };
+        EXPECT_EQ(static_cast<size_t>(CBC_LOAD_COUNT), sizeof(cases) / sizeof(*cases));
+        for (auto item : cases) {
+            Entity encoded = cbc_encode_load_access_kind(&encoder, item.value);
+            EXPECT_EQ(RawSelector(&encoder, CBC_LOAD_ACCESS_KIND, item.name), encoded) << item.name;
+            EXPECT_EQ(CBC_VALID, Validate(encoded));
+        }
+    }
+    {
+        struct Case { CbcStoreAccessKind value; char const* name; };
+        Case cases[] = {
+            {CBC_STORE_8, "ST_8"},
+            {CBC_STORE_16, "ST_16"},
+            {CBC_STORE_32, "ST_32"},
+            {CBC_STORE_64, "ST_64"},
+            {CBC_STORE_REF, "ST_REF"},
+            {CBC_STORE_SPECIAL, "SPECIAL"},
+            {CBC_STORE_F32, "ST_F32"},
+            {CBC_STORE_F64, "ST_F64"},
+            {CBC_STORE_F16, "ST_F16"},
+        };
+        EXPECT_EQ(static_cast<size_t>(CBC_STORE_COUNT), sizeof(cases) / sizeof(*cases));
+        for (auto item : cases) {
+            Entity encoded = cbc_encode_store_access_kind(&encoder, item.value);
+            EXPECT_EQ(RawSelector(&encoder, CBC_STORE_ACCESS_KIND, item.name), encoded) << item.name;
+            EXPECT_EQ(CBC_VALID, Validate(encoded));
+        }
+    }
+    {
+        struct Case { CbcReturnOp value; char const* name; };
+        Case cases[] = {
+            {CBC_RETURN_RET32, "RET32"},
+            {CBC_RETURN_RET64, "RET64"},
+            {CBC_RETURN_RET_REF, "RET_REF"},
+            {CBC_RETURN_FRET16, "FRET16"},
+            {CBC_RETURN_FRET32, "FRET32"},
+            {CBC_RETURN_FRET64, "FRET64"},
+        };
+        EXPECT_EQ(static_cast<size_t>(CBC_RETURN_COUNT), sizeof(cases) / sizeof(*cases));
+        for (auto item : cases) {
+            Entity encoded = cbc_encode_return_op(&encoder, item.value);
+            EXPECT_EQ(RawSelector(&encoder, CBC_RETURN_OP, item.name), encoded) << item.name;
+            EXPECT_EQ(CBC_VALID, Validate(encoded));
+        }
+    }
+}
+
+TEST_F(ValidationTest, SharedWidthsPreserveSymbolsAndContextualRestrictions) {
+    struct Case { CbcWidth width; char const* name; bool integer; bool floating; };
+    Case cases[] = {
+        {CBC_WIDTH_8, "8", false, false},
+        {CBC_WIDTH_16, "16", false, true},
+        {CBC_WIDTH_32, "32", true, true},
+        {CBC_WIDTH_64, "64", true, true}
+    };
+    EXPECT_EQ(static_cast<size_t>(CBC_WIDTH_COUNT), sizeof(cases) / sizeof(*cases));
+    for (auto item : cases) {
+        Entity integer = cbc_encode_integer_width(&encoder, item.width);
+        Entity floating = cbc_encode_float_width(&encoder, item.width);
+        Entity arithmetic = cbc_encode_arithmetic_width(&encoder, item.width);
+        EXPECT_EQ(RawSelector(&encoder, CBC_INTEGER_WIDTH, item.name), integer);
+        EXPECT_EQ(RawSelector(&encoder, CBC_FLOAT_WIDTH, item.name), floating);
+        EXPECT_EQ(RawSelector(&encoder, CBC_ARITHMETIC_WIDTH, item.name), arithmetic);
+        EXPECT_EQ(item.integer ? CBC_VALID : CBC_INVALID_SELECTOR, Validate(integer));
+        EXPECT_EQ(item.floating ? CBC_VALID : CBC_INVALID_SELECTOR, Validate(floating));
+        EXPECT_EQ(CBC_VALID, Validate(arithmetic));
+    }
+}
+
+TEST_F(ValidationTest, TypedSelectorsRejectOutOfRangeValues) {
+    EXPECT_DEATH(cbc_encode_integer_width(&encoder, static_cast<CbcWidth>(-1)), "invalid enum operand value");
+    EXPECT_DEATH(cbc_encode_float_width(&encoder, static_cast<CbcWidth>(-1)), "invalid enum operand value");
+    EXPECT_DEATH(cbc_encode_arithmetic_width(&encoder, static_cast<CbcWidth>(-1)), "invalid enum operand value");
+    EXPECT_DEATH(cbc_encode_integer_width(&encoder, CBC_WIDTH_COUNT), "invalid enum operand value");
+    EXPECT_DEATH(cbc_encode_integer_width(&encoder, static_cast<CbcWidth>(255)), "invalid enum operand value");
+    EXPECT_DEATH(cbc_encode_float_width(&encoder, CBC_WIDTH_COUNT), "invalid enum operand value");
+    EXPECT_DEATH(cbc_encode_float_width(&encoder, static_cast<CbcWidth>(255)), "invalid enum operand value");
+    EXPECT_DEATH(cbc_encode_arithmetic_width(&encoder, CBC_WIDTH_COUNT), "invalid enum operand value");
+    EXPECT_DEATH(cbc_encode_arithmetic_width(&encoder, static_cast<CbcWidth>(255)), "invalid enum operand value");
+    EXPECT_DEATH(cbc_encode_cast_from(&encoder, CBC_CAST_TYPE_COUNT), "invalid enum operand value");
+    EXPECT_DEATH(cbc_encode_cast_from(&encoder, static_cast<CbcCastType>(255)), "invalid enum operand value");
+    EXPECT_DEATH(cbc_encode_cast_to(&encoder, CBC_CAST_TYPE_COUNT), "invalid enum operand value");
+    EXPECT_DEATH(cbc_encode_cast_to(&encoder, static_cast<CbcCastType>(255)), "invalid enum operand value");
+    EXPECT_DEATH(cbc_encode_funary_op(&encoder, CBC_FUNARY_COUNT), "invalid enum operand value");
+    EXPECT_DEATH(cbc_encode_funary_op(&encoder, static_cast<CbcFunaryOp>(255)), "invalid enum operand value");
+    EXPECT_DEATH(cbc_encode_fbin_op(&encoder, CBC_FBIN_COUNT), "invalid enum operand value");
+    EXPECT_DEATH(cbc_encode_fbin_op(&encoder, static_cast<CbcFbinOp>(255)), "invalid enum operand value");
+    EXPECT_DEATH(cbc_encode_common_op(&encoder, CBC_COMMON_COUNT), "invalid enum operand value");
+    EXPECT_DEATH(cbc_encode_common_op(&encoder, static_cast<CbcCommonOp>(255)), "invalid enum operand value");
+    EXPECT_DEATH(cbc_encode_checked_op(&encoder, CBC_CHECKED_COUNT), "invalid enum operand value");
+    EXPECT_DEATH(cbc_encode_checked_op(&encoder, static_cast<CbcCheckedOp>(255)), "invalid enum operand value");
+    EXPECT_DEATH(cbc_encode_saturating_op(&encoder, CBC_SATURATING_COUNT), "invalid enum operand value");
+    EXPECT_DEATH(cbc_encode_saturating_op(&encoder, static_cast<CbcSaturatingOp>(255)), "invalid enum operand value");
+    EXPECT_DEATH(cbc_encode_branch_op(&encoder, CBC_BRANCH_COUNT), "invalid enum operand value");
+    EXPECT_DEATH(cbc_encode_branch_op(&encoder, static_cast<CbcBranchOp>(255)), "invalid enum operand value");
+    EXPECT_DEATH(cbc_encode_load_access_kind(&encoder, CBC_LOAD_COUNT), "invalid enum operand value");
+    EXPECT_DEATH(cbc_encode_load_access_kind(&encoder, static_cast<CbcLoadAccessKind>(255)), "invalid enum operand value");
+    EXPECT_DEATH(cbc_encode_store_access_kind(&encoder, CBC_STORE_COUNT), "invalid enum operand value");
+    EXPECT_DEATH(cbc_encode_store_access_kind(&encoder, static_cast<CbcStoreAccessKind>(255)), "invalid enum operand value");
+    EXPECT_DEATH(cbc_encode_return_op(&encoder, CBC_RETURN_COUNT), "invalid enum operand value");
+    EXPECT_DEATH(cbc_encode_return_op(&encoder, static_cast<CbcReturnOp>(255)), "invalid enum operand value");
 }

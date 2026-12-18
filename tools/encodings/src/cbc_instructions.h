@@ -170,6 +170,8 @@ enum {
     CBC_INSTR_COPY_TO_TYPE_SLOT,
     CBC_INSTR_COPY_TO_TYPE_SLOT_GENERIC,
 
+    CBC_INSTR_BIND,
+
     CBC_INSTR_COUNT
 };
 
@@ -181,7 +183,7 @@ enum {
     CBC_OPERAND_UNTYPED_SLOT,
     CBC_OPERAND_INT_IMMEDIATE,
     CBC_OPERAND_FLOAT_IMMEDIATE,
-    CBC_OPERAND_INSTRUCTION_NUMBER,
+    CBC_OPERAND_LABEL,
     CBC_OPERAND_FIELD,
     CBC_OPERAND_METHOD,
     CBC_OPERAND_SIGNATURE,
@@ -215,6 +217,181 @@ static_assert(CBC_OPERAND_COUNT < 256, "too many operand kinds");
 typedef uint8_t CbcInstruction;
 typedef uint8_t CbcOperandKind;
 
+typedef enum {
+    CBC_WIDTH_8,
+    CBC_WIDTH_16,
+    CBC_WIDTH_32,
+    CBC_WIDTH_64,
+    CBC_WIDTH_COUNT
+} CbcWidth;
+
+typedef enum {
+    CBC_CAST_I8,
+    CBC_CAST_U8,
+    CBC_CAST_I16,
+    CBC_CAST_U16,
+    CBC_CAST_I32,
+    CBC_CAST_U32,
+    CBC_CAST_I64,
+    CBC_CAST_U64,
+    CBC_CAST_F16,
+    CBC_CAST_F32,
+    CBC_CAST_F64,
+    CBC_CAST_TYPE_COUNT
+} CbcCastType;
+
+typedef enum {
+    CBC_FUNARY_NEG,
+    CBC_FUNARY_ABS,
+    CBC_FUNARY_SQRT,
+    CBC_FUNARY_SIN,
+    CBC_FUNARY_COS,
+    CBC_FUNARY_LOG,
+    CBC_FUNARY_CEIL,
+    CBC_FUNARY_FLOOR,
+    CBC_FUNARY_LOG10,
+    CBC_FUNARY_LOG2,
+    CBC_FUNARY_EXP,
+    CBC_FUNARY_EXP2,
+    CBC_FUNARY_TRUNC,
+    CBC_FUNARY_COUNT
+} CbcFunaryOp;
+
+typedef enum {
+    CBC_FBIN_ADD,
+    CBC_FBIN_SUB,
+    CBC_FBIN_MUL,
+    CBC_FBIN_DIV,
+    CBC_FBIN_POW,
+    CBC_FBIN_COUNT
+} CbcFbinOp;
+
+typedef enum {
+    CBC_COMMON_ADD,
+    CBC_COMMON_SUB,
+    CBC_COMMON_MUL,
+    CBC_COMMON_AND,
+    CBC_COMMON_OR,
+    CBC_COMMON_XOR,
+    CBC_COMMON_SDIV,
+    CBC_COMMON_SREM,
+    CBC_COMMON_UDIV,
+    CBC_COMMON_UREM,
+    CBC_COMMON_LSR,
+    CBC_COMMON_ASR,
+    CBC_COMMON_LSL,
+    CBC_COMMON_POW,
+    CBC_COMMON_COUNT
+} CbcCommonOp;
+
+typedef enum {
+    CBC_CHECKED_ADD,
+    CBC_CHECKED_SUB,
+    CBC_CHECKED_MUL,
+    CBC_CHECKED_DIV,
+    CBC_CHECKED_UADD,
+    CBC_CHECKED_USUB,
+    CBC_CHECKED_UMUL,
+    CBC_CHECKED_POW,
+    CBC_CHECKED_LSL,
+    CBC_CHECKED_LSR,
+    CBC_CHECKED_ASR,
+    CBC_CHECKED_NEG,
+    CBC_CHECKED_COUNT
+} CbcCheckedOp;
+
+typedef enum {
+    CBC_SATURATING_ADD,
+    CBC_SATURATING_SUB,
+    CBC_SATURATING_MUL,
+    CBC_SATURATING_DIV,
+    CBC_SATURATING_MOD,
+    CBC_SATURATING_POW,
+    CBC_SATURATING_LSL,
+    CBC_SATURATING_ASR,
+    CBC_SATURATING_UADD,
+    CBC_SATURATING_USUB,
+    CBC_SATURATING_UMUL,
+    CBC_SATURATING_UDIV,
+    CBC_SATURATING_UMOD,
+    CBC_SATURATING_ULSL,
+    CBC_SATURATING_LSR,
+    CBC_SATURATING_COUNT
+} CbcSaturatingOp;
+
+typedef enum {
+    CBC_BRANCH_EQ,
+    CBC_BRANCH_NE,
+    CBC_BRANCH_GE,
+    CBC_BRANCH_GT,
+    CBC_BRANCH_LT,
+    CBC_BRANCH_LE,
+    CBC_BRANCH_UGE,
+    CBC_BRANCH_UGT,
+    CBC_BRANCH_ULT,
+    CBC_BRANCH_ULE,
+    CBC_BRANCH_TESTZ,
+    CBC_BRANCH_TESTNZ,
+    CBC_BRANCH_TESTBIT,
+    CBC_BRANCH_TESTNBIT,
+    CBC_BRANCH_REQ,
+    CBC_BRANCH_RNE,
+    CBC_BRANCH_FEQ,
+    CBC_BRANCH_FNE,
+    CBC_BRANCH_FLT,
+    CBC_BRANCH_FNLT,
+    CBC_BRANCH_FGT,
+    CBC_BRANCH_FNGT,
+    CBC_BRANCH_FGE,
+    CBC_BRANCH_FNGE,
+    CBC_BRANCH_FLE,
+    CBC_BRANCH_FNLE,
+    CBC_BRANCH_COUNT
+} CbcBranchOp;
+
+typedef enum {
+    CBC_LOAD_U8,
+    CBC_LOAD_U16,
+    CBC_LOAD_32,
+    CBC_LOAD_LEA,
+    CBC_LOAD_S8,
+    CBC_LOAD_S16,
+    CBC_LOAD_F32,
+    CBC_LOAD_F64,
+    CBC_LOAD_U8TO64,
+    CBC_LOAD_F16,
+    CBC_LOAD_U32TO64,
+    CBC_LOAD_64,
+    CBC_LOAD_S8TO64,
+    CBC_LOAD_S16TO64,
+    CBC_LOAD_S32TO64,
+    CBC_LOAD_REF,
+    CBC_LOAD_COUNT
+} CbcLoadAccessKind;
+
+typedef enum {
+    CBC_STORE_8,
+    CBC_STORE_16,
+    CBC_STORE_32,
+    CBC_STORE_64,
+    CBC_STORE_REF,
+    CBC_STORE_SPECIAL,
+    CBC_STORE_F32,
+    CBC_STORE_F64,
+    CBC_STORE_F16,
+    CBC_STORE_COUNT
+} CbcStoreAccessKind;
+
+typedef enum {
+    CBC_RETURN_RET32,
+    CBC_RETURN_RET64,
+    CBC_RETURN_RET_REF,
+    CBC_RETURN_FRET16,
+    CBC_RETURN_FRET32,
+    CBC_RETURN_FRET64,
+    CBC_RETURN_COUNT
+} CbcReturnOp;
+
 #define CBC_MAX_INSTRUCTION_OPERANDS 8
 
 typedef struct {
@@ -233,9 +410,22 @@ Entity cbc_encode_ireg(CbcEncoder* encoder, uint32_t number);
 Entity cbc_encode_freg(CbcEncoder* encoder, uint32_t number);
 Entity cbc_encode_int_immediate(CbcEncoder* encoder, int64_t value);
 Entity cbc_encode_float_immediate(CbcEncoder* encoder, double value);
-Entity cbc_encode_instruction_number(CbcEncoder* encoder, uint32_t number);
+Entity cbc_encode_label(CbcEncoder* encoder, char const* name);
 Entity cbc_encode_operand_group(CbcEncoder* encoder, CbcOperandKind kind, Entity const* operands, uint32_t count);
-Entity cbc_encode_enum(CbcEncoder* encoder, CbcOperandKind kind, char const* value);
+Entity cbc_encode_integer_width(CbcEncoder* encoder, CbcWidth value);
+Entity cbc_encode_float_width(CbcEncoder* encoder, CbcWidth value);
+Entity cbc_encode_arithmetic_width(CbcEncoder* encoder, CbcWidth value);
+Entity cbc_encode_cast_from(CbcEncoder* encoder, CbcCastType value);
+Entity cbc_encode_cast_to(CbcEncoder* encoder, CbcCastType value);
+Entity cbc_encode_funary_op(CbcEncoder* encoder, CbcFunaryOp value);
+Entity cbc_encode_fbin_op(CbcEncoder* encoder, CbcFbinOp value);
+Entity cbc_encode_common_op(CbcEncoder* encoder, CbcCommonOp value);
+Entity cbc_encode_checked_op(CbcEncoder* encoder, CbcCheckedOp value);
+Entity cbc_encode_saturating_op(CbcEncoder* encoder, CbcSaturatingOp value);
+Entity cbc_encode_branch_op(CbcEncoder* encoder, CbcBranchOp value);
+Entity cbc_encode_load_access_kind(CbcEncoder* encoder, CbcLoadAccessKind value);
+Entity cbc_encode_store_access_kind(CbcEncoder* encoder, CbcStoreAccessKind value);
+Entity cbc_encode_return_op(CbcEncoder* encoder, CbcReturnOp value);
 Entity cbc_encode_instruction(CbcEncoder* encoder, CbcInstruction instruction, Entity const* operands, uint32_t count);
 char const* cbc_instruction_name(CbcInstruction instruction);
 uint32_t cbc_instruction_arity(CbcInstruction instruction);

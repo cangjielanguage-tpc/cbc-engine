@@ -17,6 +17,9 @@ protected:
     void SetUp() override { cbc_encoder_init(&encoder, &arena); }
     void TearDown() override { arena_free(&output); arena_free(&arena); }
     Entity String(char const* text) { return cbc_encode_intern_string(&encoder, text, std::strlen(text)); }
+    Entity RawSelector(CbcEncoder* target, CbcOperandKind kind, char const* text) {
+        return cbc_encode_operand(target, kind, cbc_encode_intern_string(target, text, std::strlen(text)));
+    }
     Entity Number(uint64_t value) { return cbc_encode_intern_inum(&encoder, value); }
     Entity List(std::initializer_list<Entity> values) {
         return cbc_encode_list(&encoder, values.begin(), values.size());
@@ -43,7 +46,7 @@ TEST_F(CbcPrintTest, FullFileBuilderToWholeString) {
     Entity zero = Number(0);
     Entity integer = cbc_encode_cons_typesig(&encoder, CBC_TYPE_I32, empty);
     Entity signature = cbc_encode_cons_functional_typesig(&encoder, empty, integer);
-    Entity returnOperands[] = {cbc_encode_enum(&encoder, CBC_RETURN_OP, "RET32"), cbc_encode_ireg(&encoder, 1)};
+    Entity returnOperands[] = {cbc_encode_return_op(&encoder, CBC_RETURN_RET32), cbc_encode_ireg(&encoder, 1)};
     Entity instructions = List({cbc_encode_instruction(&encoder, CBC_INSTR_RETURN_IREG, returnOperands, 2)});
     Entity segment = cbc_encode_cons_segment(&encoder, instructions);
     Entity code = cbc_encode_cons_method_code(&encoder, segment, zero, zero, zero, zero, zero, empty, empty);
@@ -93,7 +96,10 @@ TEST_F(CbcPrintTest, FullFileBuilderToWholeString) {
                   (prop.max.callee.stack.args 0)
                   (prop.native.calls 0)
                   (prop.stack.allocated.types ())
-                  (prop.variable.size.types ())))
+                  (prop.variable.size.types ())
+                  (prop.exceptions ())
+                  (prop.gc.maps ())
+                  (prop.stack.maps ())))
               (prop.flags ())
               (prop.source.full.name "demo.main")
               (prop.source.file.name "demo.cj")
@@ -390,12 +396,12 @@ TEST_F(CbcPrintTest, StreamOwnsWriteFailures) {
 }
 
 TEST_F(CbcPrintTest, InstructionSegmentMatchesWholeString) {
-    Entity move[] = {cbc_encode_enum(&encoder, CBC_INTEGER_WIDTH, "64"),
+    Entity move[] = {cbc_encode_integer_width(&encoder, CBC_WIDTH_64),
         cbc_encode_ireg(&encoder, 1), cbc_encode_int_immediate(&encoder, -42)};
-    Entity branch[] = {cbc_encode_enum(&encoder, CBC_BRANCH_OP, "EQ"),
+    Entity branch[] = {cbc_encode_branch_op(&encoder, CBC_BRANCH_EQ),
         cbc_encode_ireg(&encoder, 1), cbc_encode_int_immediate(&encoder, 0),
-        cbc_encode_instruction_number(&encoder, 3)};
-    Entity result[] = {cbc_encode_enum(&encoder, CBC_RETURN_OP, "RET64"), cbc_encode_ireg(&encoder, 1)};
+        cbc_encode_label(&encoder, "done")};
+    Entity result[] = {cbc_encode_return_op(&encoder, CBC_RETURN_RET64), cbc_encode_ireg(&encoder, 1)};
     Entity root = cbc_encode_cons_segment(&encoder, List({
         cbc_encode_instruction(&encoder, CBC_INSTR_MOVI, move, 3),
         cbc_encode_instruction(&encoder, CBC_INSTR_BCC64I, branch, 4),
@@ -407,7 +413,7 @@ TEST_F(CbcPrintTest, InstructionSegmentMatchesWholeString) {
 (segment
   (prop.instructions
     ((instr.movi (operand.integer.width 64) (operand.ireg 1) (operand.int.immediate -42))
-      (instr.bcc64i (operand.branch.op EQ) (operand.ireg 1) (operand.int.immediate 0) (operand.instruction.number 3))
+      (instr.bcc64i (operand.branch.op EQ) (operand.ireg 1) (operand.int.immediate 0) (operand.label done))
       (instr.nop)
       (instr.return.ireg (operand.return.op RET64) (operand.ireg 1))))))").substr(1);
     EXPECT_EQ(expected, Print(root, &options));
@@ -450,12 +456,12 @@ TEST_F(CbcPrintTest, InstructionOperandsDoNotValidateConstraints) {
         Print(operand(CBC_OPERAND_INT_IMMEDIATE, UINT64_C(1) << 63)));
     EXPECT_EQ("(operand.float.immediate -0)", Print(cbc_encode_float_immediate(&encoder, -0.0)));
     Entity bad[] = {cbc_encode_ireg(&encoder, 15), cbc_encode_freg(&encoder, 16),
-        operand(CBC_OPERAND_TYPED_SLOT, 65536), operand(CBC_OPERAND_INSTRUCTION_NUMBER, UINT64_C(1) << 32),
-        cbc_encode_enum(&encoder, CBC_COMMON_OP, "ADD8"),
-        cbc_encode_enum(&encoder, CBC_FUNARY_OP, "SIN8"),
+        operand(CBC_OPERAND_TYPED_SLOT, 65536), operand(CBC_OPERAND_LABEL, UINT64_C(1) << 32),
+        RawSelector(&encoder, CBC_COMMON_OP, "ADD8"),
+        RawSelector(&encoder, CBC_FUNARY_OP, "SIN8"),
         cbc_encode_operand(&encoder, CBC_OPERAND_IREG, String("one"))};
     for (Entity value : bad) EXPECT_NE(Print(value, nullptr, true), Print(value));
-    EXPECT_EQ("(operand.funary.op LOG1032)", Print(cbc_encode_enum(&encoder, CBC_FUNARY_OP, "LOG1032")));
+    EXPECT_EQ("(operand.funary.op LOG1032)", Print(RawSelector(&encoder, CBC_FUNARY_OP, "LOG1032")));
     Entity bitfields[] = {cbc_encode_int_immediate(&encoder, 32), cbc_encode_int_immediate(&encoder, 64),
         cbc_encode_int_immediate(&encoder, 1), cbc_encode_int_immediate(&encoder, 63), cbc_encode_int_immediate(&encoder, 127)};
     Entity group = cbc_encode_operand_group(&encoder, CBC_OPERAND_BITFIELD, bitfields, 5);
@@ -472,7 +478,7 @@ TEST_F(CbcPrintTest, InstructionFormattingDoesNotValidateArityOrSemantics) {
     auto instruction = [&](CbcInstruction kind, std::initializer_list<Entity> values) {
         return cbc_encode_instruction(&encoder, kind, values.begin(), values.size());
     };
-    auto selector = [&](CbcOperandKind kind, char const* name) { return cbc_encode_enum(&encoder, kind, name); };
+    auto selector = [&](CbcOperandKind kind, char const* name) { return RawSelector(&encoder, kind, name); };
     Entity integer = cbc_encode_ireg(&encoder, 1);
     Entity floating = cbc_encode_freg(&encoder, 1);
     Entity immediate = cbc_encode_int_immediate(&encoder, -1);
@@ -481,7 +487,7 @@ TEST_F(CbcPrintTest, InstructionFormattingDoesNotValidateArityOrSemantics) {
         instruction(CBC_INSTR_MOVI, {selector(CBC_INTEGER_WIDTH, "FMOV32"), integer, floating}),
         instruction(CBC_INSTR_COMMONI, {selector(CBC_COMMON_OP, "ADD32"), integer, integer, immediate}),
         instruction(CBC_INSTR_COMMON, {selector(CBC_COMMON_OP, "ADD32I"), integer, integer, integer}),
-        instruction(CBC_INSTR_BCC16, {selector(CBC_BRANCH_OP, "EQ"), floating, floating, cbc_encode_instruction_number(&encoder, 0)}),
+        instruction(CBC_INSTR_BCC16, {selector(CBC_BRANCH_OP, "EQ"), floating, floating, cbc_encode_label(&encoder, "done")}),
         instruction(CBC_INSTR_CAST_FREG_IREG, {selector(CBC_CAST_FROM, "I8_TO_F64"), floating, integer}),
         instruction(CBC_INSTR_RETURN_IREG, {selector(CBC_RETURN_OP, "FRET64"), integer}),
         instruction(CBC_INSTR_LOAD_ARRAY_IREG, {selector(CBC_LOAD_ACCESS_KIND, "LD_F32"), integer, integer, integer}),
@@ -520,6 +526,7 @@ TEST_F(CbcPrintTest, EveryInstructionPrintsThroughBuilderApis) {
             case CBC_OPERAND_OUTER_TI:
             case CBC_OPERAND_IREG: return cbc_encode_ireg(&encoder, 1);
             case CBC_OPERAND_FREG: return cbc_encode_freg(&encoder, 1);
+            case CBC_OPERAND_LABEL: return cbc_encode_label(&encoder, "done");
             case CBC_OPERAND_FLOAT_IMMEDIATE: return cbc_encode_float_immediate(&encoder, 1.5);
             case CBC_OPERAND_INT_IMMEDIATE: return cbc_encode_int_immediate(&encoder, -1);
             case CBC_OPERAND_FIELD: return cbc_encode_operand(&encoder, kind, field);
@@ -537,21 +544,21 @@ TEST_F(CbcPrintTest, EveryInstructionPrintsThroughBuilderApis) {
                     cbc_encode_int_immediate(&encoder, 1), cbc_encode_int_immediate(&encoder, 0), cbc_encode_int_immediate(&encoder, 8)};
                 return cbc_encode_operand_group(&encoder, kind, members, 5);
             }
-            case CBC_INTEGER_WIDTH:
-            case CBC_FLOAT_WIDTH:
-            case CBC_ARITHMETIC_WIDTH: return cbc_encode_enum(&encoder, kind, "32");
-            case CBC_FUNARY_OP: return cbc_encode_enum(&encoder, kind, "NEG");
-            case CBC_FBIN_OP:
-            case CBC_COMMON_OP:
-            case CBC_CHECKED_OP:
-            case CBC_SATURATING_OP: return cbc_encode_enum(&encoder, kind, "ADD");
-            case CBC_CAST_FROM: return cbc_encode_enum(&encoder, kind, "I32");
-            case CBC_CAST_TO: return cbc_encode_enum(&encoder, kind, "F64");
-            case CBC_BRANCH_OP: return cbc_encode_enum(&encoder, kind,
-                std::strstr(cbc_instruction_name(instruction), ".freg") || instruction == CBC_INSTR_BCC16 || instruction == CBC_INSTR_SCC16 ? "FEQ" : "EQ");
-            case CBC_LOAD_ACCESS_KIND: return cbc_encode_enum(&encoder, kind, cbc_instruction_schema(instruction)->operands[1] == CBC_OPERAND_FREG ? "LD_F32" : "LD_32");
-            case CBC_STORE_ACCESS_KIND: return cbc_encode_enum(&encoder, kind, cbc_instruction_schema(instruction)->operands[1] == CBC_OPERAND_FREG ? "ST_F32" : "ST_32");
-            case CBC_RETURN_OP: return cbc_encode_enum(&encoder, kind, cbc_instruction_schema(instruction)->operands[1] == CBC_OPERAND_FREG ? "FRET32" : "RET32");
+            case CBC_INTEGER_WIDTH: return cbc_encode_integer_width(&encoder, CBC_WIDTH_32);
+            case CBC_FLOAT_WIDTH: return cbc_encode_float_width(&encoder, CBC_WIDTH_32);
+            case CBC_ARITHMETIC_WIDTH: return cbc_encode_arithmetic_width(&encoder, CBC_WIDTH_32);
+            case CBC_FUNARY_OP: return cbc_encode_funary_op(&encoder, CBC_FUNARY_NEG);
+            case CBC_FBIN_OP: return cbc_encode_fbin_op(&encoder, CBC_FBIN_ADD);
+            case CBC_COMMON_OP: return cbc_encode_common_op(&encoder, CBC_COMMON_ADD);
+            case CBC_CHECKED_OP: return cbc_encode_checked_op(&encoder, CBC_CHECKED_ADD);
+            case CBC_SATURATING_OP: return cbc_encode_saturating_op(&encoder, CBC_SATURATING_ADD);
+            case CBC_CAST_FROM: return cbc_encode_cast_from(&encoder, CBC_CAST_I32);
+            case CBC_CAST_TO: return cbc_encode_cast_to(&encoder, CBC_CAST_F64);
+            case CBC_BRANCH_OP: return cbc_encode_branch_op(&encoder,
+                std::strstr(cbc_instruction_name(instruction), ".freg") || instruction == CBC_INSTR_BCC16 || instruction == CBC_INSTR_SCC16 ? CBC_BRANCH_FEQ : CBC_BRANCH_EQ);
+            case CBC_LOAD_ACCESS_KIND: return cbc_encode_load_access_kind(&encoder, cbc_instruction_schema(instruction)->operands[1] == CBC_OPERAND_FREG ? CBC_LOAD_F32 : CBC_LOAD_32);
+            case CBC_STORE_ACCESS_KIND: return cbc_encode_store_access_kind(&encoder, cbc_instruction_schema(instruction)->operands[1] == CBC_OPERAND_FREG ? CBC_STORE_F32 : CBC_STORE_32);
+            case CBC_RETURN_OP: return cbc_encode_return_op(&encoder, cbc_instruction_schema(instruction)->operands[1] == CBC_OPERAND_FREG ? CBC_RETURN_FRET32 : CBC_RETURN_RET32);
             default: return cbc_encode_operand(&encoder, kind, Number(1));
         }
     };
@@ -584,7 +591,7 @@ TEST_F(CbcPrintTest, SelectorFormattingDoesNotValidateNamesOrWidths) {
         {CBC_SATURATING_OP, "ULSL64I", true}, {CBC_FLOAT_WIDTH, "16", false}
     };
     for (auto const& item : cases) {
-        Entity root = cbc_encode_enum(&encoder, item.kind, item.text);
+        Entity root = RawSelector(&encoder, item.kind, item.text);
         EXPECT_NE(Print(root, nullptr, true), Print(root)) << item.text;
     }
     for (std::string text : {std::string("MOV32\0extra", 11), std::string("MOV32") + std::string(256, 'I')}) {
@@ -595,20 +602,20 @@ TEST_F(CbcPrintTest, SelectorFormattingDoesNotValidateNamesOrWidths) {
 }
 
 TEST_F(CbcPrintTest, CastFormattingDoesNotValidateConversionsOrBanks) {
-    Entity values[] = {cbc_encode_enum(&encoder, CBC_CAST_FROM, "I8"),
-        cbc_encode_enum(&encoder, CBC_CAST_TO, "F64"), cbc_encode_freg(&encoder, 1), cbc_encode_ireg(&encoder, 2)};
+    Entity values[] = {cbc_encode_cast_from(&encoder, CBC_CAST_I8),
+        cbc_encode_cast_to(&encoder, CBC_CAST_F64), cbc_encode_freg(&encoder, 1), cbc_encode_ireg(&encoder, 2)};
     Entity root = cbc_encode_instruction(&encoder, CBC_INSTR_CAST_FREG_IREG, values, 4);
     EXPECT_EQ("(instr.cast.freg.ireg (operand.cast.from I8) (operand.cast.to F64) (operand.freg 1) (operand.ireg 2))",
         Print(root));
 }
 
 TEST_F(CbcPrintTest, IndependentOperationsAndWidthsPrintCompactly) {
-    Entity values[] = {cbc_encode_enum(&encoder, CBC_FUNARY_OP, "SQRT"),
-        cbc_encode_enum(&encoder, CBC_FLOAT_WIDTH, "32"), cbc_encode_freg(&encoder, 1), cbc_encode_freg(&encoder, 2)};
+    Entity values[] = {cbc_encode_funary_op(&encoder, CBC_FUNARY_SQRT),
+        cbc_encode_float_width(&encoder, CBC_WIDTH_32), cbc_encode_freg(&encoder, 1), cbc_encode_freg(&encoder, 2)};
     EXPECT_EQ("(instr.funary (operand.funary.op SQRT) (operand.float.width 32) (operand.freg 1) (operand.freg 2))",
         Print(cbc_encode_instruction(&encoder, CBC_INSTR_FUNARY, values, 4)));
-    Entity binary[] = {cbc_encode_enum(&encoder, CBC_COMMON_OP, "ADD"),
-        cbc_encode_enum(&encoder, CBC_INTEGER_WIDTH, "64"), cbc_encode_ireg(&encoder, 1),
+    Entity binary[] = {cbc_encode_common_op(&encoder, CBC_COMMON_ADD),
+        cbc_encode_integer_width(&encoder, CBC_WIDTH_64), cbc_encode_ireg(&encoder, 1),
         cbc_encode_ireg(&encoder, 2), cbc_encode_int_immediate(&encoder, 3)};
     EXPECT_EQ("(instr.commoni (operand.common.op ADD) (operand.integer.width 64) (operand.ireg 1) (operand.ireg 2) (operand.int.immediate 3))",
         Print(cbc_encode_instruction(&encoder, CBC_INSTR_COMMONI, binary, 5)));
@@ -650,10 +657,10 @@ TEST_F(CbcPrintTest, BranchFormattingDoesNotValidateComparisons) {
         bool branch = kind == CBC_INSTR_BCC32I || kind == CBC_INSTR_BCC64I;
         for (char const* selector : {"EQ", "REQ", "RNE", "FEQ"}) {
             for (int immediate : {0, 1}) {
-                Entity comparison = cbc_encode_enum(&encoder, CBC_BRANCH_OP, selector);
+                Entity comparison = RawSelector(&encoder, CBC_BRANCH_OP, selector);
                 Entity value = cbc_encode_int_immediate(&encoder, immediate);
                 Entity values[] = {comparison, integer, branch ? value : integer,
-                    branch ? cbc_encode_instruction_number(&encoder, 0) : value};
+                    branch ? cbc_encode_label(&encoder, "done") : value};
                 Entity root = cbc_encode_instruction(&encoder, kind, values, 4);
                 EXPECT_NE(Print(root), Print(root, nullptr, true)) << kind << selector << immediate;
             }
@@ -662,8 +669,8 @@ TEST_F(CbcPrintTest, BranchFormattingDoesNotValidateComparisons) {
     for (CbcInstruction kind : {CBC_INSTR_BCC32_FREG, CBC_INSTR_BCC64_FREG, CBC_INSTR_SCC32_FREG, CBC_INSTR_SCC64_FREG}) {
         bool branch = kind == CBC_INSTR_BCC32_FREG || kind == CBC_INSTR_BCC64_FREG;
         for (char const* selector : {"FEQ", "EQ"}) {
-            Entity values[] = {cbc_encode_enum(&encoder, CBC_BRANCH_OP, selector), branch ? floating : integer,
-                floating, branch ? cbc_encode_instruction_number(&encoder, 0) : floating};
+            Entity values[] = {RawSelector(&encoder, CBC_BRANCH_OP, selector), branch ? floating : integer,
+                floating, branch ? cbc_encode_label(&encoder, "done") : floating};
             Entity root = cbc_encode_instruction(&encoder, kind, values, 4);
             EXPECT_NE(Print(root), Print(root, nullptr, true)) << kind;
         }
@@ -690,7 +697,7 @@ TEST_F(CbcPrintTest, OuterTypeInfoFormattingDoesNotValidateAlternatives) {
 }
 
 TEST_F(CbcPrintTest, InstructionsUseSharedDepthLimit) {
-    Entity values[] = {cbc_encode_enum(&encoder, CBC_INTEGER_WIDTH, "64"),
+    Entity values[] = {cbc_encode_integer_width(&encoder, CBC_WIDTH_64),
         cbc_encode_ireg(&encoder, 1), cbc_encode_int_immediate(&encoder, -1)};
     Entity root = cbc_encode_instruction(&encoder, CBC_INSTR_MOVI, values, 3);
     ExprPrintOptions options{};

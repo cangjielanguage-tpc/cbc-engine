@@ -17,12 +17,6 @@ typedef struct {
     CbcSelectorCategory category;
 } CbcSelector;
 
-typedef enum {
-    CBC_CAST_I8, CBC_CAST_U8, CBC_CAST_I16, CBC_CAST_U16,
-    CBC_CAST_I32, CBC_CAST_U32, CBC_CAST_I64, CBC_CAST_U64,
-    CBC_CAST_F16, CBC_CAST_F32, CBC_CAST_F64, CBC_CAST_TYPE_COUNT
-} CbcCastType;
-
 typedef struct {
     CbcCastType from;
     CbcCastType to;

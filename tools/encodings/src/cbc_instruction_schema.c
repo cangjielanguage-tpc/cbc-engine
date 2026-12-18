@@ -28,7 +28,7 @@ static CbcOperandSchema const operands[] = {
     [CBC_OPERAND_UNTYPED_SLOT]       = {.kind = CBC_OPERAND_UNTYPED_SLOT,       .payload = CBC_PAYLOAD_UNSIGNED,          .maximum = UINT16_MAX},
     [CBC_OPERAND_INT_IMMEDIATE]      = {.kind = CBC_OPERAND_INT_IMMEDIATE,      .payload = CBC_PAYLOAD_SIGNED,            .maximum = UINT64_MAX},
     [CBC_OPERAND_FLOAT_IMMEDIATE]    = {.kind = CBC_OPERAND_FLOAT_IMMEDIATE,    .payload = CBC_PAYLOAD_FLOAT},
-    [CBC_OPERAND_INSTRUCTION_NUMBER] = {.kind = CBC_OPERAND_INSTRUCTION_NUMBER, .payload = CBC_PAYLOAD_UNSIGNED,          .maximum = UINT32_MAX},
+    [CBC_OPERAND_LABEL]              = {.kind = CBC_OPERAND_LABEL,              .payload = CBC_PAYLOAD_LABEL},
     [CBC_OPERAND_FIELD]              = {.kind = CBC_OPERAND_FIELD,              .payload = CBC_PAYLOAD_RECORD,            .record_tag = CBC_ETAG_FIELD_REF},
     [CBC_OPERAND_METHOD]             = {.kind = CBC_OPERAND_METHOD,             .payload = CBC_PAYLOAD_RECORD,            .record_tag = CBC_ETAG_METHOD_REF},
     [CBC_OPERAND_SIGNATURE]          = {.kind = CBC_OPERAND_SIGNATURE,          .payload = CBC_PAYLOAD_RECORD,            .record_tag = CBC_ETAG_TYPESIG},
@@ -64,7 +64,7 @@ static void print_operand(ExprPrinter* printer, EntityList const* head, CbcOpera
     ExprPrintStyle style = EXPR_PRINT_DEFAULT;
     if (schema && schema->payload == CBC_PAYLOAD_SIGNED) {
         style = EXPR_PRINT_SIGNED;
-    } else if (schema && (schema->enumeration || schema->payload == CBC_PAYLOAD_NONE)) {
+    } else if (schema && (schema->enumeration || schema->payload == CBC_PAYLOAD_LABEL || schema->payload == CBC_PAYLOAD_NONE)) {
         style = EXPR_PRINT_SYMBOL;
     }
     expr_printer_open(printer);
