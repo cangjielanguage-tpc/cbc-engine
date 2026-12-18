@@ -46,8 +46,8 @@ def with_layout(c: type[T]) -> type[T]:
 class ExecBytecodeInfo:
     bc_size           = Field(0x0, TypeKind.U64)
     start             = Field(0x8, TypeKind.U64)
-    frame_size        = Field(0x30, TypeKind.U32)
-    static_frame_size = Field(0x34, TypeKind.U32)
+    frame_size        = Field(0x20, TypeKind.U32)
+    static_frame_size = Field(0x24, TypeKind.U32)
 
     def __init__(self, dbg: Debugger, ptr: int) -> None:
         self.ptr = ptr
@@ -90,8 +90,8 @@ class DynamicFunctionHandle:
 
 def _cursor_pos(dbg: Debugger) -> int:
     match dbg.arch:
-        case Arch.X64: return -0x40
-        case Arch.AArch64: return -0x38
+        case Arch.X64: return -0x38
+        case Arch.AArch64: return -0x30
 
 @with_layout
 class FrameLayout:

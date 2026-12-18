@@ -5,6 +5,7 @@
 #include <stddef.h> // size_t
 #include <stdlib.h> // malloc, realloc, free, abort
 #include <initializer_list>
+#include <new> // new
 #include <type_traits>
 #include <utility>
 

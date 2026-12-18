@@ -119,13 +119,36 @@ void Encode(ByteBuffer& buf, RT::IOF command)
     buf.AddW64(command.imm64);
 }
 
-void Encode(ByteBuffer& buf, Format::RImm12 ri12) { buf.AddW16(Format::RImm12::Raw(ri12)); }
-
-void Encode(ByteBuffer& buf, RT::B5xi12ri12 command)
+void Encode(ByteBuffer& buf, RT::B8xi12ri32 command)
 {
     Encode(buf, command.opc);
     Encode(buf, command.xi12);
-    Encode(buf, command.ri12);
+    Encode(buf, command.xr);
+    Encode(buf, command.imm32);
+}
+
+void Encode(ByteBuffer& buf, RT::B11xrrri64 command)
+{
+    Encode(buf, command.opc);
+    Encode(buf, command.xr);
+    Encode(buf, command.rr);
+    Encode(buf, command.imm64);
+}
+
+void Encode(ByteBuffer& buf, RT::B14xri64i32 command)
+{
+    Encode(buf, command.opc);
+    Encode(buf, command.xr);
+    Encode(buf, command.imm64);
+    Encode(buf, command.imm32);
+}
+
+void Encode(ByteBuffer& buf, RT::DirectNativeCall command)
+{
+    Encode(buf, command.opc);
+    Encode(buf, command.target);
+    buf.AddW8(command.vecRegCount);
+    buf.AddW8(command.stackArgsSize);
 }
 
 void Encode(ByteBuffer& buf, RT::VirtualCall command)

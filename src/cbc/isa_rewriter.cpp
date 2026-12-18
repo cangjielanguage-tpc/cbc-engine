@@ -19,7 +19,6 @@
 #include "interpreter/code.h"
 #include "interpreter/function_handle.h"
 #include "interpreter/interpretation_loop.h"
-#include "interpreter/literals.h"
 #include "interpreter/loggers.h"
 #include "offsets_index.h"
 #include "resolution/resolution.h"
@@ -613,8 +612,7 @@ struct IsaRewriter : public IsaParser {
     {
         UNWRAP_OPT(field, resolver.Query(Index<StaticField>(fieldId)), Fail);
         UNWRAP_OPT(location, field->location, Fail);
-        auto symbol = emit.NewAddressSym(location);
-        emit.LoadStatic(Ldk(field->fieldType.GetKind()), dst, symbol);
+        emit.LoadStatic(Ldk(field->fieldType.GetKind()), dst, location);
     }
 
     int32_t TypedSlotOffset(uint32_t typedSlot, uint32_t fieldOffset = 0)
@@ -690,8 +688,7 @@ struct IsaRewriter : public IsaParser {
     {
         UNWRAP_OPT(field, resolver.Query(Index<StaticField>(fieldId)), Fail);
         UNWRAP_OPT(location, field->location, Fail);
-        auto symbol = emit.NewAddressSym(location);
-        emit.LoadStatic(LDK::LD_LEA, dst, symbol);
+        emit.LoadStatic(LDK::LD_LEA, dst, location);
         emit.MovImm(Format::Width::W64, dstBaseRef, RTSupport::Execution::GetGlobalBasePtr().value);
     }
 
@@ -724,8 +721,7 @@ struct IsaRewriter : public IsaParser {
     {
         UNWRAP_OPT(field, resolver.Query(Index<StaticField>(fieldId)), Fail);
         UNWRAP_OPT(location, field->location, Fail);
-        auto symbol = emit.NewAddressSym(location);
-        emit.StoreStatic(Stk(field->fieldType.GetKind()), src, symbol);
+        emit.StoreStatic(Stk(field->fieldType.GetKind()), src, location);
     }
 
     void StTyped(AnyReg src, uint16_t slot, uint32_t fieldId) override
@@ -935,8 +931,7 @@ public:
             Fail();
             return;
         }
-        auto symbol = emit.NewAddressSym(field->location.value());
-        emit.LoadStatic(Ldk(field->fieldType.GetKind()), r, symbol);
+        emit.LoadStatic(Ldk(field->fieldType.GetKind()), r, field->location.value());
     }
 
     void StoreStatic(AnyReg r, uint32_t fieldId) override
@@ -951,8 +946,7 @@ public:
             Fail();
             return;
         }
-        auto symbol = emit.NewAddressSym(field->location.value());
-        emit.StoreStatic(Stk(field->fieldType.GetKind()), r, symbol);
+        emit.StoreStatic(Stk(field->fieldType.GetKind()), r, field->location.value());
     }
 
     void LoadField(IReg rb, AnyReg rd, uint32_t fieldId) override
@@ -1445,7 +1439,6 @@ public:
         auto callFlags = MakeCallAbiFlags(ref.flags, ref.abiKind);
 
         if (compiled && compiled->isForeign) {
-            auto sym     = emit.NewAddressSym(compiled->funcPtr);
             auto retPlan = stager.StageForeignStructRet(resolver, method->signature, callFlags);
             if (callFlags.isSRet && !retPlan.has_value()) {
                 Fail("Unable to plan struct returning");
@@ -1458,23 +1451,21 @@ public:
             }
             EmitLogCall("call.2n", method);
             ASSERTION(staged.stackBytes <= UINT8_MAX, "too many stack arguments in foreign call");
-            emit.DirectCall2n(sym, staged.stackBytes, staged.fregs);
+            emit.DirectCall2n(compiled->funcPtr, staged.stackBytes, staged.fregs);
             BindStatePoint();
             EmitFillSRetAreaByRegs(retPlan);
         } else if (compiled) {
             // AOT managed call
-            auto sym = emit.NewAddressSym(compiled->funcPtr);
             StageManagedCallArgs(args, callFlags, method->signature);
             EmitLogCall("call.2c", method);
-            emit.DirectCall2c(sym);
+            emit.DirectCall2c(compiled->funcPtr);
             BindStatePoint();
         } else {
             // CBC managed call
             StageManagedCallArgs(args, callFlags, method->signature);
             EmitLogCall("call.2i", method);
             auto fuh = std::get<Interpretation::DynamicFunctionHandle*>(method->data);
-            auto sym = emit.NewAddressSym(reinterpret_cast<uintptr_t>(fuh));
-            emit.DirectCall2i(sym);
+            emit.DirectCall2i(reinterpret_cast<uintptr_t>(fuh));
             BindStatePoint();
         }
         EmitReturnedTo();
@@ -2376,8 +2367,6 @@ std::optional<Interpretation::ExecBytecodeInfo> Rewrite(
         Descripted desc(out, Descriptor(session, method));
 
         desc.Print("bytecode: {} {}", Hex(res.code.bytecode), res.code.bytecodeSize);
-        desc.NewLine();
-        desc.Print("literals: {} {}", Hex(res.code.literals->_table), res.code.literals->_byteSize / 8);
         desc.NewLine();
 
         desc << res;

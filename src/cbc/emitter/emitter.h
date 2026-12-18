@@ -12,7 +12,6 @@
 #include "encoding_rt.h"
 #include "interpreter/code.h"
 #include "interpreter/interpretation_loop.h"
-#include "interpreter/literals.h"
 #include "runtimesupport/runtime.h"
 #include "utils/float16.h"
 #include "utils/heap.h"
@@ -37,17 +36,14 @@ public:
 
     Emitter() = default;
 
-    Symbol NewAddressSym(uintptr_t ptr);
     Label NewLabel();
     void Bind(Label label);
-    // TODO: add symbol kind to store arbitrary-size values.
 
     int32_t LabelPosition(Label label) const;
 
     /// Build `Code` in given `heap`.
     ///
-    /// This procedure resolves all existring fixups and
-    /// creates literal table (unused symbols or fixups will be discarded).
+    /// Resolves branch fixups and copies the bytecode into the heap.
     Interpretation::Code Build(Memory::Heap& heap);
 
     void Binary(Common op, Width width, IReg d, IReg l, IReg r);
@@ -100,8 +96,8 @@ public:
     void StoreArray(StoreAccessKind stk, Reg src, IReg base, IReg idx);
     void TypeSize(IReg dst, IReg ti);
     void TypeAlign(IReg dst, IReg ti);
-    void LoadStatic(LoadAccessKind ldk, Reg dst, Symbol offSym);
-    void StoreStatic(StoreAccessKind sdk, Reg src, Symbol offSym);
+    void LoadStatic(LoadAccessKind ldk, Reg dst, uintptr_t address);
+    void StoreStatic(StoreAccessKind sdk, Reg src, uintptr_t address);
     void LoadRec(LoadAccessKind ldk, Reg dst, IReg base, uint32_t offset);
     void StoreRec(StoreAccessKind stk, Reg src, IReg base, uint32_t offset);
     void LoadDerived(LoadAccessKind ldk, Reg dst, IReg baseRef, IReg base, uint32_t offset);
@@ -149,9 +145,9 @@ public:
     void CallClosure(bool sret);
     void CallClosureGeneric();
 
-    void DirectCall2i(Symbol fuh);
-    void DirectCall2c(Symbol target);
-    void DirectCall2n(Symbol target, uint8_t stackSlots, uint8_t vecRegCount);
+    void DirectCall2i(uintptr_t fuh);
+    void DirectCall2c(uintptr_t target);
+    void DirectCall2n(uintptr_t target, uint8_t stackArgsSize, uint8_t vecRegCount);
     void CallCFunc(IReg src, uint8_t stackSlots, uint8_t vecRegCount);
 
     void VirtualCall(uint16_t vnum, uint16_t extDefNum, bool sret);

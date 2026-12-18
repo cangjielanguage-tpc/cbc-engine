@@ -19,8 +19,6 @@ using namespace Format;
 
 constexpr IReg UNUSED_REG = IReg::IRZ;
 
-Symbol Emitter::NewAddressSym(uintptr_t ptr) { return symbols.Address(ptr); }
-
 Label Emitter::NewLabel() { return symbols.NewLabel(); }
 
 void Emitter::Bind(Label label) { symbols.Bind(label, segment.Pos()); }
@@ -43,15 +41,8 @@ Interpretation::Code Emitter::Build(Memory::Heap& heap)
     auto segment = std::exchange(this->segment, {});
     auto fixups  = std::exchange(this->fixups, {});
 
-    LiteralTableBuilder litBuilder(this->symbols);
-
-    auto relocationConverter = [&litBuilder](Symbol sym) {
-        ASSERTION(sym.kind != SymbolKind::LABEL, "Labels should be processed as part of fixup resolution");
-        return litBuilder.UseSymbol(sym);
-    };
-
     for (auto& fixup : fixups) {
-        fixup->Resolve(segment, litBuilder.symbols, relocationConverter);
+        fixup->Resolve(segment, symbols);
     }
 
     auto segmentCode = segment.Finish();
@@ -63,63 +54,20 @@ Interpretation::Code Emitter::Build(Memory::Heap& heap)
     return Interpretation::Code {
         .bytecodeSize = bytecodeSize,
         .bytecode     = bytecode,
-        .literals     = litBuilder.BuildTable(heap),
     };
 }
 
 // region fixups
 
-class LiteralFixup : public Fixup {
-public:
-    LiteralFixup(Symbol _sym) : Fixup(_sym) {}
-
-    int32_t Size() const override { return 2; }
-
-    void Resolve(Segment& segment, Symbols& symbols, Utils::Function<uint16_t(Symbol)> const& relocationConverter)
-        const override
-    {
-        ASSERT(position >= 0);
-        Segment::View buf = segment.At(static_cast<size_t>(position));
-        buf.AddW16(relocationConverter(symbol));
-    }
-};
-
-class Literal12Fixup : public Fixup {
-public:
-    Literal12Fixup(Imm4 _i4, Symbol _sym) : Fixup(_sym), i4(_i4) {}
-
-    static_assert(LiteralTableBuilder::MAX_SIZE == RT::LIT_TABLE_SIZE);
-
-    int32_t Size() const override { return 2; }
-
-    void Resolve(Segment& segment, Symbols& symbols, Utils::Function<uint16_t(Symbol)> const& relocationConverter)
-        const override
-    {
-        ASSERT(position >= 0);
-        Segment::View buf = segment.At(static_cast<size_t>(position));
-        Encode(
-            buf,
-            XImm12 {
-                .imm4  = i4,
-                .imm12 = relocationConverter(symbol),
-            }
-        );
-    }
-
-private:
-    Imm4 i4;
-};
-
 class JmpFixup : public Fixup {
 public:
-    JmpFixup(Symbol _sym) : Fixup(_sym) {}
+    explicit JmpFixup(Label target) : Fixup(target) {}
 
     int32_t Size() const override { return RT::B5i32::SIZE; }
 
-    void Resolve(Segment& segment, Symbols& symbols, Utils::Function<uint16_t(Symbol)> const& relocationConverter)
-        const override
+    void Resolve(Segment& segment, Symbols const& symbols) const override
     {
-        int32_t distance = Distance(symbols, this->symbol);
+        int32_t distance = Distance(symbols);
 
         Segment::View buf = segment.At(static_cast<size_t>(position));
         Encode(
@@ -132,14 +80,13 @@ public:
 
 class BrIfRef : public Fixup {
 public:
-    BrIfRef(Symbol sym, IReg typeInfo) : Fixup(sym), typeInfo(typeInfo) {}
+    BrIfRef(Label target, IReg typeInfo) : Fixup(target), typeInfo(typeInfo) {}
 
     int32_t Size() const override { return RT::B3xi12::SIZE; }
 
-    void Resolve(Segment& segment, Symbols& symbols, Utils::Function<uint16_t(Symbol)> const& relocationConverter)
-        const override
+    void Resolve(Segment& segment, Symbols const& symbols) const override
     {
-        int32_t distance = Distance(symbols, this->symbol);
+        int32_t distance = Distance(symbols);
         ASSERTION(MathUtils::IsNBitsSigned(distance, 12), "has only short encoding");
 
         Segment::View buf = segment.At(static_cast<size_t>(position));
@@ -153,46 +100,34 @@ private:
 
 class BccFixup : public Fixup {
 public:
-    BccFixup(Symbol _sym, CC _cc, Width _width, Reg _left, Reg _right)
-        : Fixup(_sym),
+    BccFixup(Label target, CC _cc, Width _width, Reg _left, Reg _right)
+        : Fixup(target),
           cc(_cc),
           width(_width),
           left(_left),
           right(_right)
     {}
 
-    int32_t Size() const override { return RT::B4xi12rr::SIZE; }
+    int32_t Size() const override { return RT::B7xrrri32::SIZE; }
 
-    static RT::Opcode opcode(bool isImm, Width width)
+    static RT::Opcode opcode(Width width)
     {
         switch (width) {
-            case Width::W16: return isImm ? RT::Opcode::BCC16I : RT::Opcode::BCC16L;
-            case Width::W32: return isImm ? RT::Opcode::BCC32I : RT::Opcode::BCC32L;
-            case Width::W64: return isImm ? RT::Opcode::BCC64I : RT::Opcode::BCC64L;
-            default:         FATAL("unexpected Width: %s", width.CStr()); return RT::Opcode::BCC32I;
+            case Width::W16: return RT::Opcode::BCC16;
+            case Width::W32: return RT::Opcode::BCC32;
+            case Width::W64: return RT::Opcode::BCC64;
+            default:         FATAL("unexpected Width: %s", width.CStr());
         }
     }
 
-    void Resolve(Segment& segment, Symbols& symbols, Utils::Function<uint16_t(Symbol)> const& relocationConverter)
-        const override
+    void Resolve(Segment& segment, Symbols const& symbols) const override
     {
-        int32_t distance = Distance(symbols, this->symbol);
-
-        bool isImm = MathUtils::IsNBitsSigned(distance, 12);
-        uint16_t immediate =
-            isImm ? static_cast<uint16_t>(distance & 0xfff) : relocationConverter(symbols.Value(distance));
-
         Segment::View buf = segment.At(static_cast<size_t>(position));
-        Encode(buf, RT::B4xi12rr {
-            .opc = opcode(isImm, width),
-            .xi12 = {
-                .imm4 = cc,
-                .imm12 = immediate,
-            },
-            .rr = {
-                .x = left,
-                .y = right
-            },
+        Encode(buf, RT::B7xrrri32 {
+            .opc   = opcode(width),
+            .xr    = { cc, 0 },
+            .rr    = { left, right },
+            .imm32 = { .imm = static_cast<uint32_t>(Distance(symbols)) },
         });
     }
 
@@ -205,56 +140,46 @@ private:
 
 class BccImmFixup : public Fixup {
 public:
-    BccImmFixup(Symbol _sym, CC _cc, Width _width, IReg _left, uint64_t _right)
-        : Fixup(_sym),
+    BccImmFixup(Label target, CC _cc, Width _width, IReg _left, uint64_t _right)
+        : Fixup(target),
           cc(_cc),
           width(_width),
           left(_left),
           right(_right)
     {}
 
-    int32_t Size() const override { return RT::B5xi12ri12::SIZE; }
+    int32_t Size() const override { return IsShort() ? RT::B8xi12ri32::SIZE : RT::B14xri64i32::SIZE; }
 
-    static RT::Opcode opcode(bool isImmOffset, bool isImmValue, Width width)
+    void Resolve(Segment& segment, Symbols const& symbols) const override
     {
-        if (width == Width::W32) {
-            return isImmOffset ? (isImmValue ? RT::Opcode::BCCI32I : RT::Opcode::BCCL32I)
-                               : (isImmValue ? RT::Opcode::BCCI32L : RT::Opcode::BCCL32L);
+        Segment::View buf = segment.At(static_cast<size_t>(position));
+        Imm32 offset { .imm = static_cast<uint32_t>(Distance(symbols)) };
+        if (IsShort()) {
+            Encode(
+                buf,
+                RT::B8xi12ri32 {
+                    .opc   = width == Width::W32 ? RT::Opcode::BCCI32I : RT::Opcode::BCCI64I,
+                    .xi12  = { cc, static_cast<uint16_t>(right & 0xfff) },
+                    .xr    = { 0, left },
+                    .imm32 = offset,
+                }
+            );
         } else {
-            ASSERTION(width == Width::W64, "Unexpected width: %s", width.CStr());
-            return isImmOffset ? (isImmValue ? RT::Opcode::BCCI64I : RT::Opcode::BCCL64I)
-                               : (isImmValue ? RT::Opcode::BCCI64L : RT::Opcode::BCCL64L);
+            Encode(
+                buf,
+                RT::B14xri64i32 {
+                    .opc   = width == Width::W32 ? RT::Opcode::BCCI32W : RT::Opcode::BCCI64W,
+                    .xr    = { cc, left },
+                    .imm64 = { .imm = right },
+                    .imm32 = offset,
+                }
+            );
         }
     }
 
-    void Resolve(Segment& segment, Symbols& symbols, Utils::Function<uint16_t(Symbol)> const& relocationConverter)
-        const override
-    {
-        int32_t distance = Distance(symbols, this->symbol);
-
-        bool isImmOffset = MathUtils::IsNBitsSigned(distance, 12);
-        uint16_t immOffset =
-            isImmOffset ? static_cast<uint16_t>(distance & 0xfff) : relocationConverter(symbols.Value(distance));
-
-        bool isImmValue = MathUtils::IsNBitsSigned(right, 12);
-        uint16_t immValue =
-            isImmValue ? static_cast<uint16_t>(right & 0xfff) : relocationConverter(symbols.Value(right));
-
-        Segment::View buf = segment.At(static_cast<size_t>(position));
-        Encode(buf, RT::B5xi12ri12 {
-            .opc = opcode(isImmOffset, isImmValue, width),
-            .xi12 = {
-                .imm4 = cc,
-                .imm12 = immOffset,
-            },
-            .ri12 = {
-                .r = left,
-                .imm12 = immValue
-            },
-        });
-    }
-
 private:
+    bool IsShort() const { return MathUtils::IsNBitsSigned(right, 12); }
+
     CC cc;
     Width width;
     IReg left;
@@ -307,13 +232,8 @@ void Emitter::BinaryImm(Common op, Width width, IReg d, IReg l, uint64_t imm)
         );
 
     } else {
-        Symbol immediate = symbols.Value(imm);
-
-        RT::Opcode opcode = width == Width::W32 ? RT::Opcode::BINI32L : RT::Opcode::BINI64L;
-
-        Encode(segment, opcode);
-        AddFixup(std::make_unique<Literal12Fixup>(Imm4(op), immediate));
-        Encode(segment, RR { .x = d, .y = l });
+        RT::Opcode opcode = width == Width::W32 ? RT::Opcode::BINI32W : RT::Opcode::BINI64W;
+        Encode(segment, RT::B11xrrri64 { opcode, { op, 0 }, { d, l }, { .imm = imm } });
     }
 }
 
@@ -659,18 +579,16 @@ void Emitter::Spawn(RTSupport::TypeInfo typeInfo)
 
 void Emitter::SpawnFuture() { Encode(segment, RT::B1 { .opc = RT::Opcode::SPAWN_FUTURE }); }
 
-void Emitter::LoadStatic(LoadAccessKind ldk, Reg dst, Symbol offSym)
+void Emitter::LoadStatic(LoadAccessKind ldk, Reg dst, uintptr_t address)
 {
     LoadAccessKind::Value kind = ldk;
-    Encode(segment, RT::B2xr { .opc = RT::Opcode::LOAD_ADDR, .xr = { .imm = kind, .r = dst } });
-    AddFixup(std::make_unique<LiteralFixup>(offSym));
+    Encode(segment, RT::B10xri64 { RT::Opcode::LOAD_ADDR, { kind, dst }, { .imm = address } });
 }
 
-void Emitter::StoreStatic(StoreAccessKind sdk, Reg src, Symbol offSym)
+void Emitter::StoreStatic(StoreAccessKind sdk, Reg src, uintptr_t address)
 {
     StoreAccessKind::Value kind = sdk;
-    Encode(segment, RT::B2xr { .opc = RT::Opcode::STORE_ADDR, .xr = { .imm = kind, .r = src } });
-    AddFixup(std::make_unique<LiteralFixup>(offSym));
+    Encode(segment, RT::B10xri64 { RT::Opcode::STORE_ADDR, { kind, src }, { .imm = address } });
 }
 
 void Emitter::LoadDerived(LoadAccessKind ldk, Reg dst, IReg baseRef, IReg base, uint32_t offset)
@@ -1181,13 +1099,8 @@ void Emitter::SCCImm(CC cc, Width width, IReg d, IReg l, uint64_t imm)
         );
 
     } else {
-        Symbol immediate = symbols.Value(imm);
-
-        RT::Opcode opcode = width == Width::W32 ? RT::Opcode::SCCI32L : RT::Opcode::SCCI64L;
-
-        Encode(segment, opcode);
-        AddFixup(std::make_unique<Literal12Fixup>(Imm4(cc), immediate));
-        Encode(segment, RR { .x = d, .y = l });
+        RT::Opcode opcode = width == Width::W32 ? RT::Opcode::SCCI32W : RT::Opcode::SCCI64W;
+        Encode(segment, RT::B11xrrri64 { opcode, { cc, 0 }, { d, l }, { .imm = imm } });
     }
 }
 
@@ -1234,26 +1147,20 @@ void Emitter::CallClosure(bool sret)
 
 void Emitter::CallClosureGeneric() { segment.AddW8(RT::Opcode::CALL_CLOSURE_GENERIC); }
 
-void Emitter::DirectCall2i(Symbol fuh)
+void Emitter::DirectCall2i(uintptr_t fuh)
 {
-    segment.AddW8(RT::Opcode::DIRECT_CALL_2I);
-    Imm4 i4(0);
-    AddFixup(std::make_unique<Literal12Fixup>(i4, fuh));
+    Encode(segment, RT::B9i64 { RT::Opcode::DIRECT_CALL_2I, { .imm = fuh } });
 }
 
-void Emitter::DirectCall2c(Symbol target)
+void Emitter::DirectCall2c(uintptr_t target)
 {
-    segment.AddW8(RT::Opcode::DIRECT_CALL_2C);
-    Imm4 i4(0);
-    AddFixup(std::make_unique<Literal12Fixup>(i4, target));
+    Encode(segment, RT::B9i64 { RT::Opcode::DIRECT_CALL_2C, { .imm = target } });
 }
 
-void Emitter::DirectCall2n(Symbol target, uint8_t stackArgsSize, uint8_t vecRegCount)
+void Emitter::DirectCall2n(uintptr_t target, uint8_t stackArgsSize, uint8_t vecRegCount)
 {
-    segment.AddW8(RT::Opcode::DIRECT_CALL_2N);
-    Imm4 i4(vecRegCount);
-    AddFixup(std::make_unique<Literal12Fixup>(i4, target));
-    segment.AddW8(stackArgsSize);
+    ASSERT(vecRegCount < 16);
+    Encode(segment, RT::DirectNativeCall { RT::Opcode::DIRECT_CALL_2N, { .imm = target }, vecRegCount, stackArgsSize });
 }
 
 void Emitter::CallCFunc(IReg src, uint8_t stackSlots, uint8_t vecRegCount)
