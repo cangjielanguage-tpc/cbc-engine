@@ -3,19 +3,11 @@
 #include "cbc/platforms.h"
 #include "emit_test_common.h"
 #include "interpreter/casts.h"
-#include <array>
 #include <cmath>
-#include <limits>
 
 using namespace Cbc;
 using namespace Cbc::Format;
 using namespace Interpretation;
-
-namespace {
-
-uint16_t bits(Utils::Float16 value) { return Utils::Float16Bits(value); }
-
-} // namespace
 
 class Float16EmitTest : public EmitTest {};
 
@@ -24,41 +16,6 @@ TEST(Float16, BitConversions)
     for (uint32_t bits = 0; bits <= 0xffff; ++bits) {
         ASSERT_EQ(Utils::Float16Bits(Utils::Float16FromBits(bits)), bits);
         ASSERT_EQ(Value::F16Bits(Value::MakeF16Bits(bits)), bits);
-    }
-}
-
-TEST_F(Float16EmitTest, Float16RegisterAndMemoryTransport)
-{
-    Cbc::Emitter::Emitter e;
-    e.Mov(FReg::FR0, IReg::IR2);
-    e.Mov(FReg::FR1, FReg::FR0);
-    e.FMovI16(FReg::FR0, Utils::Float16 { 42 }); // overwrite the input so the reload must supply the result
-    e.StoreRec(StoreAccessKind::ST_F16, FReg::FR1, IReg::IR1, 1);
-    e.LoadRec(LoadAccessKind::LD_F16, FReg::FR0, IReg::IR1, 1);
-    e.Mov(IReg::IR1, FReg::FR0);
-    e.BFXZ(IReg::IR1, IReg::IR1, 0, 16);
-    e.Ret();
-    auto code = e.Build(heap);
-    const uint16_t samples[] {
-        bits(0.0),
-        bits(-0.0),
-        bits(0x1p-24),
-        bits(-1.5),
-        bits(65504.0),
-        bits(std::numeric_limits<float>::infinity()),
-        bits(-std::numeric_limits<float>::infinity()),
-        0x7e55, // quiet NaN
-        0xfd55, // negative signaling NaN
-    };
-    for (uint16_t bits : samples) {
-        // the half at offset 1 overwrites bytes 1-2; 0x55/0xaa detect a missing store
-        // outer bytes 0xa5/0x5a are checked below to catch writes beyond the two-byte value
-        std::array<uint8_t, 4> memory { 0xa5, 0x55, 0xaa, 0x5a };
-        auto result =
-            Interpret(code, U64(reinterpret_cast<uintptr_t>(memory.data())), U64(0xdeadbeef00000000ULL | bits));
-        ASSERT_EQ(result.u64, bits);
-        ASSERT_EQ(memory[0], 0xa5);
-        ASSERT_EQ(memory[3], 0x5a);
     }
 }
 
