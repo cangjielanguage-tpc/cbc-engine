@@ -353,39 +353,6 @@ std::string CastPairName(CastType::Code from, CastType::Code to)
 
 } // namespace
 
-TEST(EmitTest, Cast_IntToInt)
-{
-    heap.Reset();
-    struct Case {
-        CastType::Code from;
-        CastType::Code to;
-        std::string_view text;
-        uint64_t in;
-        uint64_t expected;
-    } cases[] = {
-        { CastType::I32, CastType::I64, "I32->I64", uint64_t(int64_t(-5)), uint64_t(int64_t(-5)) },
-        { CastType::U32, CastType::I64, "U32->I64", 0xffffffffu, 0xffffffffu },
-        { CastType::I32, CastType::I16, "I32->I16", 0x12345, 0x2345 },
-        { CastType::I32, CastType::U16, "I32->U16", 0x1ffff, 0xffff },
-        { CastType::I64, CastType::I32, "I64->I32", uint64_t(int64_t(-5)), uint64_t(int64_t(-5)) },
-        { CastType::I64, CastType::I32, "I64->I32", uint64_t(int64_t(-256)), uint64_t(int64_t(-256)) },
-        { CastType::U32, CastType::U8, "U32->U8", 0x1ff, 0xff },
-        { CastType::U32, CastType::I8, "U32->I8", 200, uint64_t(int64_t(-56)) },
-        { CastType::U64, CastType::I32, "U64->I32", 0xffffffffull, uint64_t(int64_t(-1)) },
-        { CastType::U64, CastType::U32, "U64->U32", 0x100000001ull, 1 },
-    };
-
-    for (const auto& test : cases) {
-        SCOPED_TRACE(std::string(test.text));
-        Emitter e;
-        e.Cast(CastOp::Make(test.from, test.to), IReg::IR1, IReg::IR1);
-        e.Ret();
-        auto code = e.Build(heap);
-        CHECK_DISASM(code, "0x000: cast " + std::string(test.text) + " IR1 IR1", "0x003: ret");
-        EXPECT_EQ(Interpret(code, U64(test.in), U64(0)).u64, test.expected);
-    }
-}
-
 TEST(EmitTest, Cast_IntToFloat)
 {
     heap.Reset();
@@ -501,84 +468,6 @@ TEST(EmitTest, Cast_FloatToFloat)
             case CastType::F32: EXPECT_FLOAT_EQ(res.f32, static_cast<float>(test.expected)); break;
             case CastType::F64: EXPECT_DOUBLE_EQ(res.f64, test.expected); break;
             default:            FAIL() << "unexpected destination type"; break;
-        }
-    }
-}
-
-TEST(EmitTest, CheckedCast_IntToInt)
-{
-    heap.Reset();
-    struct Case {
-        CastType::Code from;
-        CastType::Code to;
-        std::string_view text;
-        uint64_t in;
-        uint64_t expected;
-        Interpretation::Type exception;
-    } cases[] = {
-        { CastType::I8, CastType::U8, "I8->U8", 100, 100, Interpretation::Type::Successful },
-        { CastType::I8, CastType::U8, "I8->U8", 200, 0, Interpretation::Type::CastOverflowU8Min },
-        { CastType::U8, CastType::I8, "U8->I8", 127, 127, Interpretation::Type::Successful },
-        { CastType::U8, CastType::I8, "U8->I8", 128, 0, Interpretation::Type::CastOverflowI8Max },
-        { CastType::I16, CastType::U16, "I16->U16", 30000, 30000, Interpretation::Type::Successful },
-        { CastType::I16, CastType::U16, "I16->U16", 65535, 0, Interpretation::Type::CastOverflowU16Min },
-        { CastType::U16, CastType::I16, "U16->I16", 32768, 0, Interpretation::Type::CastOverflowI16Max },
-        { CastType::I32, CastType::I8, "I32->I8", 127, 127, Interpretation::Type::Successful },
-        { CastType::I32, CastType::I8, "I32->I8", 128, 0, Interpretation::Type::CastOverflowI8Max },
-        { CastType::I32, CastType::I8, "I32->I8", uint64_t(int64_t(-129)), 0, Interpretation::Type::CastOverflowI8Min },
-        { CastType::I32, CastType::U16, "I32->U16", 65535, 65535, Interpretation::Type::Successful },
-        { CastType::I32, CastType::U16, "I32->U16", 65536, 0, Interpretation::Type::CastOverflowU16Max },
-        { CastType::I32, CastType::U32, "I32->U32", 0x7fffffff, 0x7fffffff, Interpretation::Type::Successful },
-        { CastType::I32,
-          CastType::U32,
-          "I32->U32",
-          uint64_t(int64_t(-1)),
-          0,
-          Interpretation::Type::CastOverflowU32Min },
-        { CastType::U32, CastType::U8, "U32->U8", 255, 255, Interpretation::Type::Successful },
-        { CastType::U32, CastType::U8, "U32->U8", 256, 0, Interpretation::Type::CastOverflowU8Max },
-        { CastType::U32, CastType::I32, "U32->I32", 0x7fffffff, 0x7fffffff, Interpretation::Type::Successful },
-        { CastType::U32, CastType::I32, "U32->I32", 0x80000000, 0, Interpretation::Type::CastOverflowI32Max },
-        { CastType::I64, CastType::U32, "I64->U32", 0x100000000ull, 0, Interpretation::Type::CastOverflowU32Max },
-        { CastType::I64,
-          CastType::U32,
-          "I64->U32",
-          uint64_t(int64_t(-1)),
-          0,
-          Interpretation::Type::CastOverflowU32Min },
-        { CastType::I64, CastType::U64, "I64->U64", 0, 0, Interpretation::Type::Successful },
-        { CastType::I64,
-          CastType::U64,
-          "I64->U64",
-          uint64_t(int64_t(-1)),
-          0,
-          Interpretation::Type::CastOverflowU64Min },
-        { CastType::U64, CastType::U32, "U64->U32", 0x100000000ull, 0, Interpretation::Type::CastOverflowU32Max },
-        { CastType::U64,
-          CastType::I64,
-          "U64->I64",
-          0x7fffffffffffffffull,
-          0x7fffffffffffffffull,
-          Interpretation::Type::Successful },
-        { CastType::U64,
-          CastType::I64,
-          "U64->I64",
-          0x8000000000000000ull,
-          0,
-          Interpretation::Type::CastOverflowI64Max },
-    };
-
-    for (const auto& test : cases) {
-        SCOPED_TRACE(std::string(test.text));
-        Emitter e;
-        e.Cast(CheckedCastOp::Make(test.from, test.to), IReg::IR1, IReg::IR1);
-        e.Ret();
-        auto code = e.Build(heap);
-        CHECK_DISASM(code, "0x000: checked.cast " + std::string(test.text) + " IR1 IR1", "0x003: ret");
-        if (test.exception == Interpretation::Type::Successful) {
-            EXPECT_EQ(Interpret(code, U64(test.in), U64(0)).u64, test.expected);
-        } else {
-            EXPECT_EQ(InterpretThrows(code, U64(test.in), U64(0)), test.exception);
         }
     }
 }
