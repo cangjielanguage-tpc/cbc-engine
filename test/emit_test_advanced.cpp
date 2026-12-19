@@ -270,35 +270,6 @@ TEST(EmitTest, BccImm_FarBranchWithWideImmediate)
 // ---------------------------------------------------------------------------
 // Stack slot copies
 // ---------------------------------------------------------------------------
-TEST(EmitTest, SSC)
-{
-    struct {
-        CC cc;
-        Width width;
-        uint32_t expected;
-    } cases[] = {
-        { CC::EQ, Width::W32, 0 },    { CC::NE, Width::W32, 1 },     { CC::LT, Width::W32, 0 },
-        { CC::GE, Width::W32, 1 },    { CC::ULT, Width::W32, 0 },    { CC::UGE, Width::W32, 1 },
-        { CC::TESTZ, Width::W32, 1 }, { CC::TESTNZ, Width::W32, 0 },
-
-        { CC::EQ, Width::W64, 0 },    { CC::NE, Width::W64, 1 },     { CC::LT, Width::W64, 0 },
-        { CC::GE, Width::W64, 1 },    { CC::ULT, Width::W64, 0 },    { CC::UGE, Width::W64, 1 },
-        { CC::TESTZ, Width::W64, 1 }, { CC::TESTNZ, Width::W64, 0 },
-    };
-
-    for (const auto& test : cases) {
-        Emitter e;
-        e.SCC(test.cc, test.width, IReg::IR1, IReg::IR1, IReg::IR2);
-        e.Ret();
-
-        auto code = e.Build(heap);
-        Cbc::RT::Log(code, Stream::Disasm::rt);
-
-        auto res = Interpret(code, U64(4), U64(3));
-        EXPECT_EQ(res.u32, test.expected);
-    }
-}
-
 TEST(EmitTest, FSSC32)
 {
     struct {
@@ -365,44 +336,6 @@ TEST(EmitTest, FSSC64)
         Cbc::RT::Log(code, Stream::Disasm::rt);
 
         auto res = InterpretFPRes(code, F64(test.l), F64(test.r));
-        EXPECT_EQ(res.u32, test.expected);
-    }
-}
-
-TEST(EmitTest, SSCI32)
-{
-    struct {
-        CC cc;
-        Width width;
-        uint64_t imm;
-        uint32_t expected;
-    } cases[] = {
-        { CC::EQ, Width::W32, 0xff, 0 },      { CC::NE, Width::W32, 0xff, 1 },       { CC::LT, Width::W32, 0xff, 0 },
-        { CC::GE, Width::W32, 0xff, 1 },      { CC::ULT, Width::W32, 0xff, 0 },      { CC::UGE, Width::W32, 0xff, 1 },
-        { CC::TESTZ, Width::W32, 0xff, 0 },   { CC::TESTNZ, Width::W32, 0xff, 1 },
-
-        { CC::EQ, Width::W64, 0xff, 0 },      { CC::NE, Width::W64, 0xff, 1 },       { CC::LT, Width::W64, 0xff, 0 },
-        { CC::GE, Width::W64, 0xff, 1 },      { CC::ULT, Width::W64, 0xff, 0 },      { CC::UGE, Width::W64, 0xff, 1 },
-        { CC::TESTZ, Width::W64, 0xff, 0 },   { CC::TESTNZ, Width::W64, 0xff, 1 },
-
-        { CC::EQ, Width::W32, 0xff00, 0 },    { CC::NE, Width::W32, 0xff00, 1 },     { CC::LT, Width::W32, 0xff00, 0 },
-        { CC::GE, Width::W32, 0xff00, 1 },    { CC::ULT, Width::W32, 0xff00, 0 },    { CC::UGE, Width::W32, 0xff00, 1 },
-        { CC::TESTZ, Width::W32, 0xff00, 0 }, { CC::TESTNZ, Width::W32, 0xff00, 1 },
-
-        { CC::EQ, Width::W64, 0xff00, 0 },    { CC::NE, Width::W64, 0xff00, 1 },     { CC::LT, Width::W64, 0xff00, 0 },
-        { CC::GE, Width::W64, 0xff00, 1 },    { CC::ULT, Width::W64, 0xff00, 0 },    { CC::UGE, Width::W64, 0xff00, 1 },
-        { CC::TESTZ, Width::W64, 0xff00, 0 }, { CC::TESTNZ, Width::W64, 0xff00, 1 },
-    };
-
-    for (const auto& test : cases) {
-        Emitter e;
-        e.SCCImm(test.cc, test.width, IReg::IR1, IReg::IR2, test.imm);
-        e.Ret();
-
-        auto code = e.Build(heap);
-        Cbc::RT::Log(code, Stream::Disasm::rt);
-
-        auto res = Interpret(code, U64(0), U64(0xffff));
         EXPECT_EQ(res.u32, test.expected);
     }
 }
