@@ -5,6 +5,7 @@
 #include "utils/misc.h"
 
 #include <cstdint>
+#include <new>
 
 namespace Decode {
 
@@ -153,7 +154,27 @@ template <> MethodReference Reader::Read(Engine::Session& session, Identifier<Me
         tvars = Image::RefIdentifier(RefId<Term>(reader.ReadULEB()), fileId);
     }
 
-    return MethodReference { nameOffset, refTypeIdx, methodSigIdx, tvars, flags, abiKind };
+    MethodAotData aotData;
+    if (flags.Is(MethodRefFlag::CJN_AOT)) {
+        auto kind = reader.ReadU8();
+        switch (kind) {
+            case MethodAotData::DIRECT:
+                new (&aotData.directCall)
+                    DirectCallAotData { Identifier<String>(Offset<String>(reader.ReadU32()), fileId) };
+                aotData.kind = MethodAotData::DIRECT;
+                break;
+            case MethodAotData::VIRTUAL:
+                new (&aotData.virtualCall) VirtualCallAotData { reader.ReadU16(), reader.ReadU16() };
+                aotData.kind = MethodAotData::VIRTUAL;
+                break;
+            case MethodAotData::INTERFACE:
+                new (&aotData.interfaceCall) InterfaceCallAotData { reader.ReadU16() };
+                aotData.kind = MethodAotData::INTERFACE;
+                break;
+            default: FATAL("Unknown method AOT data kind: %d", kind);
+        }
+    }
+    return MethodReference { nameOffset, refTypeIdx, methodSigIdx, tvars, flags, abiKind, aotData };
 }
 
 template <> FieldReference Reader::Read(Engine::Session& session, Identifier<FieldReference> id)
@@ -163,13 +184,28 @@ template <> FieldReference Reader::Read(Engine::Session& session, Identifier<Fie
         *session.FileOf(fileId), session.CbcFileOf(fileId).GetFieldRefSectionOffs() + id.GetOffset()
     );
 
-    uint8_t tag = reader.ReadU8();
+    uint8_t encodedTag = reader.ReadU8();
+    uint8_t aotKind    = encodedTag & FieldReference::CJN_AOT;
+    uint8_t tag        = encodedTag & ~FieldReference::CJN_AOT;
     switch (tag) {
         case SINGLE: {
             auto nameOffset   = Image::Identifier<String>(Offset<String>(reader.ReadU32()), fileId);
             auto refTypeIdx   = Image::RefIdentifier(RefId<Term>(reader.ReadULEB()), fileId);
             auto fieldTypeIdx = Image::RefIdentifier(RefId<Term>(reader.ReadULEB()), fileId);
-            return FieldReference(nameOffset, refTypeIdx, fieldTypeIdx);
+            FieldReference ref(nameOffset, refTypeIdx, fieldTypeIdx);
+            switch (aotKind) {
+                case FieldAotData::STATIC:
+                    new (&ref.aotData.staticField)
+                        StaticFieldAotData { Identifier<String>(Offset<String>(reader.ReadU32()), fileId) };
+                    ref.aotData.kind = FieldAotData::STATIC;
+                    break;
+                case FieldAotData::INSTANCE:
+                    new (&ref.aotData.instanceField) InstanceFieldAotData { reader.ReadU32() };
+                    ref.aotData.kind = FieldAotData::INSTANCE;
+                    break;
+                default: break;
+            }
+            return ref;
         }
         case CONST_INDEX: {
             auto idx          = reader.ReadU32();
@@ -190,7 +226,7 @@ template <> FieldReference Reader::Read(Engine::Session& session, Identifier<Fie
                 auto id    = RefId<FieldReference>(reader.ReadULEB());
                 auto ident = Image::RefIdentifier(id, fileId);
                 auto ref   = Reader::Read(session, ident);
-                subRefs[i] = ref;
+                new (&subRefs[i]) FieldReference(ref);
                 indices[i] = id;
             }
 

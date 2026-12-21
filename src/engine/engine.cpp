@@ -136,12 +136,6 @@ std::optional<CbcFile> TryReadCbcFile(Image::FileId fileId, IO::RandomAccessFile
     auto typeIndexOffset = reader.ReadU32();
     auto poolOffset      = reader.ReadU32();
 
-    auto directCallAotTableOffset    = reader.ReadU32();
-    auto virtualCallAotTableOffset   = reader.ReadU32();
-    auto interfaceCallAotTableOffset = reader.ReadU32();
-    auto staticFieldAotTableOffset   = reader.ReadU32();
-    auto instanceFieldAotTableOffset = reader.ReadU32();
-
     auto extSeqStartOffset = reader.ReadU32();
     IO::StreamFileReader extSeqReader(file, extSeqStartOffset);
     auto extSeqSize  = extSeqReader.ReadULEB();
@@ -162,20 +156,10 @@ std::optional<CbcFile> TryReadCbcFile(Image::FileId fileId, IO::RandomAccessFile
     auto coverageId  = reader.ReadULEB();
 
     IO::StreamFileReader typeIndexReader(file, typeIndexOffset);
-    IO::StreamFileReader directCallTableReader(file, directCallAotTableOffset);
-    IO::StreamFileReader virtualCallTableReader(file, virtualCallAotTableOffset);
-    IO::StreamFileReader interfaceCallTableReader(file, interfaceCallAotTableOffset);
-    IO::StreamFileReader instanceFieldTableReader(file, instanceFieldAotTableOffset);
-    IO::StreamFileReader staticFieldTableReader(file, staticFieldAotTableOffset);
 
     return Image::CbcFile {
         .typeIndex             = Decode::ReadIndex(typeIndexReader, fileId),
         .regionData            = Decode::ReadRegion(fileId, *file, regionOffset),
-        .directCallAotTable    = Decode::ReadIndex(directCallTableReader, fileId),
-        .virtualCallAotTable   = Decode::ReadIndex(virtualCallTableReader, fileId),
-        .interfaceCallAotTable = Decode::ReadIndex(interfaceCallTableReader, fileId),
-        .staticFieldAotTable   = Decode::ReadIndex(staticFieldTableReader, fileId),
-        .instanceFieldAotTable = Decode::ReadIndex(instanceFieldTableReader, fileId),
         .extensions            = OffsetSequence<Extension>(fileId, extSeqStart, extSeqStart + extSeqSize),
         .aotDeps               = aotDeps,
         .cbcDeps               = cbcDeps,
@@ -258,7 +242,7 @@ static Dependencies ReadDependencies(
             continue;
         }
 
-        IO::StreamFileReader reader(raf, *deps + POOL_OFFSET_ADJUSTMENT);
+        IO::StreamFileReader reader(raf, *deps + file.poolOffset);
 
         uint32_t size = reader.ReadULEB();
         nameBuffer.Clear();

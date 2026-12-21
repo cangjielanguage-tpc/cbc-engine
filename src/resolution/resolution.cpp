@@ -112,6 +112,7 @@ struct ResolvedMethodReference {
     Image::MethodRefFlags flags;
     Image::MethodAbiKind abiKind;
     bool isResolved;
+    Image::MethodAotData aotData;
 };
 
 /// @brief Resolved Single or ConstIndex field.
@@ -121,6 +122,7 @@ struct ResolvedSimpleFieldRef {
     Term fieldType;
     RefIdentifier<Image::FieldReference> ident;
     bool isRecord;
+    Image::FieldAotData aotData;
 
     uint32_t GetRawIndex() { return ident.GetIndex().GetValue(); }
 };
@@ -144,10 +146,13 @@ struct ResolverProxy {
         Resolver& resolver, ResolvedSimpleFieldRef& ref
     )
     {
-        auto refType     = resolver.Wrap(ref.refType);
-        auto fieldType   = resolver.Wrap(ref.fieldType);
-        auto [file, raf] = resolver.session.File(resolver.method.GetFileId());
-        auto data        = Decode::GetAotData<Image::InstanceFieldAotData>(resolver, ref.ident);
+        auto refType   = resolver.Wrap(ref.refType);
+        auto fieldType = resolver.Wrap(ref.fieldType);
+        if (ref.aotData.kind != Image::FieldAotData::INSTANCE) {
+            LOG_ERROR(log, "Missing instance field AOT data");
+            return std::nullopt;
+        }
+        auto* data = &ref.aotData.instanceField;
 
         auto refTypeFlags                     = refType.term.Flags();
         std::optional<uint32_t> offset        = std::nullopt;
@@ -165,19 +170,22 @@ struct ResolverProxy {
         }
 
         if (ti) { // for generic instance fields
-            offset = RTSupport::Execution::GetFieldOffset(*ti, data.ordinal, ref.refType.IsReference());
+            offset = RTSupport::Execution::GetFieldOffset(*ti, data->ordinal, ref.refType.IsReference());
         }
         auto name = std::get<std::string_view>(ref.nameOrIdx);
-        return InstanceField::Content { refType, fieldType, data.ordinal, offset, name };
+        return InstanceField::Content { refType, fieldType, data->ordinal, offset, name };
     }
 
     static std::optional<StaticField::Content> ResolveAotStaticField(Resolver& resolver, ResolvedSimpleFieldRef& ref)
     {
-        auto fileId      = resolver.method.GetFileId();
-        auto refType     = resolver.Wrap(ref.refType);
-        auto fieldType   = resolver.Wrap(ref.fieldType);
-        auto data        = Decode::GetAotData<Image::StaticFieldAotData>(resolver, ref.ident);
-        auto linkageName = Decode::Read(resolver, data.linkangeName);
+        auto refType   = resolver.Wrap(ref.refType);
+        auto fieldType = resolver.Wrap(ref.fieldType);
+        if (ref.aotData.kind != Image::FieldAotData::STATIC) {
+            LOG_ERROR(log, "Missing static field AOT data");
+            return std::nullopt;
+        }
+        auto* data       = &ref.aotData.staticField;
+        auto linkageName = Decode::Read(resolver, data->linkangeName);
         auto location    = resolver.session.GetEngine().Dependencies().FindSymbol(linkageName);
         if (!location) {
             LOG_FATAL(log, "not found location of static field: {}", linkageName);
@@ -505,7 +513,8 @@ struct ResolverProxy {
                                          .tvars      = tvars,
                                          .flags      = flags,
                                          .abiKind    = parsedRef.abiKind,
-                                         .isResolved = isResolved };
+                                         .isResolved = isResolved,
+                                         .aotData    = parsedRef.aotData };
     }
 
     template <typename Call> static ResolvedMethodReference ResolveReference(Resolver& resolver, Index<Call> index)
@@ -525,7 +534,7 @@ struct ResolverProxy {
         auto refType   = resolver.termManager.Resolve(resolver.session, fr.single.refType);
         auto name      = Image::Reader::Read(resolver.session, fr.single.name);
         auto fieldType = resolver.termManager.Resolve(resolver.session, fr.single.fieldType);
-        return { refType, name, fieldType, ident };
+        return { refType, name, fieldType, ident, false, fr.aotData };
     }
 
     static ResolvedSimpleFieldRef ConstIndexReference(
@@ -606,9 +615,13 @@ struct ResolverProxy {
         auto refType = resolver.Wrap(ref.refType);
 
         if (ref.flags.Is(Image::MethodRefFlag::CJN_AOT)) {
-            auto data = Decode::GetAotData<Image::InterfaceCallAotData>(resolver, ref.identifier);
-            auto sig  = ConstructSignature(resolver, ref);
-            return InterfaceCall::Content { refType, ref.name, std::move(sig), data.inum, ref.flags };
+            if (ref.aotData.kind != Image::MethodAotData::INTERFACE) {
+                LOG_ERROR(log, "Expected interface call AOT data");
+                return std::nullopt;
+            }
+            auto* data = &ref.aotData.interfaceCall;
+            auto sig   = ConstructSignature(resolver, ref);
+            return InterfaceCall::Content { refType, ref.name, std::move(sig), data->inum, ref.flags };
         } else {
             auto call = ResolveCbcCall(resolver, ref);
             if (call.has_value()) {
@@ -632,9 +645,13 @@ struct ResolverProxy {
         auto sret    = ref.flags.Is(Image::MethodRefFlag::SRET);
 
         if (ref.flags.Is(Image::MethodRefFlag::CJN_AOT)) {
-            auto data = Decode::GetAotData<Image::VirtualCallAotData>(resolver, ref.identifier);
-            auto sig  = ConstructSignature(resolver, ref);
-            return VirtualCall::Content { refType, ref.name, std::move(sig), data.methodNum, data.extDefNum, sret };
+            if (ref.aotData.kind != Image::MethodAotData::VIRTUAL) {
+                LOG_ERROR(log, "Expected virtual call AOT data");
+                return std::nullopt;
+            }
+            auto* data = &ref.aotData.virtualCall;
+            auto sig   = ConstructSignature(resolver, ref);
+            return VirtualCall::Content { refType, ref.name, std::move(sig), data->methodNum, data->extDefNum, sret };
         } else {
             return ResolveCbcCall(resolver, ref);
         }
@@ -667,10 +684,13 @@ struct ResolverProxy {
 
     static std::optional<DirectCall::Content> ResolveAotDirectCall(Resolver& resolver, ResolvedMethodReference& ref)
     {
-        auto fileId = resolver.method.GetFileId();
-        auto data   = Decode::GetAotData<Image::DirectCallAotData>(resolver, ref.identifier);
+        if (ref.aotData.kind != Image::MethodAotData::DIRECT) {
+            LOG_ERROR(log, "Expected direct call AOT data");
+            return std::nullopt;
+        }
+        auto* data = &ref.aotData.directCall;
 
-        auto linkageName = Decode::Read(resolver, data.linkangeName);
+        auto linkageName = Decode::Read(resolver, data->linkangeName);
         auto funcPtr     = resolver.session.GetEngine().Dependencies().FindSymbol(linkageName);
 
         if (!funcPtr) {

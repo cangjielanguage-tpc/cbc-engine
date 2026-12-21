@@ -352,14 +352,6 @@ using TypeIndex   = MemberIndex<TypeDefinition>;
 using FieldIndex  = MemberIndex<FieldDefinition>;
 using MethodIndex = MemberIndex<MethodDefinition>;
 
-// AotTables contain data for call invocation and field accessing of aot-compiled enityties.
-// In case of direct calls @c linkageName of the correcponding method.
-// In case of virtual calls each entry contains @c vnum and @c extDefNum of the corresponding method.
-// In case of interface calls each entry contains @c inum of the corresponding method.
-// In case of static fields each entry contains @c linkageName of the corresponding field.
-// In case of intstance fields each entry contains @c oridinal of the corresponding field.
-//
-// Resolving of aot-compiled entytity is proceed by @c refType of the entity ref, @see TemplateKind::AotType
 struct DirectCallAotData {
     Identifier<String> linkangeName;
 };
@@ -381,13 +373,41 @@ struct InstanceFieldAotData {
     uint32_t ordinal;
 };
 
-using DirectCallAotTable    = MemberIndex<DirectCallAotData>;
-using InterfaceCallAotTable = MemberIndex<InterfaceCallAotData>;
-using VirtualCallAotTable   = MemberIndex<VirtualCallAotData>;
-using InstanceFieldAotTable = MemberIndex<InstanceFieldAotData>;
-using StaticFieldAotTable   = MemberIndex<StaticFieldAotData>;
+struct MethodAotData {
+    enum Kind : uint8_t {
+        DIRECT    = 0,
+        VIRTUAL   = 1,
+        INTERFACE = 2,
+        NONE      = 0xff
+    };
 
-// -------------------------------- end of aot tables --------------------------------
+    Kind kind = NONE;
+
+    union {
+        DirectCallAotData directCall;
+        VirtualCallAotData virtualCall;
+        InterfaceCallAotData interfaceCall;
+    };
+
+    MethodAotData() : interfaceCall { 0 } {}
+};
+
+struct FieldAotData {
+    enum Kind : uint8_t {
+        NONE     = 0,
+        STATIC   = 0x40,
+        INSTANCE = 0x80
+    };
+
+    Kind kind = NONE;
+
+    union {
+        StaticFieldAotData staticField;
+        InstanceFieldAotData instanceField;
+    };
+
+    FieldAotData() : instanceField { 0 } {}
+};
 
 /// Executable Code & Runtime Metadata.
 ///
@@ -732,6 +752,7 @@ struct MethodReference {
     RefIdentifier<Term> tvars;
     MethodRefFlags flags;
     MethodAbiKind abiKind;
+    MethodAotData aotData;
 };
 
 enum FieldRefTag {
@@ -742,7 +763,10 @@ enum FieldRefTag {
 };
 
 struct FieldReference {
+    static constexpr uint8_t CJN_AOT = 0xc0;
+
     FieldRefTag tag;
+    FieldAotData aotData;
 
     union {
         struct {
@@ -882,7 +906,6 @@ public:
     uint32_t GetTermSectionOffs() const;
     uint32_t GetMethodRefSectionOffs() const;
     uint32_t GetFieldRefSectionOffs() const;
-    uint32_t GetAotDataSectionOffs() const;
 
     String GetPath() const;
 
@@ -893,21 +916,8 @@ public:
     const TypeIndex& GetTypeIndex() const;
     const std::optional<Identifier<String>> GetMainTypeName() const;
 
-    /// FIXME: tables should be assigned to corresponding regions.
-    const DirectCallAotTable& GetDirectCallAotTable() const;
-    const VirtualCallAotTable& GetVirtualCallAotTable() const;
-    const InterfaceCallAotTable& GetInterfaceCallAotTable() const;
-    const StaticFieldAotTable& GetStaticFieldAotTable() const;
-    const InstanceFieldAotTable& GetInstanceFieldAotTable() const;
-
     TypeIndex typeIndex;
     RegionData regionData;
-
-    DirectCallAotTable directCallAotTable;
-    VirtualCallAotTable virtualCallAotTable;
-    InterfaceCallAotTable interfaceCallAotTable;
-    StaticFieldAotTable staticFieldAotTable;
-    InstanceFieldAotTable instanceFieldAotTable;
 
     OffsetSequence<Extension> extensions;
 
@@ -921,10 +931,5 @@ public:
     std::string name; // TODO: remove `name` and `GetPath`, use `isMain` flag or somehow mark in Engine which file
                       // contains main.
 };
-
-// FIXME:
-//   - use this constant instead of cbcfile.Get*SectionOffs;
-//   - remove garbage from cbc file format and make this constant stable between versions.
-static constexpr size_t POOL_OFFSET_ADJUSTMENT = 57;
 
 } // namespace Image

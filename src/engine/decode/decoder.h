@@ -16,7 +16,6 @@
 ///   via file offset pools.
 /// - Binds file handles to sequence descriptors to allow lazy, on-the-fly ULEB
 ///   decoding during iteration.
-/// - Executes bucket-based hash table lookups for member indices and AOT data.
 ///
 /// TODO:
 /// Logic and API boundaries intersect significantly between `decoder.h` and `reader.h`
@@ -29,7 +28,6 @@ template <typename T> using Identifier    = Image::Identifier<T>;
 template <typename T> using RefIdentifier = Image::RefIdentifier<T>;
 using FileId                              = Image::FileId;
 
-// MemberIndex and AotData table are encoded using same format.
 // This table consists of buckets, where each entry with the same hash
 // are stored in the same bucket.
 // So, any query must find a range, where it can traverse linearly further.
@@ -189,9 +187,6 @@ struct Decoder {
     template <typename T> Bucket<T> FindBucket(Image::MemberIndex<T> const& index, std::string_view name);
 
     template <typename T> std::optional<Identifier<T>> Find(Image::MemberIndex<T> const& index, std::string_view name);
-
-    template <typename T> T GetAotData(RefIdentifier<Image::MethodReference> index);
-    template <typename T> T GetAotData(RefIdentifier<Image::FieldReference> index);
 
     template <typename T> RefSequence<T> Resolve(Image::RefSequence<T> seq)
     {
