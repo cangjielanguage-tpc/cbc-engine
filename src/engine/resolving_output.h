@@ -47,7 +47,7 @@ public:
     ResolvingOutput& operator<<(Engine::GlobalTerm term);
     ResolvingOutput& operator<<(Engine::LocalTerm term);
     ResolvingOutput& operator<<(Image::FileId fileId);
-    ResolvingOutput& operator<<(Detailed<Image::RefIdentifier<Engine::Term>> id);
+    ResolvingOutput& operator<<(Detailed<Image::RefIdentifier<Image::TypeReference*>> id);
     ResolvingOutput& operator<<(Engine::MethodTable const& mt);
     ResolvingOutput& operator<<(Engine::FieldLayout const& mt);
     ResolvingOutput& operator<<(Image::FieldDefinition const& fd);

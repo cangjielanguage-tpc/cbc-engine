@@ -123,8 +123,8 @@ template <> MethodReference Reader::Read(Engine::Session& session, Identifier<Me
 
     auto nameOffset   = Identifier<String>(Offset<String>(reader.ReadU32()), fileId);
     auto parsedFlags  = reader.ReadU8();
-    auto refTypeIdx   = Image::RefIdentifier(RefId<Term>(reader.ReadULEB()), fileId);
-    auto methodSigIdx = Image::RefIdentifier(RefId<Term>(reader.ReadULEB()), fileId);
+    auto refTypeIdx   = Image::RefIdentifier(RefId<Image::TypeReference*>(reader.ReadULEB()), fileId);
+    auto methodSigIdx = Image::RefIdentifier(RefId<Image::TypeReference*>(reader.ReadULEB()), fileId);
 
     MethodRefFlags flags;
     if (parsedFlags & 0x1)
@@ -150,11 +150,11 @@ template <> MethodReference Reader::Read(Engine::Session& session, Identifier<Me
         }
     }();
 
-    static constexpr auto NIL_ID = RefId<Term>((uint16_t)Engine::TermKind::NIL);
+    static constexpr auto NIL_ID = RefId<Image::TypeReference*>((uint16_t)Engine::TermKind::NIL);
 
-    RefIdentifier<Term> tvars(NIL_ID, fileId);
+    RefIdentifier<Image::TypeReference*> tvars(NIL_ID, fileId);
     if (flags.Is(MethodRefFlag::HAS_FTVARS)) {
-        tvars = Image::RefIdentifier(RefId<Term>(reader.ReadULEB()), fileId);
+        tvars = Image::RefIdentifier(RefId<Image::TypeReference*>(reader.ReadULEB()), fileId);
     }
 
     MethodAotData aotData;
@@ -272,8 +272,8 @@ template <> FieldReference Reader::Read(Engine::Session& session, Identifier<Fie
     switch (tag) {
         case SINGLE: {
             auto nameOffset   = Image::Identifier<String>(Offset<String>(reader.ReadU32()), fileId);
-            auto refTypeIdx   = Image::RefIdentifier(RefId<Term>(reader.ReadULEB()), fileId);
-            auto fieldTypeIdx = Image::RefIdentifier(RefId<Term>(reader.ReadULEB()), fileId);
+            auto refTypeIdx   = Image::RefIdentifier(RefId<Image::TypeReference*>(reader.ReadULEB()), fileId);
+            auto fieldTypeIdx = Image::RefIdentifier(RefId<Image::TypeReference*>(reader.ReadULEB()), fileId);
             FieldReference ref(nameOffset, refTypeIdx, fieldTypeIdx);
             switch (aotKind) {
                 case FieldAotData::STATIC:
@@ -291,8 +291,8 @@ template <> FieldReference Reader::Read(Engine::Session& session, Identifier<Fie
         }
         case CONST_INDEX: {
             auto idx          = reader.ReadU32();
-            auto refTypeIdx   = Image::RefIdentifier(RefId<Term>(reader.ReadULEB()), fileId);
-            auto fieldTypeIdx = Image::RefIdentifier(RefId<Term>(reader.ReadULEB()), fileId);
+            auto refTypeIdx   = Image::RefIdentifier(RefId<Image::TypeReference*>(reader.ReadULEB()), fileId);
+            auto fieldTypeIdx = Image::RefIdentifier(RefId<Image::TypeReference*>(reader.ReadULEB()), fileId);
             return FieldReference(idx, refTypeIdx, fieldTypeIdx);
         }
         case MULTI: {
@@ -315,7 +315,7 @@ template <> FieldReference Reader::Read(Engine::Session& session, Identifier<Fie
             return FieldReference(length, subRefs, indices);
         }
         case NONE: {
-            auto sig = Image::RefIdentifier(RefId<Term>(reader.ReadULEB()), fileId);
+            auto sig = Image::RefIdentifier(RefId<Image::TypeReference*>(reader.ReadULEB()), fileId);
             return FieldReference(sig);
         }
         default: FATAL("Unknown field reference tag: %d", tag);
@@ -455,7 +455,7 @@ template <> TypeDefinition Reader::Read(Engine::Session& session, Image::FileId 
     auto name        = Image::Identifier(Offset<String>(reader.ReadU32()), fileId);
     auto regionId    = reader.ReadU8();
     auto parsedFlags = reader.ReadU16();
-    auto superType   = Image::RefIdentifier(RefId<Term>(reader.ReadULEB()), fileId);
+    auto superType   = Image::RefIdentifier(RefId<Image::TypeReference*>(reader.ReadULEB()), fileId);
 
     auto methodIndex = Decode::ReadIndex(reader, fileId);
     auto dynMethods  = Reader::ReadOffsSeq<MethodDefinition>(reader, fileId);
@@ -504,10 +504,10 @@ template <> TypeDefinition Reader::Read(Engine::Session& session, Image::FileId 
 
     for (auto tag = reader.ReadU8(); tag != 0; tag = reader.ReadU8()) {
         switch (tag) {
-            case 0x1: def.interfaces = Reader::ReadRefSeq<Term>(reader, fileId); break;
+            case 0x1: def.interfaces = Reader::ReadRefSeq<Image::TypeReference*>(reader, fileId); break;
             case 0x5: def.arity = reader.ReadULEB(); break; // TODO: check range
             case 0x6:
-                def.unionFields = Reader::ReadRefSeq<Term>(reader, fileId);
+                def.unionFields = Reader::ReadRefSeq<Image::TypeReference*>(reader, fileId);
                 def.enumKind    = EnumKind::UNION;
                 break;
             case 0x7: def.enumKind = EnumKind::OPTION0; break;
@@ -537,7 +537,7 @@ template <> FieldDefinition Reader::Read(Engine::Session& session, Image::FileId
     auto tag = reader.ReadU8();
     ASSERTION(tag == 0, "Const value is not supported yet");
 
-    auto fieldType = Image::RefIdentifier(RefId<Term>(fieldTypeIdx), fileId);
+    auto fieldType = Image::RefIdentifier(RefId<Image::TypeReference*>(fieldTypeIdx), fileId);
 
     auto test = [parsedFlags](uint32_t bits) { return (parsedFlags & bits) != 0; };
 
@@ -577,7 +577,7 @@ MethodDefinition Reader::Read(Engine::Session& session, Image::FileId fileId, Of
     auto nameOffset     = Offset<String>(reader.ReadU32());
     auto typeNameOffset = Offset<String>(reader.ReadU32());
     auto regionId       = reader.ReadU8();
-    auto signature      = Image::RefIdentifier(RefId<Term>(reader.ReadULEB()), fileId);
+    auto signature      = Image::RefIdentifier(RefId<Image::TypeReference*>(reader.ReadULEB()), fileId);
     auto parsedFlags    = reader.ReadU16();
 
     auto test = [parsedFlags](uint32_t bits) { return (parsedFlags & bits) == bits; };
@@ -663,7 +663,7 @@ template <> Extension Reader::Read(Engine::Session& session, Image::FileId fileI
 {
     IO::StreamFileReader reader(*session.FileOf(fileId), session.CbcFileOf(fileId).GetTypeDefSectionOffs() + offset);
 
-    auto extendedType = Image::RefIdentifier(RefId<Term>(reader.ReadULEB()), fileId);
+    auto extendedType = Image::RefIdentifier(RefId<Image::TypeReference*>(reader.ReadULEB()), fileId);
 
     auto dynMethods  = Reader::ReadOffsSeq<MethodDefinition>(reader, fileId);
 
@@ -676,9 +676,9 @@ template <> Extension Reader::Read(Engine::Session& session, Image::FileId fileI
 
     for (auto tag = reader.ReadU8(); tag != 0; tag = reader.ReadU8()) {
         switch (tag) {
-            case 0x1: def.interfaces = Reader::ReadRefSeq<Term>(reader, fileId); break;
+            case 0x1: def.interfaces = Reader::ReadRefSeq<Image::TypeReference*>(reader, fileId); break;
             case 0x5: def.arity = reader.ReadULEB(); break; // TODO: check range
-            case 0xa: def.genericConstraints = Reader::ReadRefSeq<Term>(reader, fileId); break;
+            case 0xa: def.genericConstraints = Reader::ReadRefSeq<Image::TypeReference*>(reader, fileId); break;
             default: FATAL("unexpected tag: %d", tag);
         }
     }
@@ -708,7 +708,7 @@ Image::RegionData Reader::ReadRegion(Image::FileId fileId, IO::RandomAccessFile&
 
     OffsetPool<MethodReference> methods(fileId, methodIndexOffs, methodIndexSize);
     OffsetPool<FieldReference> fields(fileId, fieldIndexOffs, fieldIndexSize);
-    OffsetPool<Term, Engine::FIRST_NON_PRIMITIVE> terms(fileId, termIndexOffs, termIndexSize);
+    OffsetPool<Image::TypeReference*, Engine::FIRST_NON_PRIMITIVE> terms(fileId, termIndexOffs, termIndexSize);
 
     return RegionData(methods, fields, terms);
 }

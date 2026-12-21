@@ -56,7 +56,7 @@ struct Term;
 namespace Image {
 
 // Alias for convinience, since term references are used in model quite often.
-using Term = Engine::Term;
+struct TypeReference;
 
 struct FileId {
     static constexpr auto BIT_SIZE = 24;
@@ -553,12 +553,12 @@ public:
         FieldIndex fields;
         OffsetSequence<MethodDefinition> virtualMethods;
         OffsetSequence<FieldDefinition> instanceFields;
-        RefIdentifier<Term> superOrEnumType;
+        RefIdentifier<Image::TypeReference*> superOrEnumType;
         TypeFlags flags;
         uint8_t arity;
         EnumKind enumKind;
-        RefSequence<Term> interfaces {};
-        RefSequence<Term> unionFields {};
+        RefSequence<Image::TypeReference*> interfaces {};
+        RefSequence<Image::TypeReference*> unionFields {};
     };
 
     Identifier<TypeDefinition> const GetIdentifier() { return content.identifier; }
@@ -573,25 +573,25 @@ public:
 
     OffsetSequence<FieldDefinition> const GetInstanceFields() const { return content.instanceFields; }
 
-    RefIdentifier<Term> const GetSuperType() const
+    RefIdentifier<Image::TypeReference*> const GetSuperType() const
     {
         if (content.enumKind != EnumKind::NOT_ENUM) {
-            return RefIdentifier(RefId<Term>(0), Image::FileId(0)); // NIL TERM
+            return RefIdentifier(RefId<Image::TypeReference*>(0), Image::FileId(0)); // NIL TERM
         }
         return content.superOrEnumType;
     }
 
-    RefIdentifier<Term> const GetEnumType() const
+    RefIdentifier<Image::TypeReference*> const GetEnumType() const
     {
         if (content.enumKind == EnumKind::NOT_ENUM) {
-            return RefIdentifier(RefId<Term>(0), Image::FileId(0)); // NIL TERM
+            return RefIdentifier(RefId<Image::TypeReference*>(0), Image::FileId(0)); // NIL TERM
         }
         return content.superOrEnumType;
     }
 
     TypeFlags const GetFlags() const { return content.flags; }
 
-    RefSequence<Term> GetInterfaces() const { return content.interfaces; }
+    RefSequence<Image::TypeReference*> GetInterfaces() const { return content.interfaces; }
 
     Content const* operator->() const { return &content; }
 
@@ -613,7 +613,7 @@ public:
     struct Content {
         Identifier<FieldDefinition> identifier;
         Offset<String> nameOffset;
-        RefIdentifier<Term> fieldType;
+        RefIdentifier<Image::TypeReference*> fieldType;
         FieldFlags flags;
     };
 
@@ -622,7 +622,7 @@ public:
         return ::Image::Identifier(content.nameOffset, content.identifier.GetFileId());
     }
 
-    inline RefIdentifier<Term> FieldType() const { return content.fieldType; }
+    inline RefIdentifier<Image::TypeReference*> FieldType() const { return content.fieldType; }
 
     inline Identifier<FieldDefinition> Identifier() { return content.identifier; }
 
@@ -635,7 +635,7 @@ public:
 
 /// Represents a declared method, function, or constructor parsed from .cbc.
 ///
-/// Holds the method signature (`RefIdentifier<Term>`), parameter arity, modifier flags,
+/// Holds the method signature (`RefIdentifier<Image::TypeReference*>`), parameter arity, modifier flags,
 /// and an optional link to executable bytecode (`Identifier<Code>`).
 /// Also stores optional debugging and linkage metadata, such as source file paths
 /// and ABI linkage names for AOT functions.
@@ -643,7 +643,7 @@ class MethodDefinition {
 public:
     struct Content {
         Identifier<MethodDefinition> identifier;
-        RefIdentifier<Term> signature;
+        RefIdentifier<Image::TypeReference*> signature;
         Offset<String> typeNameOffset;
         Offset<String> nameOffset;
         MethodFlags flags;
@@ -663,7 +663,7 @@ public:
         return Identifier(content.typeNameOffset, content.identifier.GetFileId());
     }
 
-    inline RefIdentifier<Term> Signature() const { return content.signature; }
+    inline RefIdentifier<Image::TypeReference*> Signature() const { return content.signature; }
 
     inline std::optional<Identifier<Code>> MethodCode() const { return content.code; }
 
@@ -697,24 +697,24 @@ public:
     struct Content {
         Identifier<Extension> identifier;
         OffsetSequence<MethodDefinition> virtualMethods;
-        RefIdentifier<Term> extendedType;
+        RefIdentifier<Image::TypeReference*> extendedType;
         uint8_t arity;
-        RefSequence<Term> interfaces {};
-        RefSequence<Term> genericConstraints {};
+        RefSequence<Image::TypeReference*> interfaces {};
+        RefSequence<Image::TypeReference*> genericConstraints {};
     };
 
     Identifier<Extension> const GetIdentifier() { return content.identifier; }
 
     OffsetSequence<MethodDefinition> const GetVirtualMethods() const { return content.virtualMethods; }
 
-    RefIdentifier<Term> const GetExtendedType() const
+    RefIdentifier<Image::TypeReference*> const GetExtendedType() const
     {
         return content.extendedType;
     }
 
-    RefSequence<Term> GetInterfaces() const { return content.interfaces; }
+    RefSequence<Image::TypeReference*> GetInterfaces() const { return content.interfaces; }
 
-    RefSequence<Term> GetGenericConstraints() const { return content.genericConstraints; }
+    RefSequence<Image::TypeReference*> GetGenericConstraints() const { return content.genericConstraints; }
 
     Content const* operator->() const { return &content; }
 
@@ -747,9 +747,9 @@ public:
 
 struct MethodReference {
     Identifier<String> name;
-    RefIdentifier<Term> refType;
-    RefIdentifier<Term> methodSig;
-    RefIdentifier<Term> tvars;
+    RefIdentifier<Image::TypeReference*> refType;
+    RefIdentifier<Image::TypeReference*> methodSig;
+    RefIdentifier<Image::TypeReference*> tvars;
     MethodRefFlags flags;
     MethodAbiKind abiKind;
     MethodAotData aotData;
@@ -834,14 +834,14 @@ struct FieldReference {
     union {
         struct {
             Image::Identifier<String> name;
-            Image::RefIdentifier<Term> refType;
-            Image::RefIdentifier<Term> fieldType;
+            Image::RefIdentifier<Image::TypeReference*> refType;
+            Image::RefIdentifier<Image::TypeReference*> fieldType;
         } single;
 
         struct {
             uint32_t idx;
-            Image::RefIdentifier<Term> refType;
-            Image::RefIdentifier<Term> fieldType;
+            Image::RefIdentifier<Image::TypeReference*> refType;
+            Image::RefIdentifier<Image::TypeReference*> fieldType;
         } constIndex;
 
         struct {
@@ -851,18 +851,18 @@ struct FieldReference {
         } multi;
 
         struct {
-            Image::RefIdentifier<Term> sig;
+            Image::RefIdentifier<Image::TypeReference*> sig;
         } none;
     };
 
     FieldReference(
-        Image::Identifier<String> name, Image::RefIdentifier<Term> refType, Image::RefIdentifier<Term> fieldType
+        Image::Identifier<String> name, Image::RefIdentifier<Image::TypeReference*> refType, Image::RefIdentifier<Image::TypeReference*> fieldType
     )
         : tag(SINGLE),
           single({ name, refType, fieldType })
     {}
 
-    FieldReference(uint32_t idx, Image::RefIdentifier<Term> refType, Image::RefIdentifier<Term> fieldType)
+    FieldReference(uint32_t idx, Image::RefIdentifier<Image::TypeReference*> refType, Image::RefIdentifier<Image::TypeReference*> fieldType)
         : tag(CONST_INDEX),
           constIndex({ idx, refType, fieldType })
     {}
@@ -872,7 +872,7 @@ struct FieldReference {
           multi({ length, subRefs, indices })
     {}
 
-    FieldReference(Image::RefIdentifier<Term> sig) : tag(NONE), none({ sig }) {}
+    FieldReference(Image::RefIdentifier<Image::TypeReference*> sig) : tag(NONE), none({ sig }) {}
 
     const char* KindAsString()
     {
@@ -930,7 +930,7 @@ struct RegionData {
     RegionData(
         OffsetPool<MethodReference> methods,
         OffsetPool<FieldReference> fields,
-        OffsetPool<Term, FIRST_NON_PRIMITIVE_TERM_ID> terms
+        OffsetPool<Image::TypeReference*, FIRST_NON_PRIMITIVE_TERM_ID> terms
     )
         : methods(methods),
           fields(fields),
@@ -939,11 +939,9 @@ struct RegionData {
 
     OffsetPool<MethodReference> methods;
     OffsetPool<FieldReference> fields;
-    OffsetPool<Term, FIRST_NON_PRIMITIVE_TERM_ID> terms;
+    OffsetPool<Image::TypeReference*, FIRST_NON_PRIMITIVE_TERM_ID> terms;
 
     template <typename T> ErasedOffsetPool ErasedPool() const;
-
-    template <> ErasedOffsetPool ErasedPool<Term>() const { return terms.Erased(); }
 
     template <> ErasedOffsetPool ErasedPool<TypeReference*>() const { return terms.Erased(); }
 

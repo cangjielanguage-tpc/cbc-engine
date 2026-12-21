@@ -935,7 +935,7 @@ Type Resolver::Wrap(Term term) { return Type(term, this); }
 std::optional<Type> Resolver::Query(Index<Type> id)
 {
     // terms are being cached on different level
-    auto ident = RefIdentifier<Term>(id, method.GetFileId());
+    auto ident = RefIdentifier<Image::TypeReference*>(id, method.GetFileId());
     auto term  = termManager.Resolve(session, ident);
     if (term.GetKind() == TermKind::UNDEFINED) {
         return std::nullopt;

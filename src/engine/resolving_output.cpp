@@ -32,7 +32,7 @@ ResolvingOutput& ResolvingOutput::operator<<(Engine::Term term)
     return *this;
 }
 
-ResolvingOutput& ResolvingOutput::operator<<(Detailed<Image::RefIdentifier<Engine::Term>> term)
+ResolvingOutput& ResolvingOutput::operator<<(Detailed<Image::RefIdentifier<Image::TypeReference*>> term)
 {
     return *this << Engine::TermManager::Resolve(session, term.value);
 }

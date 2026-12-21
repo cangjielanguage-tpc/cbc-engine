@@ -246,7 +246,7 @@ using ArrayTermId = _SpecializedTermId<Identifier<Image::String>, TermKind::CANG
 using VArrayTermId = _NumberedTermId<uint32_t, TermKind::VARRAY>;
 using AotTermId   = _NumberedTermId<uint32_t, TermKind::AOT_TYPE>;
 using TypeTermId  = _SpecializedTermId<Identifier<Image::TypeDefinition>, TermKind::TYPE>;
-using UndefTermId = _SpecializedTermId<RefIdentifier<Term>, TermKind::UNDEFINED>;
+using UndefTermId = _SpecializedTermId<RefIdentifier<Image::TypeReference*>, TermKind::UNDEFINED>;
 
 using OptionId        = _SpecializedTermId<Identifier<Image::TypeDefinition>, TermKind::OPTION>;
 using UnionEnumId     = _SpecializedTermId<Identifier<Image::TypeDefinition>, TermKind::UNION_ENUM>;
@@ -305,7 +305,7 @@ public:
     /// Perform term resolution.
     /// In case of resolution errors, UNDEFINED term will be returned.
     // TODO: pass abstract cache inside.
-    static Term Resolve(Session& session, RefIdentifier<Term> ident);
+    static Term Resolve(Session& session, RefIdentifier<Image::TypeReference*> ident);
 
     /// Globalize given term.
     /// The function performs in-place modification of `Term` structure.

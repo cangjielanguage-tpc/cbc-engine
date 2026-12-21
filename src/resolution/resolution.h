@@ -178,7 +178,7 @@ struct MethodIndexTraits {
 };
 
 template <> struct IndexTraits<Type> {
-    using ref = Image::RefId<Engine::Term>;
+    using ref = Image::RefId<Image::TypeReference*>;
 };
 
 template <> struct IndexTraits<DirectCall> : MethodIndexTraits {};

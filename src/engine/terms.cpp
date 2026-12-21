@@ -204,7 +204,7 @@ Term Term::Definition(Session& session, Identifier<Image::TypeDefinition> type)
     return LocalTerm(data);
 }
 
-static Term Undefined(Session& session, RefIdentifier<Term> termId)
+static Term Undefined(Session& session, RefIdentifier<Image::TypeReference*> termId)
 {
     // TODO: assertions for length
     auto* data = AllocateTerm(session.Allocator());
@@ -516,7 +516,7 @@ GlobalTerm TermManager::Globalize(Term& term)
     return term.AsGlobal();
 }
 
-static int OptionFlags(RefIdentifier<Term> underlyingRef, Session& session, Substitution& sub)
+static int OptionFlags(RefIdentifier<Image::TypeReference*> underlyingRef, Session& session, Substitution& sub)
 {
     auto underlying = TermManager::Resolve(session, underlyingRef);
 
@@ -678,7 +678,7 @@ struct TermResolver {
         failReason = std::nullopt;
     }
 
-    Term NewUndefined(Image::RefId<Term> refId, FailReasonKind failKind, std::string_view reason)
+    Term NewUndefined(Image::RefId<Image::TypeReference*> refId, FailReasonKind failKind, std::string_view reason)
     {
         if (!failReason) {
             failReason = { failKind, reason };
@@ -686,7 +686,7 @@ struct TermResolver {
         return Undefined(session, Image::RefIdentifier(refId, fileId));
     }
 
-    bool ReadSubTerms(TermData* data, bool* isGenericLoc, int length, Image::TypeReference const& ref, Image::RefId<Term> refId)
+    bool ReadSubTerms(TermData* data, bool* isGenericLoc, int length, Image::TypeReference const& ref, Image::RefId<Image::TypeReference*> refId)
     {
         using namespace Image;
         bool isGeneric = false;
@@ -708,7 +708,7 @@ struct TermResolver {
         Image::String name,
         int expectedLength,
         bool isReference,
-        Image::RefId<Term> refId,
+        Image::RefId<Image::TypeReference*> refId,
         bool wasAot
     )
     {
@@ -747,7 +747,7 @@ struct TermResolver {
     }
 
     Term ResolveEnumTerm(
-        Image::TypeReference const& ref, Image::String name, int expectedLength, Image::RefId<Term> refId, Image::TypeReferenceTag tag
+        Image::TypeReference const& ref, Image::String name, int expectedLength, Image::RefId<Image::TypeReference*> refId, Image::TypeReferenceTag tag
     )
     {
         using namespace Image;
@@ -819,7 +819,7 @@ struct TermResolver {
         Image::TypeReference const& ref,
         int length,
         bool isReference,
-        Image::RefId<Term> refId
+        Image::RefId<Image::TypeReference*> refId
     )
     {
         auto name = Decode::Read(session, ref.name);
@@ -847,7 +847,7 @@ struct TermResolver {
         return Term(LocalTerm(data));
     }
 
-    Term NewTerm(Image::TypeReference const& ref, Image::RefId<Term> refId, TermId id, uint16_t length, TermFlags flags, std::string_view debugName)
+    Term NewTerm(Image::TypeReference const& ref, Image::RefId<Image::TypeReference*> refId, TermId id, uint16_t length, TermFlags flags, std::string_view debugName)
     {
         auto* data = AllocateTerm(heap, length);
 
@@ -860,17 +860,13 @@ struct TermResolver {
         return Term(LocalTerm(data));
     }
 
-    Term Resolve(Image::RefId<Term> refId)
+    Term Resolve(RefIdentifier<Image::TypeReference*> ident)
     {
-        using namespace Image;
-
-        // FIXME: remove Term refids/ids and use TypeReference*
-        TypeReference* ref = Decode::Read(session, RefIdentifier<TypeReference*>(RefId<TypeReference*>(refId.GetValue()), fileId));
-
-        return Resolve(*ref, refId);
+        auto* ref = Decode::Read(session, ident);
+        return Resolve(*ref, ident.GetIndex());
     }
 
-    Term Resolve(Image::TypeReference const& ref, Image::RefId<Term> refId)
+    Term Resolve(Image::TypeReference const& ref, Image::RefId<Image::TypeReference*> refId)
     {
         using namespace Image;
 
@@ -986,7 +982,7 @@ Utils::StringPool::String TermManager::GetNameOfAotType(AotTermId type)
     return internTable.GetStringById(type.GetNum());
 }
 
-Term TermManager::Resolve(Session& session, RefIdentifier<Term> ident)
+Term TermManager::Resolve(Session& session, RefIdentifier<Image::TypeReference*> ident)
 {
     auto& manager = TermManager::Of(session);
 
@@ -998,7 +994,7 @@ Term TermManager::Resolve(Session& session, RefIdentifier<Term> ident)
     };
 
     // TODO: cache
-    auto result = resolver.Resolve(ident.GetIndex());
+    auto result = resolver.Resolve(ident);
 
     if (resolver.failReason) {
         FailReason reason = *resolver.failReason;
