@@ -1,44 +1,63 @@
 #include "cfunc_wrappers.h"
 
-#include <mutex>
+#include <functional>
+#include <unordered_map>
+#include <utility>
 
 namespace Engine {
 namespace {
 
-struct CFuncWrapperRegistry {
-    std::mutex lock;
-    CFuncWrappers wrappers;
+using CFuncWrapperKey = std::pair<std::string_view, std::string_view>;
+
+struct CFuncWrapperKeyHash {
+    size_t operator()(const CFuncWrapperKey& key) const noexcept
+    {
+        std::hash<std::string_view> hash;
+        auto typeHash = hash(key.first);
+        return typeHash ^ (hash(key.second) + 0x9e3779b9U + (typeHash << 6) + (typeHash >> 2));
+    }
 };
 
-CFuncWrapperRegistry& GetRegistry()
+using CFuncWrappers = std::unordered_map<CFuncWrapperKey, CbcCFuncWrapperAddress, CFuncWrapperKeyHash>;
+
+CFuncWrappers& GetCFuncWrappers()
 {
-    // Library constructors can register before the engine instance exists.
-    static CFuncWrapperRegistry registry;
-    return registry;
+    // Statically linked wrapper constructors may be invoked before globals are initialized.
+    // So, registry is static variable and must be accessed using GetCFuncWrappers.
+    static CFuncWrappers wrappers;
+    return wrappers;
 }
 
 } // namespace
 
-bool RegisterCFuncWrappers(CFuncWrappers&& wrappers)
+CbcStatus RegisterCFuncWrappers(CbcCFuncWrapper const* wrappers, size_t count)
 {
-    auto& registry = GetRegistry();
-    std::lock_guard guard(registry.lock);
-    for (const auto& [name, address] : wrappers) {
-        auto it = registry.wrappers.find(name);
-        if (it != registry.wrappers.end() && it->second != address) {
-            return false;
+    if (wrappers == nullptr && count != 0) {
+        return CBC_INVALID_ARGUMENT;
+    }
+
+    auto& registry = GetCFuncWrappers();
+    for (size_t i = 0; i < count; i++) {
+        const auto& wrapper = wrappers[i];
+        if (wrapper.typeName == nullptr || wrapper.typeName[0] == '\0' || wrapper.funcName == nullptr ||
+            wrapper.funcName[0] == '\0' || wrapper.address == nullptr) {
+            return CBC_INVALID_ARGUMENT;
+        }
+
+        auto [it, inserted] = registry.try_emplace({ wrapper.typeName, wrapper.funcName }, wrapper.address);
+        if (!inserted && it->second != wrapper.address) {
+            return CBC_AMBIGUOUS_RESOLUTION_ERROR;
         }
     }
-    registry.wrappers.merge(wrappers);
-    return true;
+
+    return CBC_OK;
 }
 
-CFuncWrapperAddress FindCFuncWrapper(std::string_view typeName, std::string_view funcName)
+CbcCFuncWrapperAddress FindCFuncWrapper(std::string_view typeName, std::string_view funcName)
 {
-    auto& registry = GetRegistry();
-    std::lock_guard guard(registry.lock);
-    auto it = registry.wrappers.find({ std::string(typeName), std::string(funcName) });
-    return it != registry.wrappers.end() ? it->second : nullptr;
+    const auto& wrappers = GetCFuncWrappers();
+    auto it              = wrappers.find({ typeName, funcName });
+    return it != wrappers.end() ? it->second : nullptr;
 }
 
 } // namespace Engine

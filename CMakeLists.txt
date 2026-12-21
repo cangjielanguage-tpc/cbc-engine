@@ -311,7 +311,7 @@ function(configure_cbc_core target enable_isa_formatting)
   endif()
 
   target_include_directories(${target} PUBLIC "${PROJECT_SOURCE_DIR}/src")
-  target_include_directories(${target} PRIVATE "${PLATFORM_DIR}")
+  target_include_directories(${target} PRIVATE "${PLATFORM_DIR}" "${PROJECT_SOURCE_DIR}/include")
   target_compile_definitions(${target} PUBLIC
     CBC_ENGINE_LOG_LEVEL=${cbc_log_level_number}
     $<$<BOOL:${enable_isa_formatting}>:CBC_ENGINE_ENABLE_ISA_FORMATTING=1>)

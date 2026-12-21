@@ -179,7 +179,9 @@ typedef struct CbcCFuncWrapper {
 
 /// Register native wrappers by CBC type and method name, as in engine_query_function.
 /// May be called from a library constructor before engine_load completes.
-/// Names are copied. The wrapper code must remain loaded for the lifetime of the engine.
+/// Registration must not run concurrently with other registrations or wrapper lookup.
+/// Names are borrowed and must remain valid and unchanged for the lifetime of the engine.
+/// The wrapper code must remain loaded for the same lifetime.
 /// A conflicting address for an already registered name is rejected.
 CBC_EXPORT CbcStatus engine_register_cfunc_wrappers(CbcCFuncWrapper const* wrappers, size_t count);
 
