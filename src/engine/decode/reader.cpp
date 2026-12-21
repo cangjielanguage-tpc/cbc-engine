@@ -1,7 +1,10 @@
 #include "reader.h"
+#include "engine/decode/decoder.h"
+#include "engine/image/cbc_file.h"
 #include "engine/image/flags.h"
 #include "engine/image/io/stream_file_reader.h"
 #include "engine/terms.h"
+#include "utils/assertion.h"
 #include "utils/misc.h"
 
 #include <cstdint>
@@ -177,6 +180,85 @@ template <> MethodReference Reader::Read(Engine::Session& session, Identifier<Me
     return MethodReference { nameOffset, refTypeIdx, methodSigIdx, tvars, flags, abiKind, aotData };
 }
 
+template <> TypeReference* Reader::Read(Engine::Session& session, Identifier<TypeReference*> id)
+{
+    auto& allocator = session.Allocator();
+    auto fileId = id.GetFileId();
+    IO::StreamFileReader reader(
+        *session.FileOf(fileId), session.CbcFileOf(fileId).GetTermSectionOffs() + id.GetOffset()
+    );
+
+    auto subtypes = [&session, &reader, &allocator, fileId](uint32_t arity) {
+        TypeReference** references = (TypeReference**) allocator.Allocate(sizeof(TypeReference*) * arity, sizeof(TypeReference*));
+        for (uint32_t i = 0; i < arity; i++) {
+            auto idx = reader.ReadULEB();
+            auto subtype = RefIdentifier<TypeReference*>(RefId<TypeReference*>(idx), fileId);
+            references[i] = Reader::Read(session, subtype);
+        }
+        return references;
+    };
+
+    auto newTypeRef = [&allocator](TypeReference&& ref) {
+        return allocator.New<TypeReference>(std::move(ref));
+    };
+
+    // Assume everything is already well-founded, verification will be performed separately (if needed).
+    TypeReferenceTag encodedTag = (TypeReferenceTag) reader.ReadU8();
+    switch (encodedTag) {
+        case REC:
+        case REF:
+        case AOT_REC:
+        case AOT_REF: {
+            auto nameOffs = Offset<String>(reader.ReadULEB());
+            auto name     = Identifier<String>(nameOffs, fileId);
+            return newTypeRef({ .tag = encodedTag, .arity = 0, .subtypes = nullptr, .name = name });
+        }
+        case GENERIC_REFERENCE:
+        case GENERIC_RECORD:
+        case GENERIC_AOT_REC:
+        case UNION_ENUM:
+        case PRIMITIVE_ENUM:
+        case OPTION:
+        case GENERIC_AOT_REF: {
+            auto nameOffs = Offset<String>(reader.ReadULEB());
+            auto name     = Identifier<String>(nameOffs, fileId);
+            auto arity    = reader.ReadU8();
+            return newTypeRef({ .tag = encodedTag, .arity = arity, .subtypes = subtypes(arity), .name = name });
+        }
+        case FUNCTIONAL: {
+            uint32_t arity = reader.ReadU8() + 1;
+            return newTypeRef(TypeReference { .tag = encodedTag, .arity = arity, .subtypes = subtypes(arity), .raw = 0 });
+        }
+        case PACKED_TUPLE_HACK:
+        case TUPLE: {
+            auto arity = reader.ReadULEB();
+            return newTypeRef(TypeReference { .tag = encodedTag, .arity = arity, .subtypes = subtypes(arity), .raw = 0 });
+        }
+        case VARRAY: {
+            auto length = reader.ReadULEB();
+            return newTypeRef(TypeReference { .tag = encodedTag, .arity = 1, .subtypes = subtypes(1), .vArrayLength = length });
+        }
+        case FUNC_TYPE_VAR:
+        case CLASS_TYPE_VAR: {
+            auto tv = reader.ReadU8();
+            return newTypeRef(TypeReference { .tag = encodedTag, .arity = 0, .subtypes = nullptr, .typeVarIdx = tv });
+        }
+        case NULLABLE:
+        case BOX:
+        case FST:
+        case CANGJIE_ARRAY:
+        case C_POINTER: {
+            return newTypeRef(TypeReference { .tag = encodedTag, .arity = 1, .subtypes = subtypes(1), .raw = 0 });
+        }
+        case NIL: case VOID: case UNIT: case NOTHING: case BOOLEAN: case I8: case U8:
+        case I16: case U16: case I32: case U32: case UCHAR32: case I64: case U64:
+        case IADDR: case UADDR: case BSTRING: case F16: case F32: case F64:
+        case VARARGLABEL: ASSERTION(false, "must be handled separately by identifier id");
+
+        default: FATAL("Verification error. Found type ref tag %d", encodedTag);
+    }
+}
+
 template <> FieldReference Reader::Read(Engine::Session& session, Identifier<FieldReference> id)
 {
     auto fileId = id.GetFileId();
@@ -248,6 +330,41 @@ inline static Reference ParseReference(Engine::Session& session, RefIdentifier<R
 
 MethodReference Reader::Read(Engine::Session& session, RefIdentifier<MethodReference> identifier)
 {
+    return ParseReference(session, identifier);
+}
+
+#define BUILTIN(t) { .tag = t, .arity = 0, .subtypes = nullptr, .raw = 0 }
+
+static TypeReference builtins[] = {
+    BUILTIN(NIL),
+    BUILTIN(VOID),
+    BUILTIN(UNIT),
+    BUILTIN(NOTHING),
+    BUILTIN(BOOLEAN),
+    BUILTIN(I8),
+    BUILTIN(U8),
+    BUILTIN(I16),
+    BUILTIN(U16),
+    BUILTIN(I32),
+    BUILTIN(U32),
+    BUILTIN(UCHAR32),
+    BUILTIN(I64),
+    BUILTIN(U64),
+    BUILTIN(IADDR),
+    BUILTIN(UADDR),
+    BUILTIN(BSTRING),
+    BUILTIN(F16),
+    BUILTIN(F32),
+    BUILTIN(F64),
+    BUILTIN(VARARGLABEL),
+};
+
+TypeReference* Reader::Read(Engine::Session& session, RefIdentifier<TypeReference*> identifier)
+{
+    // TODO: caches for field/type/method references
+    if (auto id = identifier.GetIndex().GetValue(); id < RegionData::FIRST_NON_PRIMITIVE_TERM_ID) {
+        return &builtins[id];
+    }
     return ParseReference(session, identifier);
 }
 
