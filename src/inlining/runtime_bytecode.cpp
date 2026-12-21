@@ -68,29 +68,18 @@ bool EmitRelocatedInstruction(
     Emitter::Segment& output,
     const Interpretation::Code& code,
     const RuntimeInstruction& instruction,
-    uint32_t frameShift,
-    uint32_t literalBase,
-    StackArgumentRelocation args
+    const FrameRelocation& frame,
+    uint32_t literalBase
 )
 {
     auto* begin = code.bytecode + instruction.offset;
     Decoder::ByteReader reader(begin, code.bytecode, code.bytecode + code.bytecodeSize);
-    const auto relocateOffset = [frameShift](int32_t offset) {
-        const auto relocated = static_cast<int64_t>(offset) - frameShift;
-        ASSERT(relocated >= std::numeric_limits<int32_t>::min());
-        return static_cast<int32_t>(relocated);
-    };
     const auto relocateImm32 = [&](Format::Imm32& operand) {
-        operand.imm = static_cast<uint32_t>(relocateOffset(static_cast<int32_t>(operand.imm)));
-    };
-    const auto relocateArgument = [&](uint16_t& offset, uint32_t size) {
-        const bool scratch   = offset < args.scratchSize;
-        const auto limit     = scratch ? (args.setupBase ? args.setupSize : args.scratchSize) : args.sourceSize;
-        const auto relocated = uint64_t(offset) + (scratch ? args.setupBase : args.inlineShift);
-        if (offset + size > limit || relocated + size > UINT16_MAX + 1U) {
+        const auto offset = frame.FrameOffset(static_cast<int32_t>(operand.imm));
+        if (!offset) {
             return false;
         }
-        offset = static_cast<uint16_t>(relocated);
+        operand.imm = static_cast<uint32_t>(*offset);
         return true;
     };
     const auto& info = Info(instruction.opcode);
@@ -129,7 +118,11 @@ bool EmitRelocatedInstruction(
         }
         case Operand::FrameShort: {
             auto op     = RT::B4xi12rr::Decode(reader);
-            auto offset = relocateOffset(MathUtils::SignExtend(static_cast<int32_t>(op.xi12.imm12), 12));
+            const auto shifted = frame.FrameOffset(MathUtils::SignExtend(static_cast<int32_t>(op.xi12.imm12), 12));
+            if (!shifted) {
+                return false;
+            }
+            const auto offset = *shifted;
             if (MathUtils::IsNBitsSigned(offset, 12)) {
                 op.xi12.imm12 = static_cast<uint16_t>(offset);
                 Encode(output, op);
@@ -148,69 +141,89 @@ bool EmitRelocatedInstruction(
         }
         case Operand::FrameLong: {
             auto op = RT::B7xrrri32::Decode(reader);
-            relocateImm32(op.imm32);
+            if (!relocateImm32(op.imm32)) {
+                return false;
+            }
             Encode(output, op);
             break;
         }
         case Operand::FrameImmediate: {
             auto op = RT::StoreFrameImm::Decode(reader);
-            op.offs = relocateOffset(op.offs);
+            const auto shifted = frame.FrameOffset(op.offs);
+            if (!shifted) {
+                return false;
+            }
+            op.offs = *shifted;
             Encode(output, op);
             break;
         }
         case Operand::FrameCopy: {
             auto op = RT::CopyTypeSlot::Decode(reader);
-            relocateImm32(op.dstOffset);
-            relocateImm32(op.srcOffset);
+            if (!relocateImm32(op.dstOffset) || !relocateImm32(op.srcOffset)) {
+                return false;
+            }
             Encode(output, op);
             break;
         }
         case Operand::FrameCopyGeneric: {
             auto op = RT::CopyTypeSlotGeneric::Decode(reader);
-            relocateImm32(op.dstOffset);
-            relocateImm32(op.srcOffset);
+            if (!relocateImm32(op.dstOffset) || !relocateImm32(op.srcOffset)) {
+                return false;
+            }
             Encode(output, op);
             break;
         }
         case Operand::FrameDestination: {
             auto op = RT::CopyToTypeSlot::Decode(reader);
-            relocateImm32(op.dstOffset);
+            if (!relocateImm32(op.dstOffset)) {
+                return false;
+            }
             Encode(output, op);
             break;
         }
         case Operand::FrameDestinationGeneric: {
             auto op = RT::CopyToTypeSlotGeneric::Decode(reader);
-            relocateImm32(op.dstOffset);
+            if (!relocateImm32(op.dstOffset)) {
+                return false;
+            }
             Encode(output, op);
             break;
         }
         case Operand::FrameSource: {
             auto op = RT::CopyFromTypeSlot::Decode(reader);
-            relocateImm32(op.srcOffset);
+            if (!relocateImm32(op.srcOffset)) {
+                return false;
+            }
             Encode(output, op);
             break;
         }
         case Operand::FrameSourceGeneric: {
             auto op = RT::CopyFromTypeSlotGeneric::Decode(reader);
-            relocateImm32(op.srcOffset);
+            if (!relocateImm32(op.srcOffset)) {
+                return false;
+            }
             Encode(output, op);
             break;
         }
         case Operand::FrameUnbox: {
             auto op = RT::B6xri32::Decode(reader);
-            relocateImm32(op.imm32);
+            if (!relocateImm32(op.imm32)) {
+                return false;
+            }
             Encode(output, op);
             break;
         }
         case Operand::FrameString: {
             auto op = RT::B13i64i32::Decode(reader);
-            relocateImm32(op.imm32);
+            if (!relocateImm32(op.imm32)) {
+                return false;
+            }
             Encode(output, op);
             break;
         }
         case Operand::StackArgument: {
             auto op = RT::StackParam::Decode(reader);
-            if (!relocateArgument(op.dst, StackStoreBytes(op.stk))) {
+            if (!frame.RelocateArgument(op.dst, StackStoreBytes(op.stk))) {
                 return false;
             }
             Encode(output, op);
@@ -218,7 +231,7 @@ bool EmitRelocatedInstruction(
         }
         case Operand::StackArgumentFloat: {
             auto op = RT::StackParamF::Decode(reader);
-            if (!relocateArgument(op.dst, StackStoreBytes(op.stk))) {
+            if (!frame.RelocateArgument(op.dst, StackStoreBytes(op.stk))) {
                 return false;
             }
             Encode(output, op);
@@ -226,7 +239,7 @@ bool EmitRelocatedInstruction(
         }
         case Operand::StackArgumentAddress: {
             auto op = RT::LeaStackParam::Decode(reader);
-            if (!relocateArgument(op.offset, 1)) {
+            if (!frame.RelocateArgument(op.offset, 1)) {
                 return false;
             }
             Encode(output, op);
@@ -234,10 +247,14 @@ bool EmitRelocatedInstruction(
         }
         case Operand::FrameToStack16: {
             auto op = RT::StackParamS16::Decode(reader);
-            if (!relocateArgument(op.dst, StackStoreBytes(op.stk))) {
+            if (!frame.RelocateArgument(op.dst, StackStoreBytes(op.stk))) {
                 return false;
             }
-            const auto src = relocateOffset(op.src);
+            const auto shifted = frame.FrameOffset(op.src);
+            if (!shifted) {
+                return false;
+            }
+            const auto src = *shifted;
             if (MathUtils::IsNBitsSigned(src, 16)) {
                 op.src = static_cast<int16_t>(src);
                 Encode(output, op);
@@ -248,16 +265,24 @@ bool EmitRelocatedInstruction(
         }
         case Operand::FrameToStack32: {
             auto op = RT::StackParamS32::Decode(reader);
-            if (!relocateArgument(op.dst, StackStoreBytes(op.stk))) {
+            if (!frame.RelocateArgument(op.dst, StackStoreBytes(op.stk))) {
                 return false;
             }
-            op.src = relocateOffset(op.src);
+            const auto shifted = frame.FrameOffset(op.src);
+            if (!shifted) {
+                return false;
+            }
+            op.src = *shifted;
             Encode(output, op);
             break;
         }
         case Operand::FrameRange: {
             auto op   = RT::FrameRange::Decode(reader);
-            op.offset = relocateOffset(op.offset);
+            const auto shifted = frame.FrameOffset(op.offset);
+            if (!shifted) {
+                return false;
+            }
+            op.offset = *shifted;
             Encode(output, op);
             break;
         }
@@ -396,10 +421,9 @@ bool IsSupportedBody(const std::vector<RuntimeInstruction>& instructions)
 std::optional<RelocatedInlineBody> RelocateInlineBody(
     const Interpretation::Code& code,
     const std::vector<RuntimeInstruction>& instructions,
-    uint32_t frameShift,
+    const FrameRelocation& frame,
     uint32_t literalBase,
-    std::vector<Interpretation::Literal>& literals,
-    StackArgumentRelocation args
+    std::vector<Interpretation::Literal>& literals
 )
 {
     if (!IsSupportedBody(instructions)) {
@@ -416,7 +440,7 @@ std::optional<RelocatedInlineBody> RelocateInlineBody(
         if (Info(instruction.opcode).operand == Operand::Return) {
             earlyReturns.push_back(static_cast<uint32_t>(begin));
             Encode(output, RT::B5i32 { .opc = RT::Opcode::JMP32, .imm32 = { .imm = 0 } });
-        } else if (!EmitRelocatedInstruction(output, code, instruction, frameShift, literalBase, args)) {
+        } else if (!EmitRelocatedInstruction(output, code, instruction, frame, literalBase)) {
             return std::nullopt;
         }
         const auto size = static_cast<uint32_t>(output.Pos() - begin);

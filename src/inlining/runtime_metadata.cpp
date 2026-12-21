@@ -15,27 +15,6 @@ using Interpretation::Resource;
 using Interpretation::StackCallSite;
 using Interpretation::StackPtrsPositionalInfo;
 
-void ShiftSlot(Resource& resource, uint32_t slotShift)
-{
-    if (!resource.IsReg()) {
-        resource.idx += slotShift;
-    }
-}
-
-// Rebase local stack slots. Outgoing argument slots keep their physical-frame indices.
-void ShiftGCSlots(GCPositionalInfo& map, uint32_t slotShift)
-{
-    for (auto& slot : map.untypedRefSlots) {
-        slot += slotShift;
-    }
-    for (auto& level : map.levels) {
-        for (auto& [base, derived] : level.mutPairs) {
-            ShiftSlot(base, slotShift);
-            ShiftSlot(derived, slotShift);
-        }
-    }
-}
-
 bool FitsArgumentArea(const Interpretation::StackArgArea& area, uint32_t limit)
 {
     if (area.baseOffset < 0 || static_cast<uint32_t>(area.baseOffset) >= limit) {
@@ -47,58 +26,57 @@ bool FitsArgumentArea(const Interpretation::StackArgArea& area, uint32_t limit)
            std::all_of(area.recSlots.begin(), area.recSlots.end(), fits);
 }
 
-bool ShiftArgumentAreas(GCPositionalInfo& map, uint32_t scratchSize, uint32_t dynamicSize, uint32_t shift)
+bool RelocateRoots(GCPositionalInfo& map, const FrameRelocation& frame)
 {
+    for (auto& slot : map.untypedRefSlots) {
+        slot = frame.GCSlot(slot);
+    }
+    for (auto& offset : map.inlineRefOffsets) {
+        offset = frame.GCOffset(offset);
+    }
+    for (auto& level : map.levels) {
+        for (auto& [base, derived] : level.mutPairs) {
+            base = frame.RelocateResource(base);
+            derived = frame.RelocateResource(derived);
+        }
+    }
     for (auto& area : map.stackArgAreas) {
-        const bool scratch = area.baseOffset < static_cast<int32_t>(scratchSize);
-        if (!FitsArgumentArea(area, scratch ? scratchSize : dynamicSize)) {
+        if (!FitsArgumentArea(area, frame.ArgumentLimit(area.baseOffset))) {
             return false;
         }
-        if (!scratch) {
-            area.baseOffset += static_cast<int32_t>(shift);
-        }
+        area.baseOffset = static_cast<int32_t>(frame.ArgumentBase(area.baseOffset));
     }
     return true;
 }
 
 using StackPointerLevels = Utils::Vector<Utils::Vector<Resource>>;
 
-void ShiftStackPointerSlots(StackPointerLevels& levels, uint32_t slotShift)
+void ShiftStackPointerSlots(StackPointerLevels& levels, const FrameRelocation& frame)
 {
     for (auto& resources : levels) {
         for (auto& resource : resources) {
-            ShiftSlot(resource, slotShift);
+            resource = frame.RelocateResource(resource);
         }
     }
 }
 
 std::optional<GCPositionalInfo> BuildInlineGCPoint(
-    GCPositionalInfo map, const GCPositionalInfo& callerRoots, const PreparedInlineSite& site,
-    uint32_t callerByteShift
+    GCPositionalInfo map, const GCPositionalInfo& callerRoots, const PreparedInlineSite& site
 )
 {
-    const auto calleeByteShift = site.placement.gcSlotByteShift;
+    const auto& frame = site.placement.relocation;
     // Map the original position through the body edits, then place it after the inline entry code.
     const auto position    = RelocateRewrittenPosition(map.rewrittenPos, site.body.edits);
     ASSERTION(position.has_value(), "Callee state point must be on an instruction boundary");
     map.rewrittenPos = site.bodyStart + *position;
-    ShiftGCSlots(map, calleeByteShift / STACK_SLOT_SIZE);
-
-    // Include callee's active inserts, callee itself, and the caller's active inserts.
-    for (auto& offset : map.inlineRefOffsets) {
-        offset += calleeByteShift;
+    if (!RelocateRoots(map, frame)) {
+        return std::nullopt;
     }
     for (auto offset : site.callee->gcInfo.refOffsets) {
-        map.inlineRefOffsets.PushBack(offset + calleeByteShift);
+        map.inlineRefOffsets.PushBack(frame.GCOffset(offset));
     }
     for (auto offset : callerRoots.inlineRefOffsets) {
-        map.inlineRefOffsets.PushBack(offset + callerByteShift);
-    }
-
-    if (!ShiftArgumentAreas(
-            map, site.calleeScratchSize, site.callee->frameSize - site.callee->staticFrameSize, site.calleeArgumentShift
-        )) {
-        return std::nullopt;
+        map.inlineRefOffsets.PushBack(offset);
     }
     for (const auto& area : callerRoots.stackArgAreas) {
         map.stackArgAreas.PushBack(area);
@@ -120,7 +98,7 @@ template <typename Iterator>
 void AppendInlineStackPointerPoint(
     Interpretation::StackPtrsInfo& stackPtrsInfo, const StackPointerLevels& callerStackPtrs,
     Iterator& calleeStackMap, Iterator end, uint32_t oldPosition, const GCPositionalInfo& gcPoint,
-    uint32_t calleeSlotShift
+    const FrameRelocation& frame
 )
 {
     // Pair the callee's sparse stack pointer map with its GC map by the original RT position.
@@ -133,7 +111,7 @@ void AppendInlineStackPointerPoint(
         calleeStackMap != end && calleeStackMap->rewrittenPos == oldPosition;
     if (hasCalleeStackMap) {
         auto calleeStackPtrs = calleeStackMap->resourcesByLevel;
-        ShiftStackPointerSlots(calleeStackPtrs, calleeSlotShift);
+        ShiftStackPointerSlots(calleeStackPtrs, frame);
         for (auto& resources : calleeStackPtrs) {
             stackPtrs.PushBack(std::move(resources));
         }
@@ -154,8 +132,7 @@ bool AppendInlineStatePoints(
     Interpretation::StackPtrsInfo& stackPtrsInfo,
     const ExecBytecodeInfo& caller,
     const PreparedInlineSite& site,
-    const ExpandedFrameLayout& layout,
-    const ArgumentLayout& arguments
+    const FrameRelocation& frame
 )
 {
     const auto& callee = *site.callee;
@@ -173,22 +150,10 @@ bool AppendInlineStatePoints(
         return false;
     }
 
-    // Caller slots move relative to the expanded static bottom. Callee slots
-    // use the distance from that bottom to their assigned inline area.
-    const auto callerSlotShift = layout.inlineAreaGrowth / STACK_SLOT_SIZE;
-    const auto calleeSlotShift = site.placement.gcSlotByteShift / STACK_SLOT_SIZE;
-    auto callerRoots           = *callerMap;
-    ShiftGCSlots(callerRoots, callerSlotShift);
-    if (!ShiftArgumentAreas(callerRoots, arguments.oldScratchSize, arguments.oldDynamicSize, arguments.callerShift)) {
+    auto callerRoots = *callerMap;
+    const auto setup = frame.ForCallSetup(site.incomingArgBase.value_or(0), site.stackCall ? site.stackCall->argumentSize : 0);
+    if (!RelocateRoots(callerRoots, setup)) {
         return false;
-    }
-    for (auto& area : callerRoots.stackArgAreas) {
-        if (static_cast<uint32_t>(area.baseOffset) < arguments.scratchSize) {
-            if (!site.incomingArgBase || !FitsArgumentArea(area, site.stackCall->argumentSize)) {
-                return false;
-            }
-            area.baseOffset += *site.incomingArgBase;
-        }
     }
 
     // Rebase slots only. Runtime walkers resolve registers through inline entry saves.
@@ -200,14 +165,14 @@ bool AppendInlineStatePoints(
     StackPointerLevels callerStackPtrs;
     if (callerStackMap != callerStackMaps.end()) {
         callerStackPtrs = callerStackMap->resourcesByLevel;
-        ShiftStackPointerSlots(callerStackPtrs, callerSlotShift);
+        ShiftStackPointerSlots(callerStackPtrs, frame);
     }
     callerStackPtrs.Resize(callerRoots.levels.Size());
 
     const auto& calleeStackMaps = callee.stackPtrsInfo.positionalInfo;
     auto calleeStackMap         = calleeStackMaps.begin();
     for (const auto& calleePoint : callee.gcInfo.positionalInfo) {
-        auto map = BuildInlineGCPoint(calleePoint, callerRoots, site, layout.inlineAreaGrowth);
+        auto map = BuildInlineGCPoint(calleePoint, callerRoots, site);
         if (!map) {
             return false;
         }
@@ -218,7 +183,7 @@ bool AppendInlineStatePoints(
             calleeStackMaps.end(),
             calleePoint.rewrittenPos,
             *map,
-            calleeSlotShift
+            site.placement.relocation
         );
         gcInfo.positionalInfo.PushBack(std::move(*map));
     }
@@ -244,10 +209,9 @@ void RelocateSourcePositions(
 }
 
 // Resolve each call in the source context before attaching it to the relocated tree.
-InlineContext BuildInlineContext(
+std::optional<InlineContext> BuildInlineContext(
     const ExecBytecodeInfo& source,
     const InlineContext& callerContext,
-    const ExpandedFrameLayout& layout,
     const PreparedSites& prepared,
     const AssembledBytecode& assembled
 )
@@ -256,8 +220,9 @@ InlineContext BuildInlineContext(
     const auto& arguments = prepared.arguments;
     auto context = callerContext;
     context.Relocate(assembled.edits, 0);
-    context.ShiftSaveOffsets(layout.callerSlotShift);
-    context.ShiftArgumentBases(arguments.callerShift);
+    if (!context.RelocateFrame(arguments.caller)) {
+        return std::nullopt;
+    }
     context.inlineArgumentSize = arguments.inlineSize;
     for (const auto& site : sites) {
         const auto& placement = site.placement;
@@ -267,8 +232,9 @@ InlineContext BuildInlineContext(
         RelocateSourcePositions(sourcePositions, site.body.edits, begin);
         auto children = *site.calleeContext;
         children.Relocate(site.body.edits, begin);
-        children.ShiftSaveOffsets(placement.frameShift);
-        children.ShiftArgumentBases(site.calleeArgumentShift);
+        if (!children.RelocateFrame(placement.relocation)) {
+            return std::nullopt;
+        }
         context.AttachSubtree(
             InlineFrame {
                 .begin           = begin,
@@ -367,13 +333,12 @@ std::optional<RelocatedMetadata> RelocateMetadata(
 )
 {
     const auto& sites = prepared.sites;
-    const auto& arguments = prepared.arguments;
-    const auto slotShift = layout.inlineAreaGrowth / STACK_SLOT_SIZE;
+    const auto& frame = prepared.arguments.caller;
 
     Interpretation::GcInfo gcInfo;
     Interpretation::StackPtrsInfo stackPtrsInfo;
     for (const auto& site : sites) {
-        if (!AppendInlineStatePoints(gcInfo, stackPtrsInfo, source, site, layout, arguments)) {
+        if (!AppendInlineStatePoints(gcInfo, stackPtrsInfo, source, site, frame)) {
             return std::nullopt;
         }
     }
@@ -389,7 +354,7 @@ std::optional<RelocatedMetadata> RelocateMetadata(
     // Append the caller's GC reference offsets. The inline area below the caller's
     // slots increases their byte offsets from the bottom of the static frame.
     for (auto offset : source.gcInfo.refOffsets) {
-        gcInfo.refOffsets.PushBack(offset + layout.inlineAreaGrowth);
+        gcInfo.refOffsets.PushBack(frame.GCOffset(offset));
     }
 
     // Relocate the remaining caller GC maps and sort them together with the inline maps.
@@ -398,12 +363,8 @@ std::optional<RelocatedMetadata> RelocateMetadata(
             continue;
         }
         RelocateMetadataPosition(info.rewrittenPos, assembled.edits);
-        ShiftGCSlots(info, slotShift);
-        if (!ShiftArgumentAreas(info, arguments.oldScratchSize, arguments.oldDynamicSize, arguments.callerShift)) {
+        if (!RelocateRoots(info, frame)) {
             return std::nullopt;
-        }
-        for (auto& offset : info.inlineRefOffsets) {
-            offset += layout.inlineAreaGrowth;
         }
         gcInfo.positionalInfo.PushBack(std::move(info));
     }
@@ -411,17 +372,13 @@ std::optional<RelocatedMetadata> RelocateMetadata(
         return lhs.rewrittenPos < rhs.rewrittenPos;
     });
 
-    // Relocate stack pointer maps the same way. ShiftSlot preserves register indices.
+    // Relocate stack pointer maps the same way. RelocateResource preserves register indices.
     for (auto info : source.stackPtrsInfo.positionalInfo) {
         if (wasRemovedCall(info.rewrittenPos)) {
             continue;
         }
         RelocateMetadataPosition(info.rewrittenPos, assembled.edits);
-        for (auto& resources : info.resourcesByLevel) {
-            for (auto& resource : resources) {
-                ShiftSlot(resource, slotShift);
-            }
-        }
+        ShiftStackPointerSlots(info.resourcesByLevel, frame);
         stackPtrsInfo.positionalInfo.PushBack(std::move(info));
     }
     std::sort(
@@ -456,11 +413,15 @@ std::optional<RelocatedMetadata> RelocateMetadata(
         return lhs.callPos < rhs.callPos;
     });
 
+    auto context = BuildInlineContext(source, callerContext, prepared, assembled);
+    if (!context) {
+        return std::nullopt;
+    }
     RelocatedMetadata metadata {
         .gcInfo                   = std::move(gcInfo),
         .stackPtrsInfo            = std::move(stackPtrsInfo),
         .bcPositionsForExceptions = std::move(bcPositionsForExceptions),
-        .inlineContext            = BuildInlineContext(source, callerContext, layout, prepared, assembled),
+        .inlineContext            = std::move(*context),
         .offsetsIndex             = source.offsetsIndex.RelocateRewrittenOffsets(assembled.edits),
         .stackCallSites            = std::move(stackCallSites),
     };

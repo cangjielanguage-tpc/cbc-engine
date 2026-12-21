@@ -9,6 +9,7 @@
 
 namespace Interpretation {
 struct ExecBytecodeInfo;
+struct Resource;
 struct StackCallSite;
 }
 
@@ -17,6 +18,30 @@ namespace Cbc {
 struct InlineCallSite;
 class InlineContext;
 class RuntimeInliner;
+
+// One transform per source frame. All distances are bytes; only GCSlot
+// and slot resources use indices relative to the static bottom.
+struct FrameRelocation {
+    uint32_t topShiftBytes = 0;
+    uint32_t staticBottomShiftBytes = 0;
+    uint32_t inlineArgumentShiftBytes = 0;
+    uint32_t scratchSize = 0;
+    uint32_t sourceSize = 0; // Original dynamic area including scratch.
+    uint32_t setupBase = 0;
+    uint32_t setupSize = UINT16_MAX + 1U;
+
+    std::optional<int32_t> FrameOffset(int32_t offset) const;
+    uint32_t GCOffset(uint32_t offset) const { return offset + staticBottomShiftBytes; }
+    uint32_t GCSlot(uint32_t slot) const;
+    Interpretation::Resource RelocateResource(Interpretation::Resource resource) const;
+    uint32_t ArgumentBase(uint32_t offset) const;
+    uint32_t ArgumentLimit(uint32_t offset) const;
+    bool RelocateArgument(uint16_t& offset, uint32_t width) const;
+
+    // Only the selected call's setup moves out of scratch. Existing inline
+    // arguments still use their original boundary and shift.
+    FrameRelocation ForCallSetup(uint32_t base, uint32_t size) const;
+};
 
 struct ExpandedFrameLayout {
     uint32_t frameSize;
@@ -27,8 +52,7 @@ struct ExpandedFrameLayout {
 };
 
 struct InlineFramePlacement {
-    uint32_t frameShift;      // Distance from the caller's frame top to this inline frame.
-    uint32_t gcSlotByteShift; // Distance from the new static frame bottom to the callee's bottom.
+    FrameRelocation relocation;
     // Offsets from the caller's frame top. Zero means this register needs no inline save.
     std::array<int32_t, IReg::COUNT> iRegSaveOffsets;
     std::array<int32_t, FReg::COUNT> fRegSaveOffsets;
@@ -43,11 +67,9 @@ struct PhysicalFramePlan {
 };
 
 struct ArgumentLayout {
-    uint32_t oldScratchSize;
-    uint32_t oldDynamicSize;
+    FrameRelocation caller;
     uint32_t scratchSize;
     uint32_t inlineSize;
-    uint32_t callerShift;
 };
 
 struct InlineFramePlan {

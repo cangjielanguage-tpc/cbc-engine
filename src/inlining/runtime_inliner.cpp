@@ -122,23 +122,17 @@ std::optional<PreparedInlineSite> PrepareSite(
     if (callee->abiInfo.hasTailReg != (stackCall != nullptr)) {
         return std::nullopt;
     }
-    const auto calleeScratch = GetScratchSize(*callee, *calleeContext);
-    const auto calleeShift = arguments.scratchSize - calleeScratch;
     std::optional<uint16_t> incomingBase;
     if (stackCall) {
         const auto base = arguments.scratchSize + calleeContext->inlineArgumentSize;
-        if (base > UINT16_MAX || stackCall->argumentSize > arguments.oldScratchSize ||
+        if (base > UINT16_MAX || stackCall->argumentSize > arguments.caller.scratchSize ||
             base + stackCall->argumentSize > arguments.scratchSize + arguments.inlineSize) {
             return std::nullopt;
         }
         incomingBase = static_cast<uint16_t>(base);
     }
     const auto calleeInstructions = DecodeRuntimeBytecode(callee->code);
-    auto body = RelocateInlineBody(
-        callee->code, calleeInstructions, placement.frameShift, literalBase, literals,
-        { .scratchSize = calleeScratch, .inlineShift = calleeShift,
-          .sourceSize = callee->frameSize - callee->staticFrameSize }
-    );
+    auto body = RelocateInlineBody(callee->code, calleeInstructions, placement.relocation, literalBase, literals);
     if (!body.has_value()) {
         return std::nullopt;
     }
@@ -150,8 +144,6 @@ std::optional<PreparedInlineSite> PrepareSite(
         .oldEnd          = site.runtimeCallSiteOffset + instruction->size,
         .callerCbcOffset = *cbcOffset,
         .stackCall       = stackCall,
-        .calleeScratchSize = calleeScratch,
-        .calleeArgumentShift = calleeShift,
         .incomingArgBase = incomingBase,
         .placement       = placement,
         .body            = std::move(*body),
@@ -224,12 +216,11 @@ std::optional<PreparedSites> PrepareSites(
 std::optional<AssembledBytecode> EmitBytecode(
     const Interpretation::Code& source,
     const std::vector<RuntimeInstruction>& instructions,
-    PreparedSites& prepared,
-    uint32_t callerSlotShift
+    PreparedSites& prepared
 )
 {
     auto& sites = prepared.sites;
-    const auto& arguments = prepared.arguments;
+    const auto& caller = prepared.arguments.caller;
     AssembledBytecode assembled;
     assembled.edits.reserve(sites.size());
     Emitter::Segment output;
@@ -244,7 +235,7 @@ std::optional<AssembledBytecode> EmitBytecode(
         const bool inlineCall = site != sites.end() && site->oldBegin == instruction.offset;
         const auto maxSize = inlineCall ? static_cast<uint64_t>(site->frameCode.entry.Size()) + site->body.bytecode.Size() +
                                               site->frameCode.restore.Size()
-                                        : static_cast<uint64_t>(instruction.size) + (callerSlotShift != 0 ? 3 : 0);
+                                        : static_cast<uint64_t>(instruction.size) + (caller.topShiftBytes != 0 ? 3 : 0);
         if (maxSize >= static_cast<uint64_t>(std::numeric_limits<int32_t>::max() - begin)) {
             return std::nullopt;
         }
@@ -254,22 +245,16 @@ std::optional<AssembledBytecode> EmitBytecode(
             append(site->body.bytecode.Data(), site->body.bytecode.Size());
             append(site->frameCode.restore.Data(), site->frameCode.restore.Size());
             ++site;
-        } else if (callerSlotShift != 0 || arguments.callerShift != 0 ||
-                   (site != sites.end() && site->stackCall && instruction.offset >= site->stackCall->setupBegin)) {
-            StackArgumentRelocation relocation {
-                .scratchSize = arguments.oldScratchSize,
-                .inlineShift = arguments.callerShift,
-                .sourceSize = arguments.oldDynamicSize,
-            };
-            if (site != sites.end() && site->stackCall && instruction.offset >= site->stackCall->setupBegin) {
-                relocation.setupBase = *site->incomingArgBase;
-                relocation.setupSize = site->stackCall->argumentSize;
-            }
-            if (!EmitRelocatedInstruction(output, source, instruction, callerSlotShift, 0, relocation)) {
-                return std::nullopt;
-            }
         } else {
-            append(source.bytecode + instruction.offset, instruction.size);
+            const bool setup = site != sites.end() && site->stackCall && instruction.offset >= site->stackCall->setupBegin;
+            if (!setup && caller.topShiftBytes == 0 && caller.inlineArgumentShiftBytes == 0) {
+                append(source.bytecode + instruction.offset, instruction.size);
+            } else {
+                const auto frame = setup ? caller.ForCallSetup(*site->incomingArgBase, site->stackCall->argumentSize) : caller;
+                if (!EmitRelocatedInstruction(output, source, instruction, frame, 0)) {
+                    return std::nullopt;
+                }
+            }
         }
         const auto size = static_cast<uint32_t>(output.Pos() - begin);
         if (inlineCall || size != instruction.size) {
@@ -315,7 +300,7 @@ std::optional<PreparedInlining> PrepareInlining(const InlinePlan& plan, const Ru
         return std::nullopt;
     }
     const auto& layout = framePlan->physicalFrame.layout;
-    auto assembled = EmitBytecode(source->code, instructions, *sites, layout.callerSlotShift);
+    auto assembled = EmitBytecode(source->code, instructions, *sites);
     if (!assembled.has_value()) {
         return std::nullopt;
     }

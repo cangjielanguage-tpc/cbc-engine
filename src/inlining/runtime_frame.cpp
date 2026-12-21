@@ -16,6 +16,57 @@ namespace Cbc {
 using Interpretation::ExecBytecodeInfo;
 using Interpretation::StackCallSite;
 
+std::optional<int32_t> FrameRelocation::FrameOffset(int32_t offset) const
+{
+    const auto result = static_cast<int64_t>(offset) - topShiftBytes;
+    if (result < std::numeric_limits<int32_t>::min()) {
+        return std::nullopt;
+    }
+    return static_cast<int32_t>(result);
+}
+
+uint32_t FrameRelocation::GCSlot(uint32_t slot) const
+{
+    ASSERT(staticBottomShiftBytes % STACK_SLOT_SIZE == 0);
+    return slot + staticBottomShiftBytes / STACK_SLOT_SIZE;
+}
+
+Interpretation::Resource FrameRelocation::RelocateResource(Interpretation::Resource resource) const
+{
+    if (!resource.IsReg()) {
+        resource.idx = GCSlot(resource.idx);
+    }
+    return resource;
+}
+
+uint32_t FrameRelocation::ArgumentBase(uint32_t offset) const
+{
+    return offset + (offset < scratchSize ? setupBase : inlineArgumentShiftBytes);
+}
+
+uint32_t FrameRelocation::ArgumentLimit(uint32_t offset) const
+{
+    return offset < scratchSize ? std::min(scratchSize, setupSize) : sourceSize;
+}
+
+bool FrameRelocation::RelocateArgument(uint16_t& offset, uint32_t width) const
+{
+    const auto result = ArgumentBase(offset);
+    if (offset + width > ArgumentLimit(offset) || result + width > UINT16_MAX + 1U) {
+        return false;
+    }
+    offset = static_cast<uint16_t>(result);
+    return true;
+}
+
+FrameRelocation FrameRelocation::ForCallSetup(uint32_t base, uint32_t size) const
+{
+    auto copy = *this;
+    copy.setupBase = base;
+    copy.setupSize = size;
+    return copy;
+}
+
 const StackCallSite* FindStackCall(const ExecBytecodeInfo& bytecode, uint32_t callPos)
 {
     const auto& sites = bytecode.stackCallSites;
@@ -63,8 +114,9 @@ InlineFramePlacement PlaceInlineFrame(
     }
     const auto localsOffset = static_cast<int32_t>(-static_cast<int64_t>(frameShift) - callee.staticFrameSize);
     return InlineFramePlacement {
-        .frameShift      = frameShift, // shift for slots
-        .gcSlotByteShift = availableAreaSize - callee.staticFrameSize,
+        .relocation = { .topShiftBytes = frameShift,
+                        .staticBottomShiftBytes = availableAreaSize - callee.staticFrameSize,
+                        .sourceSize = callee.frameSize - callee.staticFrameSize },
         .iRegSaveOffsets = iRegSaveOffsets,
         .fRegSaveOffsets = fRegSaveOffsets,
         .localsOffset    = localsOffset,
@@ -74,19 +126,23 @@ InlineFramePlacement PlaceInlineFrame(
 
 std::optional<ArgumentLayout> PlanArguments(
     const ExecBytecodeInfo& source, const InlineContext& callerContext,
-    const std::vector<InlineCallSite>& sites, const RuntimeInliner& inliner, ExpandedFrameLayout& layout
+    const std::vector<InlineCallSite>& sites, const RuntimeInliner& inliner, ExpandedFrameLayout& layout,
+    std::vector<InlineFramePlacement>& placements
 )
 {
     const auto oldScratch = GetScratchSize(source, callerContext);
     uint64_t scratch = oldScratch;
     uint32_t inlineGrowth = 0;
-    for (const auto& site : sites) {
+    for (size_t i = 0; i < sites.size(); ++i) {
+        const auto& site = sites[i];
         const auto& callee = *site.expectedCalleeBytecode;
         const auto calleeContext = inliner.GetContext(callee);
         if (!calleeContext) {
             return std::nullopt;
         }
-        scratch = std::max(scratch, uint64_t(GetScratchSize(callee, *calleeContext)));
+        const auto calleeScratch = GetScratchSize(callee, *calleeContext);
+        placements[i].relocation.scratchSize = calleeScratch;
+        scratch = std::max(scratch, uint64_t(calleeScratch));
         const auto* call = FindStackCall(source, site.runtimeCallSiteOffset);
         const auto incomingSize = call ? call->argumentSize : 0;
         const auto areaSize = uint64_t(calleeContext->inlineArgumentSize) + incomingSize;
@@ -119,8 +175,19 @@ std::optional<ArgumentLayout> PlanArguments(
         return std::nullopt;
     }
     layout.frameSize = layout.staticFrameSize + static_cast<uint32_t>(dynamicSize);
-    return ArgumentLayout { oldScratch, source.frameSize - source.staticFrameSize, static_cast<uint32_t>(scratch),
-                           static_cast<uint32_t>(inlineSize), static_cast<uint32_t>(scratch - oldScratch + inlineGrowth) };
+    for (auto& placement : placements) {
+        auto& frame = placement.relocation;
+        frame.inlineArgumentShiftBytes = static_cast<uint32_t>(scratch) - frame.scratchSize;
+    }
+    return ArgumentLayout {
+        .caller = { .topShiftBytes = layout.callerSlotShift,
+                    .staticBottomShiftBytes = layout.inlineAreaGrowth,
+                    .inlineArgumentShiftBytes = static_cast<uint32_t>(scratch - oldScratch + inlineGrowth),
+                    .scratchSize = oldScratch,
+                    .sourceSize = source.frameSize - source.staticFrameSize },
+        .scratchSize = static_cast<uint32_t>(scratch),
+        .inlineSize = static_cast<uint32_t>(inlineSize),
+    };
 }
 
 } // namespace
@@ -199,23 +266,24 @@ std::optional<InlineFramePlan> PlanInlineFrames(
         return std::nullopt;
     }
 
-    const auto arguments = PlanArguments(caller, callerContext, sites, inliner, *layout);
-    if (!arguments) {
-        return std::nullopt;
-    }
-    InlineFramePlan plan {
-        .arguments = *arguments,
-        .physicalFrame = { .layout = *layout, .savedIMask = mergedIMask, .savedFMask = mergedFMask },
-    };
-    plan.placements.reserve(sites.size());
+    std::vector<InlineFramePlacement> placements;
+    placements.reserve(sites.size());
     const auto inlineIMask = promoteCallerSaves ? callerIMask : std::numeric_limits<uint16_t>::max();
     const auto inlineFMask = promoteCallerSaves ? callerFMask : std::numeric_limits<uint16_t>::max();
     for (const auto& site : sites) {
-        plan.placements.push_back(
+        placements.push_back(
             PlaceInlineFrame(*layout, *site.expectedCalleeBytecode, availableArea, inlineIMask, inlineFMask)
         );
     }
-    return plan;
+    const auto arguments = PlanArguments(caller, callerContext, sites, inliner, *layout, placements);
+    if (!arguments) {
+        return std::nullopt;
+    }
+    return InlineFramePlan {
+        .arguments = *arguments,
+        .physicalFrame = { .layout = *layout, .savedIMask = mergedIMask, .savedFMask = mergedFMask },
+        .placements = std::move(placements),
+    };
 }
 
 } // namespace Cbc

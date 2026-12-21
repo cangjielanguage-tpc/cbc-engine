@@ -2,6 +2,7 @@
 
 #include "cbc/isa_rt.h"
 #include "cbc/offsets_index.h"
+#include "inlining/runtime_frame.h"
 #include "interpreter/code.h"
 #include "interpreter/literals.h"
 
@@ -59,40 +60,28 @@ struct RelocatedInlineBody {
     std::vector<RewrittenCodeEdit> edits;
 };
 
-struct StackArgumentRelocation {
-    // Arguments for real calls keep their offsets in the scratch area.
-    // setupBase redirects only the setup of the call being inlined.
-    uint32_t scratchSize = 0;
-    uint32_t inlineShift = 0;
-    uint32_t setupBase = 0;
-    uint32_t sourceSize = UINT16_MAX + 1U;
-    uint32_t setupSize = 0;
-};
-
 // Relocate the callee's RT bytecode to its assigned frame area and rebase its
 // literal indices into the caller's merged table. Route every RET to the end
 // of the relocated body, where the caller will append the inline epilogue.
 // Record instruction size changes to retarget branches and relocate metadata.
-// Return nullopt if a relocated branch cannot be encoded.
+// Return nullopt if an operand or branch cannot be encoded.
 std::optional<RelocatedInlineBody> RelocateInlineBody(
     const Interpretation::Code& code,
     const std::vector<RuntimeInstruction>& instructions,
-    uint32_t frameShift,
+    const FrameRelocation& frame,
     uint32_t literalBase,
-    std::vector<Interpretation::Literal>& literals,
-    StackArgumentRelocation args = {}
+    std::vector<Interpretation::Literal>& literals
 );
 
 // Rebase frame operands and ordinary literal indices, widening frame access
-// instructions as needed. Return false if a stack argument operand cannot
+// instructions as needed. Return false if a frame or argument operand cannot
 // be encoded. Branch displacements are patched after assembly.
 bool EmitRelocatedInstruction(
     Emitter::Segment& output,
     const Interpretation::Code& code,
     const RuntimeInstruction& instruction,
-    uint32_t frameShift,
-    uint32_t literalBase,
-    StackArgumentRelocation args = {}
+    const FrameRelocation& frame,
+    uint32_t literalBase
 );
 
 } // namespace Cbc

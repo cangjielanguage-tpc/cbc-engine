@@ -20,8 +20,6 @@ struct PreparedInlineSite {
     uint32_t oldEnd;
     uint32_t callerCbcOffset;
     const Interpretation::StackCallSite* stackCall;
-    uint32_t calleeScratchSize;
-    uint32_t calleeArgumentShift;
     std::optional<uint16_t> incomingArgBase;
     InlineFramePlacement placement;
     RelocatedInlineBody body;

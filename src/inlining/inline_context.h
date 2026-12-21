@@ -11,6 +11,8 @@
 
 namespace Cbc {
 
+struct FrameRelocation;
+
 struct InlineFrame {
     uint32_t begin;
     uint32_t end;
@@ -36,8 +38,7 @@ public:
     ) const;
     std::optional<uint32_t> FindSourcePosition(const Interpretation::ExecBytecodeInfo& bytecode, uint32_t rtPos) const;
     void Relocate(const std::vector<RewrittenCodeEdit>& edits, uint32_t rtBase);
-    void ShiftSaveOffsets(uint32_t frameShift);
-    void ShiftArgumentBases(uint32_t shift);
+    bool RelocateFrame(const FrameRelocation& relocation);
     void AttachSubtree(InlineFrame frame, InlineContext children);
 
     uint32_t inlineArgumentSize = 0;
