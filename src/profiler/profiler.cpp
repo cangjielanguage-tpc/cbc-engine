@@ -4,6 +4,7 @@
 #include "cbc/isa_rt.h"
 #include "inlining/inline_eligibility.h"
 #include "inlining/inline_plan.h"
+#include "inlining/runtime_bytecode.h"
 #include "interpreter/function_handle.h"
 #include "profiler/profiler_logger.h"
 #include "utils/assertion.h"
@@ -144,7 +145,7 @@ private:
         const auto bytecodeEnd   = bytecodeStart + bytecode->code.bytecodeSize;
 
         if (edge.callSite < bytecodeStart || edge.callSite >= bytecodeEnd ||
-            bytecodeEnd - edge.callSite < Cbc::RT::B3xi12::SIZE) {
+            bytecodeEnd - edge.callSite < DIRECT_CALL_2I_SIZE) {
             return std::nullopt;
         }
 
@@ -153,10 +154,9 @@ private:
         if (Cbc::RT::Opcode(reader.PeekOpcode()) != Cbc::RT::Opcode::DIRECT_CALL_2I) {
             return std::nullopt;
         }
-        const auto args = Cbc::RT::B3xi12::Decode(reader);
+        const auto args = Cbc::RT::B9i64::Decode(reader);
 
-        const auto callee                = bytecode->code.literals->at(args.xi12.imm12).uintptr;
-        auto* calleeFuh                  = reinterpret_cast<Interpretation::DynamicFunctionHandle*>(callee);
+        auto* calleeFuh                  = reinterpret_cast<Interpretation::DynamicFunctionHandle*>(args.imm64.imm);
         const auto runtimeCallSiteOffset = static_cast<uint32_t>(edge.callSite - bytecodeStart);
         const auto cbcCallSiteOffset     = manager.FindInlineCallOffset(*bytecode, runtimeCallSiteOffset);
         if (!cbcCallSiteOffset.has_value()) {

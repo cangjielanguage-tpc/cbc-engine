@@ -7,7 +7,6 @@
 #include "inlining/runtime_bytecode.h"
 #include "inlining/runtime_metadata.h"
 #include "interpreter/function_handle.h"
-#include "interpreter/literals.h"
 #include "utils/assertion.h"
 #include "utils/heap.h"
 
@@ -15,7 +14,6 @@
 #include <cstring>
 #include <limits>
 #include <optional>
-#include <unordered_map>
 #include <vector>
 
 namespace Cbc {
@@ -31,7 +29,6 @@ struct PreparedInlining {
     const ExecBytecodeInfo* source;
     PhysicalFramePlan physicalFrame;
     Utils::Vector<uint8_t> bytecode;
-    std::vector<Interpretation::Literal> literals;
     RelocatedMetadata metadata;
 };
 
@@ -80,9 +77,7 @@ std::optional<PreparedInlineSite> PrepareSite(
     const RuntimeInliner& inliner,
     const std::vector<RuntimeInstruction>& callerInstructions,
     const InlineFramePlacement& placement,
-    const ArgumentLayout& arguments,
-    uint32_t literalBase,
-    std::vector<Interpretation::Literal>& literals
+    const ArgumentLayout& arguments
 )
 {
     const auto instruction = std::lower_bound(
@@ -103,15 +98,15 @@ std::optional<PreparedInlineSite> PrepareSite(
     auto* const callerEnd = caller.code.bytecode + caller.code.bytecodeSize;
     auto* const callStart = caller.code.bytecode + site.runtimeCallSiteOffset;
     Decoder::ByteReader reader(callStart, caller.code.bytecode, callerEnd);
-    const auto call    = RT::B3xi12::Decode(reader);
-    const auto literal = caller.code.literals->at(call.xi12.imm12).uintptr;
-    if (literal != reinterpret_cast<uintptr_t>(site.calleeFuh)) {
+    const auto call = RT::B9i64::Decode(reader);
+    if (call.imm64.imm != reinterpret_cast<uintptr_t>(site.calleeFuh)) {
         return std::nullopt;
     }
 
     auto* callee        = site.expectedCalleeBytecode;
     auto* currentCallee = site.calleeFuh->bytecode.load();
-    if (currentCallee != callee || callee->version != site.expectedCalleeVersion) {
+    if (callee == nullptr || currentCallee != callee || callee->version != site.expectedCalleeVersion ||
+        WouldInlineRecursively(caller, site.runtimeCallSiteOffset, *callee)) {
         return std::nullopt;
     }
     auto calleeContext = inliner.GetContext(*callee);
@@ -132,7 +127,7 @@ std::optional<PreparedInlineSite> PrepareSite(
         incomingBase = static_cast<uint16_t>(base);
     }
     const auto calleeInstructions = DecodeRuntimeBytecode(callee->code);
-    auto body = RelocateInlineBody(callee->code, calleeInstructions, placement.relocation, literalBase, literals);
+    auto body = RelocateInlineBody(callee->code, calleeInstructions, placement.relocation);
     if (!body.has_value()) {
         return std::nullopt;
     }
@@ -151,23 +146,7 @@ std::optional<PreparedInlineSite> PrepareSite(
     };
 }
 
-// Copy a source table into the working vector if it fits the RT literal budget.
-bool AppendLiteralTable(std::vector<Interpretation::Literal>& literals, const Interpretation::LiteralTable& table)
-{
-    const auto base = literals.size();
-    const auto size = table.size();
-    if (size > RT::LIT_TABLE_SIZE - base) {
-        return false;
-    }
-    if (size != 0) {
-        literals.resize(base + size);
-        std::memcpy(literals.data() + base, table._table, size * Interpretation::LITERAL_SIZE);
-    }
-    return true;
-}
-
-// Keep caller literal indices at base zero and reuse each callee table's assigned
-// base across call sites. Prepare the replacements in call-site order.
+// Prepare the replacements in call-site order.
 std::optional<PreparedSites> PrepareSites(
     const InlinePlan& plan,
     const ExecBytecodeInfo& source,
@@ -179,28 +158,14 @@ std::optional<PreparedSites> PrepareSites(
 {
     PreparedSites prepared { .arguments = framePlan.arguments };
     prepared.sites.reserve(plan.callSites.size());
-    if (!AppendLiteralTable(prepared.literals, *source.code.literals)) {
-        return std::nullopt;
-    }
-    std::unordered_map<const Interpretation::LiteralTable*, uint32_t> literalBases { { source.code.literals, 0 } };
 
     uint32_t previousEnd = 0;
     for (size_t i = 0; i < plan.callSites.size(); ++i) {
-        const auto& site     = plan.callSites[i];
-        const auto* table    = site.expectedCalleeBytecode->code.literals;
-        uint32_t literalBase = 0;
-        if (table->size() != 0) {
-            const auto [base, inserted] =
-                literalBases.try_emplace(table, static_cast<uint32_t>(prepared.literals.size()));
-            if (inserted && !AppendLiteralTable(prepared.literals, *table)) {
-                return std::nullopt;
-            }
-            literalBase = base->second;
-        }
+        const auto& site = plan.callSites[i];
 
         auto insertion = PrepareSite(
             site, source, callerContext, inliner, instructions, framePlan.placements[i],
-            prepared.arguments, literalBase, prepared.literals
+            prepared.arguments
         );
         if (!insertion.has_value() || insertion->oldBegin < previousEnd) {
             return std::nullopt;
@@ -251,7 +216,7 @@ std::optional<AssembledBytecode> EmitBytecode(
                 append(source.bytecode + instruction.offset, instruction.size);
             } else {
                 const auto frame = setup ? caller.ForCallSetup(*site->incomingArgBase, site->stackCall->argumentSize) : caller;
-                if (!EmitRelocatedInstruction(output, source, instruction, frame, 0)) {
+                if (!EmitRelocatedInstruction(output, source, instruction, frame)) {
                     return std::nullopt;
                 }
             }
@@ -262,7 +227,7 @@ std::optional<AssembledBytecode> EmitBytecode(
         }
     }
     ASSERT(site == sites.end());
-    const auto branchPatches = PrepareBranchPatches(source, instructions, assembled.edits, 0, prepared.literals);
+    const auto branchPatches = PrepareBranchPatches(source, instructions, assembled.edits);
     if (!branchPatches.has_value()) {
         return std::nullopt;
     }
@@ -272,7 +237,7 @@ std::optional<AssembledBytecode> EmitBytecode(
 }
 
 // Check the plan against the current caller, lay out inline frames, and prepare
-// the replacement bytecode, literal entries, and metadata for Rebuild.
+// the replacement bytecode and metadata for Rebuild.
 std::optional<PreparedInlining> PrepareInlining(const InlinePlan& plan, const RuntimeInliner& inliner)
 {
     if (plan.callerFuh == nullptr || plan.callSites.empty()) {
@@ -313,25 +278,8 @@ std::optional<PreparedInlining> PrepareInlining(const InlinePlan& plan, const Ru
         .source      = source,
         .physicalFrame = framePlan->physicalFrame,
         .bytecode    = std::move(assembled->bytecode),
-        .literals    = std::move(sites->literals),
         .metadata    = std::move(*metadata),
     };
-}
-
-// Copy the merged entries into a heap-allocated LiteralTable for the new Code.
-// The working vector is destroyed when Rebuild returns, and old code keeps its table.
-Interpretation::LiteralTable* CloneLiterals(const std::vector<Interpretation::Literal>& literals, Memory::Heap& heap)
-{
-    const auto byteSize       = literals.size() * Interpretation::LITERAL_SIZE;
-    const auto allocationSize = sizeof(Interpretation::LiteralTable) + byteSize;
-    auto* clone =
-        static_cast<Interpretation::LiteralTable*>(heap.Allocate(allocationSize, alignof(Interpretation::LiteralTable))
-        );
-    clone->_byteSize = byteSize;
-    if (byteSize != 0) {
-        std::memcpy(clone->_table, literals.data(), byteSize);
-    }
-    return clone;
 }
 
 } // namespace
@@ -373,7 +321,6 @@ std::optional<RebuiltBytecode> RuntimeInliner::Rebuild(const InlinePlan& plan, M
         std::memcpy(newBytecode, prepared->bytecode.Data(), bytecodeSize);
     }
     auto& metadata = prepared->metadata;
-    auto* literals = CloneLiterals(prepared->literals, heap);
 
     const auto& physicalFrame = prepared->physicalFrame;
     const auto& layout = physicalFrame.layout;
@@ -383,7 +330,6 @@ std::optional<RebuiltBytecode> RuntimeInliner::Rebuild(const InlinePlan& plan, M
             Interpretation::Code {
                 .bytecodeSize = bytecodeSize,
                 .bytecode     = newBytecode,
-                .literals     = literals,
             },
         .savedIRegs               = Interpretation::NonVolatileRegs(physicalFrame.savedIMask),
         .savedFRegs               = Interpretation::NonVolatileRegs(physicalFrame.savedFMask),

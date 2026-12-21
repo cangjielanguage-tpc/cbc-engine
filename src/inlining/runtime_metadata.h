@@ -29,7 +29,6 @@ struct PreparedInlineSite {
 
 struct PreparedSites {
     std::vector<PreparedInlineSite> sites;
-    std::vector<Interpretation::Literal> literals;
     ArgumentLayout arguments {};
 };
 

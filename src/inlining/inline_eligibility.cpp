@@ -19,7 +19,7 @@ bool WouldInlineRecursively(
             [function](const auto& frame) { return frame.function == function; });
     };
     // Trace lookup takes a cursor after an instruction, not its start.
-    auto owner = caller.FindInlineTraceFrame(callPos + RT::B3xi12::SIZE);
+    auto owner = caller.FindInlineTraceFrame(callPos + DIRECT_CALL_2I_SIZE);
     // Allow one direct self-call in the physical body. Copying an already
     // expanded version would import another copy of the caller as well.
     if (hasInlined(caller.ownerFuh) || (owner && callee.ownerFuh == caller.ownerFuh)) {

@@ -4,13 +4,15 @@
 #include "cbc/offsets_index.h"
 #include "inlining/runtime_frame.h"
 #include "interpreter/code.h"
-#include "interpreter/literals.h"
 
 #include <cstdint>
 #include <optional>
 #include <vector>
 
 namespace Cbc {
+
+// DIRECT_CALL_2I is encoded as a one-byte opcode followed by the callee address.
+inline constexpr uint32_t DIRECT_CALL_2I_SIZE = 1 + sizeof(uint64_t);
 
 namespace Emitter {
 class Segment;
@@ -24,8 +26,8 @@ struct RuntimeInstruction {
 
 struct BranchPatch {
     RT::Opcode opcode;
-    RT::Opcode newOpcode;
     uint32_t offset;
+    uint32_t size;
     int64_t operand;
 };
 
@@ -36,20 +38,16 @@ bool IsRuntimeBranch(RT::Opcode opcode);
 bool FitsBranchDelta(RT::Opcode opcode, int64_t delta);
 
 // Relocate branch positions and targets through the edits, then recompute each
-// displacement from the end of the relocated instruction. Use a literal when
-// required without overwriting an existing entry that may be shared.
+// displacement from the end of the relocated instruction.
 // Return nullopt if relocation or encoding fails. The bytecode is not modified.
 std::optional<std::vector<BranchPatch>> PrepareBranchPatches(
     const Interpretation::Code& code,
     const std::vector<RuntimeInstruction>& instructions,
-    const std::vector<RewrittenCodeEdit>& edits,
-    uint32_t literalBase,
-    std::vector<Interpretation::Literal>& literals
+    const std::vector<RewrittenCodeEdit>& edits
 );
 
 // Apply prepared patches in place without changing instruction sizes.
-// Update the opcode and the branch operand (a displacement or a literal index),
-// preserving the other encoded fields.
+// Update only the displacement, preserving the other encoded fields.
 void ApplyBranchPatches(uint8_t* bytecode, uint32_t bytecodeSize, const std::vector<BranchPatch>& patches);
 
 // Check for a nonempty body ending in RET or THROW with instructions that can use the inline frame.
@@ -60,28 +58,24 @@ struct RelocatedInlineBody {
     std::vector<RewrittenCodeEdit> edits;
 };
 
-// Relocate the callee's RT bytecode to its assigned frame area and rebase its
-// literal indices into the caller's merged table. Route every RET to the end
+// Relocate the callee's RT bytecode to its assigned frame area. Route every RET to the end
 // of the relocated body, where the caller will append the inline epilogue.
 // Record instruction size changes to retarget branches and relocate metadata.
 // Return nullopt if an operand or branch cannot be encoded.
 std::optional<RelocatedInlineBody> RelocateInlineBody(
     const Interpretation::Code& code,
     const std::vector<RuntimeInstruction>& instructions,
-    const FrameRelocation& frame,
-    uint32_t literalBase,
-    std::vector<Interpretation::Literal>& literals
+    const FrameRelocation& frame
 );
 
-// Rebase frame operands and ordinary literal indices, widening frame access
+// Rebase frame operands, widening frame access
 // instructions as needed. Return false if a frame or argument operand cannot
 // be encoded. Branch displacements are patched after assembly.
 bool EmitRelocatedInstruction(
     Emitter::Segment& output,
     const Interpretation::Code& code,
     const RuntimeInstruction& instruction,
-    const FrameRelocation& frame,
-    uint32_t literalBase
+    const FrameRelocation& frame
 );
 
 } // namespace Cbc

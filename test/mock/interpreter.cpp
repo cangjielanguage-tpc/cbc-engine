@@ -163,9 +163,7 @@ static void InterpreterI2CallTest(
     // slot N is located at frame.start + N * STACK_SLOT_SIZE - frameSize.
     auto frameStart = reinterpret_cast<uintptr_t>(frameSlots + stackSlotCount);
     Interpretation::Frame frame { frameStart };
-#ifdef CBC_ENGINE_ENABLE_INLINER
     const auto frameBot = frameStart - bytecode->frameSize;
-#endif
 
     IRegContainer iregs[IReg::COUNT];
     FRegContainer fregs[FReg::COUNT];
@@ -183,9 +181,9 @@ static void InterpreterI2CallTest(
     ectype->Put(IReg::TAIL_REG, Value::Primitive { .u64 = callerFrameBot });
     InterpretationStart(fuh, ectype);
 #ifdef CBC_ENGINE_ENABLE_INLINER
-    DoInterpretationLoop(ectype, frame, handle, s, frameStart - bytecode->frameSize, &fuh->base);
+    DoInterpretationLoop(ectype, frame, handle, s, frameBot, &fuh->base);
 #else
-    DoInterpretationLoop(ectype, frame, handle, s, frameStart - bytecode->frameSize);
+    DoInterpretationLoop(ectype, frame, handle, s, frameBot);
 #endif
     InterpretationEnd(fuh, ectype);
 

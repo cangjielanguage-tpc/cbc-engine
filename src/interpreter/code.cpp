@@ -86,7 +86,6 @@ Stream::Output& operator<<(Stream::Output& out, const ExecBytecodeInfo& bc)
     out2 << "version: " << bc.version << endl
          << "ownerFuh: " << Hex(bc.ownerFuh) << endl
          << "bytecodeSize: " << bc.code.bytecodeSize << endl
-         << "literalCount: " << bc.code.literals->size() << endl
          << "frameSize: " << bc.frameSize << endl
          << "staticFrameSize: " << bc.staticFrameSize << endl
          << "untypedSlotsCount: " << bc.untypedSlotCount << endl

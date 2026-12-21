@@ -5,14 +5,12 @@
 #include "cbc/frame.h"
 #include "engine/decode/decoder.h"
 #include "inlining/runtime_opcodes.h"
-#include "interpreter/literals.h"
 #include "utils/assertion.h"
 #include "utils/math.h"
 
 #include <algorithm>
 #include <cstddef>
 #include <cstring>
-#include <limits>
 #include <optional>
 
 namespace Cbc {
@@ -22,27 +20,17 @@ using Inlining::Branch;
 using Inlining::Info;
 using Inlining::Operand;
 
-struct BranchDestination {
-    int64_t offset;
-    std::optional<uint32_t> literalIndex;
-};
-
-BranchDestination BranchTarget(const Interpretation::Code& code, const RuntimeInstruction& instruction)
+int64_t BranchTarget(const Interpretation::Code& code, const RuntimeInstruction& instruction)
 {
-    auto* const end = code.bytecode + code.bytecodeSize;
-    Decoder::ByteReader reader(code.bytecode + instruction.offset, code.bytecode, end);
-
-    const auto branch    = Info(instruction.opcode).branch;
-    const auto operand   = branch == Branch::Signed32 ? RT::B5i32::Decode(reader).imm32.imm
-                                                      : static_cast<uint32_t>(RT::B3xi12::Decode(reader).xi12.imm12);
     const auto branchEnd = static_cast<int64_t>(instruction.offset) + instruction.size;
-    if (branch == Branch::SharedLiteral12) {
-        const auto delta = code.literals->at(operand).i64;
-        return BranchDestination { branchEnd + delta, operand };
+    if (Info(instruction.opcode).branch == Branch::Signed32) {
+        // The displacement is the trailing field in every 32-bit branch encoding.
+        int32_t delta;
+        std::memcpy(&delta, code.bytecode + branchEnd - sizeof(delta), sizeof(delta));
+        return branchEnd + delta;
     }
-    const auto bits  = branch == Branch::Signed32 ? 32 : 12;
-    const auto delta = static_cast<int64_t>(MathUtils::SignExtend<uint64_t>(operand, bits));
-    return BranchDestination { branchEnd + delta, std::nullopt };
+    Decoder::ByteReader reader(code.bytecode + instruction.offset, code.bytecode, code.bytecode + code.bytecodeSize);
+    return branchEnd + MathUtils::SignExtend<int64_t>(RT::B3xi12::Decode(reader).xi12.imm12, 12);
 }
 
 // Darwin AArch64 packs small arguments into the same eight-byte slot.
@@ -68,8 +56,7 @@ bool EmitRelocatedInstruction(
     Emitter::Segment& output,
     const Interpretation::Code& code,
     const RuntimeInstruction& instruction,
-    const FrameRelocation& frame,
-    uint32_t literalBase
+    const FrameRelocation& frame
 )
 {
     auto* begin = code.bytecode + instruction.offset;
@@ -84,38 +71,6 @@ bool EmitRelocatedInstruction(
     };
     const auto& info = Info(instruction.opcode);
     switch (info.operand) {
-        case Operand::LiteralCall: {
-            auto op       = RT::B3xi12::Decode(reader);
-            op.xi12.imm12 = static_cast<uint16_t>(op.xi12.imm12 + literalBase);
-            Encode(output, op);
-            break;
-        }
-        case Operand::LiteralNativeCall: {
-            auto op       = RT::B4xi12i8::Decode(reader);
-            op.xi12.imm12 = static_cast<uint16_t>(op.xi12.imm12 + literalBase);
-            Encode(output, op.opc);
-            Encode(output, op.xi12);
-            Encode(output, op.imm8);
-            break;
-        }
-        case Operand::LiteralBinary: {
-            auto op       = RT::B4xi12rr::Decode(reader);
-            op.xi12.imm12 = static_cast<uint16_t>(op.xi12.imm12 + literalBase);
-            Encode(output, op);
-            break;
-        }
-        case Operand::LiteralComparison: {
-            auto op       = RT::B5xi12ri12::Decode(reader);
-            op.ri12.imm12 = static_cast<uint16_t>(op.ri12.imm12 + literalBase);
-            Encode(output, op);
-            break;
-        }
-        case Operand::LiteralAddress: {
-            auto op       = RT::B4xri16::Decode(reader);
-            op.imm16.imm += literalBase;
-            Encode(output, op);
-            break;
-        }
         case Operand::FrameShort: {
             auto op     = RT::B4xi12rr::Decode(reader);
             const auto shifted = frame.FrameOffset(MathUtils::SignExtend(static_cast<int32_t>(op.xi12.imm12), 12));
@@ -323,15 +278,13 @@ bool FitsBranchDelta(RT::Opcode opcode, int64_t delta)
         return false;
     }
     const auto branch = Info(opcode).branch;
-    return branch != Branch::SharedLiteral12 && MathUtils::IsNBitsSigned(delta, branch == Branch::Signed32 ? 32 : 12);
+    return MathUtils::IsNBitsSigned(delta, branch == Branch::Signed32 ? 32 : 12);
 }
 
 std::optional<std::vector<BranchPatch>> PrepareBranchPatches(
     const Interpretation::Code& code,
     const std::vector<RuntimeInstruction>& instructions,
-    const std::vector<RewrittenCodeEdit>& edits,
-    uint32_t literalBase,
-    std::vector<Interpretation::Literal>& literals
+    const std::vector<RewrittenCodeEdit>& edits
 )
 {
     std::vector<BranchPatch> patches;
@@ -341,38 +294,25 @@ std::optional<std::vector<BranchPatch>> PrepareBranchPatches(
         }
 
         const auto oldTarget = BranchTarget(code, instruction);
+        if (oldTarget < 0 || oldTarget > code.bytecodeSize) {
+            return std::nullopt;
+        }
         const auto newOffset = RelocateRewrittenPosition(instruction.offset, edits);
-        const auto newTarget = RelocateRewrittenPosition(static_cast<uint32_t>(oldTarget.offset), edits);
+        const auto newTarget = RelocateRewrittenPosition(static_cast<uint32_t>(oldTarget), edits);
         if (!newOffset.has_value() || !newTarget.has_value()) {
             return std::nullopt;
         }
 
         const auto newEnd = static_cast<int64_t>(*newOffset) + instruction.size;
         const auto delta  = static_cast<int64_t>(*newTarget) - newEnd;
-        auto newOpcode    = instruction.opcode;
-        auto operand      = delta;
-        if (oldTarget.literalIndex.has_value() || !FitsBranchDelta(instruction.opcode, delta)) {
-            newOpcode = oldTarget.literalIndex ? instruction.opcode : Info(instruction.opcode).wide;
-            if (newOpcode == RT::Opcode::OPCODE_NUM) {
-                return std::nullopt;
-            }
-            if (oldTarget.literalIndex.has_value() &&
-                delta == oldTarget.offset - (static_cast<int64_t>(instruction.offset) + instruction.size)) {
-                operand = literalBase + *oldTarget.literalIndex;
-            } else {
-                if (literals.size() >= RT::LIT_TABLE_SIZE) {
-                    return std::nullopt;
-                }
-                // The old literal may also be used by other instructions.
-                operand = static_cast<int64_t>(literals.size());
-                literals.push_back({ .i64 = delta });
-            }
+        if (!FitsBranchDelta(instruction.opcode, delta)) {
+            return std::nullopt;
         }
         patches.push_back(BranchPatch {
             .opcode    = instruction.opcode,
-            .newOpcode = newOpcode,
             .offset    = *newOffset,
-            .operand   = operand,
+            .size      = instruction.size,
+            .operand   = delta,
         });
     }
     return patches;
@@ -383,10 +323,9 @@ void ApplyBranchPatches(uint8_t* bytecode, uint32_t bytecodeSize, const std::vec
     for (const auto& patch : patches) {
         ASSERT(patch.offset < bytecodeSize);
         ASSERT(bytecode[patch.offset] == static_cast<uint8_t>(patch.opcode));
-        bytecode[patch.offset] = static_cast<uint8_t>(patch.newOpcode);
-        switch (Info(patch.newOpcode).branch) {
-            case Branch::Signed12:
-            case Branch::SharedLiteral12: {
+        ASSERT(patch.size <= bytecodeSize - patch.offset);
+        switch (Info(patch.opcode).branch) {
+            case Branch::Signed12: {
                 ASSERT(bytecodeSize - patch.offset >= sizeof(uint8_t) + sizeof(uint16_t));
                 uint16_t encoded;
                 std::memcpy(&encoded, bytecode + patch.offset + sizeof(uint8_t), sizeof(encoded));
@@ -396,9 +335,9 @@ void ApplyBranchPatches(uint8_t* bytecode, uint32_t bytecodeSize, const std::vec
                 break;
             }
             case Branch::Signed32: {
-                ASSERT(bytecodeSize - patch.offset >= sizeof(uint8_t) + sizeof(uint32_t));
+                ASSERT(patch.size >= sizeof(uint8_t) + sizeof(uint32_t));
                 const auto encoded = static_cast<uint32_t>(static_cast<int32_t>(patch.operand));
-                std::memcpy(bytecode + patch.offset + sizeof(uint8_t), &encoded, sizeof(encoded));
+                std::memcpy(bytecode + patch.offset + patch.size - sizeof(encoded), &encoded, sizeof(encoded));
                 break;
             }
             case Branch::None: FATAL("Unsupported runtime branch patch");
@@ -421,9 +360,7 @@ bool IsSupportedBody(const std::vector<RuntimeInstruction>& instructions)
 std::optional<RelocatedInlineBody> RelocateInlineBody(
     const Interpretation::Code& code,
     const std::vector<RuntimeInstruction>& instructions,
-    const FrameRelocation& frame,
-    uint32_t literalBase,
-    std::vector<Interpretation::Literal>& literals
+    const FrameRelocation& frame
 )
 {
     if (!IsSupportedBody(instructions)) {
@@ -440,7 +377,7 @@ std::optional<RelocatedInlineBody> RelocateInlineBody(
         if (Info(instruction.opcode).operand == Operand::Return) {
             earlyReturns.push_back(static_cast<uint32_t>(begin));
             Encode(output, RT::B5i32 { .opc = RT::Opcode::JMP32, .imm32 = { .imm = 0 } });
-        } else if (!EmitRelocatedInstruction(output, code, instruction, frame, literalBase)) {
+        } else if (!EmitRelocatedInstruction(output, code, instruction, frame)) {
             return std::nullopt;
         }
         const auto size = static_cast<uint32_t>(output.Pos() - begin);
@@ -453,16 +390,20 @@ std::optional<RelocatedInlineBody> RelocateInlineBody(
         edits.push_back({ ret.offset, ret.offset + ret.size, 0 });
     }
     auto body    = output.Finish();
-    auto patches = PrepareBranchPatches(code, instructions, edits, literalBase, literals);
+    auto patches = PrepareBranchPatches(code, instructions, edits);
     if (!patches.has_value()) {
         return std::nullopt;
     }
     for (auto offset : earlyReturns) {
+        const auto delta = static_cast<int64_t>(body.Size()) - offset - RT::B5i32::SIZE;
+        if (!FitsBranchDelta(RT::Opcode::JMP32, delta)) {
+            return std::nullopt;
+        }
         patches->push_back(BranchPatch {
             .opcode    = RT::Opcode::JMP32,
-            .newOpcode = RT::Opcode::JMP32,
             .offset    = offset,
-            .operand   = static_cast<int64_t>(body.Size()) - offset - RT::B5i32::SIZE,
+            .size      = RT::B5i32::SIZE,
+            .operand   = delta,
         });
     }
     ApplyBranchPatches(body.Data(), body.Size(), *patches);

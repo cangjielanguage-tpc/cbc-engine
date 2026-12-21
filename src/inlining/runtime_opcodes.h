@@ -12,12 +12,6 @@ enum class Operand : uint8_t {
     CallerOnly,
     Return,
 
-    LiteralCall,
-    LiteralNativeCall,
-    LiteralBinary,
-    LiteralComparison,
-    LiteralAddress,
-
     FrameShort,
     FrameLong,
     FrameImmediate,
@@ -41,8 +35,7 @@ enum class Operand : uint8_t {
 enum class Branch : uint8_t {
     None,
     Signed12,
-    Signed32,
-    SharedLiteral12
+    Signed32
 };
 
 struct InstructionInfo {
@@ -60,34 +53,25 @@ constexpr InstructionInfo Classify(RT::Opcode opcode)
         case Op::HALT: return { Operand::CallerOnly };
         case Op::RET:  return { Operand::Return };
 
-        case Op::BCC16I:        return { Operand::Copy, Branch::Signed12, Op::BCC16L };
-        case Op::BCC32I:        return { Operand::Copy, Branch::Signed12, Op::BCC32L };
-        case Op::BCC64I:        return { Operand::Copy, Branch::Signed12, Op::BCC64L };
-        case Op::BCC16L:        return { Operand::Copy, Branch::SharedLiteral12 };
-        case Op::BCC32L:        return { Operand::Copy, Branch::SharedLiteral12 };
-        case Op::BCC64L:        return { Operand::Copy, Branch::SharedLiteral12 };
-        case Op::BCCI32I:       return { Operand::Copy, Branch::Signed12, Op::BCCI32L };
-        case Op::BCCI64I:       return { Operand::Copy, Branch::Signed12, Op::BCCI64L };
-        case Op::BCCI32L:       return { Operand::Copy, Branch::SharedLiteral12 };
-        case Op::BCCI64L:       return { Operand::Copy, Branch::SharedLiteral12 };
-        case Op::BCCL32I:       return { Operand::LiteralComparison, Branch::Signed12, Op::BCCL32L };
-        case Op::BCCL64I:       return { Operand::LiteralComparison, Branch::Signed12, Op::BCCL64L };
-        case Op::BCCL32L:       return { Operand::LiteralComparison, Branch::SharedLiteral12 };
-        case Op::BCCL64L:       return { Operand::LiteralComparison, Branch::SharedLiteral12 };
+        case Op::BCC16:
+        case Op::BCC32:
+        case Op::BCC64:
+        case Op::BCCI32I:
+        case Op::BCCI64I:
+        case Op::BCCI32W:
+        case Op::BCCI64W:
         case Op::JMP32:         return { Operand::Copy, Branch::Signed32 };
         case Op::BRANCH_IS_REF: return { Operand::Copy, Branch::Signed12 };
 
         case Op::DIRECT_CALL_2I:
-        case Op::DIRECT_CALL_2C: return { Operand::LiteralCall };
-        case Op::DIRECT_CALL_2N: return { Operand::LiteralNativeCall };
-
-        case Op::BINI32L:
-        case Op::BINI64L:
-        case Op::SCCI32L:
-        case Op::SCCI64L: return { Operand::LiteralBinary };
-
+        case Op::DIRECT_CALL_2C:
+        case Op::DIRECT_CALL_2N:
+        case Op::BINI32W:
+        case Op::BINI64W:
+        case Op::SCCI32W:
+        case Op::SCCI64W:
         case Op::LOAD_ADDR:
-        case Op::STORE_ADDR: return { Operand::LiteralAddress };
+        case Op::STORE_ADDR: return { Operand::Copy };
 
         case Op::LOAD_FRAME:    return { Operand::FrameShort, Branch::None, Op::LOAD_LONG_FRAME };
         case Op::LOAD_FRAME_F:  return { Operand::FrameShort, Branch::None, Op::LOAD_LONG_FRAME_F };
