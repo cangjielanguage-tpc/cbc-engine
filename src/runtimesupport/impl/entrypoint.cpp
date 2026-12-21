@@ -33,6 +33,7 @@
 #include "runtimesupport/impl/rt_syms.h"
 #include "runtimesupport/typeinfo_factory.h"
 #include "utils/assertion.h"
+#include "utils/float16.h"
 #include "utils/logger.h"
 #include "utils/ostream.h"
 #include "utils/rt_logger.h"
@@ -568,7 +569,7 @@ CBC_EXPORT void engine_invoke_function(FunctionHandle* handle, void* result, ...
             case CbcTypeKind::U32:  value.u64 = va_arg(args, uint32_t); break;
             case CbcTypeKind::I64:  value.u64 = va_arg(args, int64_t); break;
             case CbcTypeKind::U64:  value.u64 = va_arg(args, uint64_t); break;
-            case CbcTypeKind::F16:  value.f16 = va_arg(args, double); break;
+            case CbcTypeKind::F16:  value.f16 = Utils::F64toF16(va_arg(args, double)); break;
             case CbcTypeKind::F32:  value.f32 = va_arg(args, double); break;
             case CbcTypeKind::F64:  value.f64 = va_arg(args, double); break;
             default:                FATAL("Unsupported N2I argument kind: %d", argument.kind);
