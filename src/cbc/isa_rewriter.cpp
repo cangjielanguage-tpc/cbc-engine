@@ -11,6 +11,7 @@
 #include "cbc/isa_parser.h"
 #include "cbc/isa_rt.h"
 #include "cbc/move_resolver.h"
+#include "engine/cfunc_wrappers.h"
 #include "engine/engine.h"
 #include "engine/image/flags.h"
 #include "engine/resolving_output.h"
@@ -37,6 +38,7 @@
 #include <cstdint>
 #include <cstring>
 #include <optional>
+#include <string>
 #include <sys/types.h>
 #include <variant>
 
@@ -1389,9 +1391,18 @@ public:
         UNWRAP_OPT(method, resolver.Query(Index<DirectCall>(methodId)), Fail);
         if (auto data = std::get_if<DirectCall::Compiled>(&method->data)) {
             emit.MovImm(Format::Width::W64, dst, data->funcPtr);
-        } else {
-            Fail();
+            return;
         }
+
+        auto type     = Decode::Read(session, Engine::ExtractTypeDefIdentifier(method->refType.term));
+        auto typeName = Decode::Read(session, type.GetName());
+        auto address  = Engine::FindCFuncWrapper(typeName, method->name);
+        if (address == nullptr) {
+            Fail("No C wrapper registered for " + std::string(typeName) + "." + std::string(method->name));
+            return;
+        }
+
+        emit.MovImm(Format::Width::W64, dst, reinterpret_cast<uintptr_t>(address));
     }
 
     void CallCFunc(IReg target, uint32_t methodId, Utils::Span<const Location> args) override
