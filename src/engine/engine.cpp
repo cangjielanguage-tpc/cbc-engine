@@ -20,6 +20,7 @@
 #include <cstring>
 #include <memory>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <unordered_set>
 
@@ -231,15 +232,14 @@ static Dependencies ReadDependencies(
 )
 {
     static constexpr char delim = ':';
-    std::unordered_set<std::string_view> names;
+    std::unordered_set<std::string> names;
     Utils::Vector<Utils::SharedObject> objects(std::move(base));
     Utils::Vector<char> nameBuffer;
 
     auto addObject = [&](std::string_view name) {
-        if (names.find(name) != names.end()) {
+        if (!names.emplace(name).second) {
             return;
         }
-        names.emplace(name);
         auto obj = Utils::SharedObject::Open(UpdateSharedObjName(name));
         if (obj.IsOpened()) {
             objects.EmplaceBack(std::move(obj));
