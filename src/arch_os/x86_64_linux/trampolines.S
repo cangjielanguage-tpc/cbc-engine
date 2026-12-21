@@ -13,6 +13,12 @@
     #define engine_log_int_end _engine_log_int_end
     #define engine_c2i_call_pc_start _engine_c2i_call_pc_start
     #define engine_c2i_call_pc_end _engine_c2i_call_pc_end
+    #define engine_n2i_call_pc_start _engine_n2i_call_pc_start
+    #define engine_n2i_call_pc_end _engine_n2i_call_pc_end
+    #define engine_call_n2i _engine_call_n2i
+    #define engine_get_published_unwind_context _engine_get_published_unwind_context
+    #define engine_set_published_unwind_context _engine_set_published_unwind_context
+    #define engine_set_stack_grow _engine_set_stack_grow
     #define engine_trampolines_dyn_start _engine_trampolines_dyn_start
     #define engine_trampolines_dyn_end _engine_trampolines_dyn_end
     #define engine_trampolines_dyn_sret_start _engine_trampolines_dyn_sret_start
@@ -83,6 +89,8 @@
 // exported
 declare_hidden engine_c2i_call_pc_start
 declare_hidden engine_c2i_call_pc_end
+declare_hidden engine_n2i_call_pc_start
+declare_hidden engine_n2i_call_pc_end
 declare_hidden engine_trampolines_dyn_start
 declare_hidden engine_trampolines_dyn_end
 declare_hidden engine_trampolines_dyn_sret_start
@@ -117,6 +125,10 @@ declare_hidden engine_exception_start
 declare_hidden engine_exception_end
 declare_hidden engine_future_execute_function
 declare_hidden engine_set_runtime_cjthread_handle_function
+declare_hidden engine_get_published_unwind_context
+declare_hidden engine_set_published_unwind_context
+declare_hidden engine_set_stack_grow
+declare_hidden engine_call_n2i
 
 // --- SECTION BSS ---
 #ifdef __APPLE__
@@ -158,6 +170,12 @@ engine_set_runtime_cjthread_handle_function:
   .skip 8
 engine_newobject_pinned_function:
   .skip 8
+engine_get_published_unwind_context:
+  .skip 8
+engine_set_published_unwind_context:
+  .skip 8
+engine_set_stack_grow:
+  .skip 8
 
 // --- SECTION TEXT ---
 #ifdef __APPLE__
@@ -165,6 +183,103 @@ engine_newobject_pinned_function:
 #else
 .section .text
 #endif
+
+.balign 16
+// expects: (rdi: fuh, rsi: ectype, rdx: TLS, rcx: tail, r8: result registers)
+// System-V ABI; preserves all callee-saved registers, including TLS_REG.
+engine_n2i_call_pc_start:
+engine_call_n2i:
+FUNC_START engine_call_n2i
+// Frame layout (offsets from FP):
+// +------------------------------------+
+// | Return Address                     |
+// +------------------------------------+
+// | Saved Frame Pointer (Old FP)       | <-- FP
+// +------------------------------------+
+// | Saved unwind state                 | -0x08
+// | Saved native PC                    | -0x10
+// | Saved native FA                    | -0x18
+// | Unused                            | -0x20
+// | Saved rbx (ECTYPE_REG)             | -0x28
+// | Saved r13                          | -0x30
+// | Saved r14                          | -0x38
+// | Saved r15 (TLS_REG)                | -0x40
+// | Tail storage                       | -0x48
+// | FunctionHandle                     | -0x50
+// | Result registers pointer           | -0x58
+// | Alignment                          | -0x60 <-- SP
+// +------------------------------------+
+// N2IGetUnwind uses saved FA/PC to skip native frames.
+  push  rbp
+  mov   rbp, rsp
+  sub   rsp, 0x60
+
+  mov   [rbp - 0x28], rbx
+  mov   [rbp - 0x30], r13
+  mov   [rbp - 0x38], r14
+  mov   [rbp - 0x40], r15
+  mov   [rbp - 0x48], rcx
+  mov   [rbp - 0x50], rdi
+  mov   [rbp - 0x58], r8
+  mov   ECTYPE_REG, rsi
+  mov   TLS_REG, rdx
+
+  // Snapshot native context.
+  lea   rdi, [rbp - N2I_SAVED_FA_OFFSET] // DYN_UnwindContext: FA, PC, state
+  call  [rip + engine_get_published_unwind_context]
+
+  // Prevent stack expansion.
+  xor   edi, edi
+  call  [rip + engine_set_stack_grow]
+
+  // Update unwind context to normal.
+  xor   edi, edi
+  xor   esi, esi
+  mov   edx, UNWIND_STATE_NORMAL
+  call  [rip + engine_set_published_unwind_context]
+
+  // Set TR from prepared tail.
+  mov   rax, [rbp - 0x48]
+  mov   [ECTYPE_REG + TAIL_REG_OFFS], rax
+
+  mov   rdi, [rbp - 0x50]
+  call  perform_2i_call
+
+  // Set scalar results.
+  mov   rcx, [rbp - 0x58]
+  mov   rax, [ECTYPE_REG + ECTYPE_IREGS_OFFSET + ECTYPE_REG_SIZE]
+  mov   [rcx], rax
+  mov   rax, [ECTYPE_REG + ECTYPE_FREGS_OFFSET]
+  mov   [rcx + 8], rax
+
+  // Count down stack-growth restriction.
+  mov   edi, 1
+  call  [rip + engine_set_stack_grow]
+
+.Ln2i_restore_context:
+  // Restore native context before saferegion re-entry.
+  mov   rdi, [rbp - N2I_SAVED_FA_OFFSET]
+  mov   rsi, [rbp - N2I_SAVED_PC_OFFSET]
+  mov   rdx, [rbp - 0x08]
+  call  [rip + engine_set_published_unwind_context]
+
+  mov   rbx, [rbp - 0x28]
+  mov   r13, [rbp - 0x30]
+  mov   r14, [rbp - 0x38]
+  mov   r15, [rbp - 0x40]
+  mov   rsp, rbp
+  pop   rbp
+  ret
+
+.Lhandle_n2i_exception:
+  // The thrower releases the restriction; the N2I return PC keeps the exception pending.
+  call  [rip + engine_throw_out_of_interpreter]
+  mov   rcx, [rbp - 0x58]
+  mov   QWORD PTR [rcx], 0 // result is unspecified on exceptional return
+  mov   QWORD PTR [rcx + 8], 0
+  jmp   .Ln2i_restore_context
+FUNC_END engine_call_n2i
+engine_n2i_call_pc_end:
 
 .macro push_lst regs:vararg
   .irp reg, \regs
@@ -920,6 +1035,15 @@ engine_soe_landing_pad:
   pop rbp
   pop rsi // ret addr
 
+.Lcheck_n2i_exception_boundary:
+  lea   rax, [rip + engine_n2i_call_pc_start]
+  cmp   rsi, rax
+  jb    .Lcheck_c2i_exception_boundary
+  lea   rax, [rip + engine_n2i_call_pc_end]
+  cmp   rsi, rax
+  jb    .Lhandle_n2i_exception
+
+.Lcheck_c2i_exception_boundary:
   // Check if next method is C2I adapter
   lea   rax, [rip + engine_c2i_call_pc_start]
   cmp   rsi, rax

@@ -4,7 +4,7 @@ namespace Cbc {
 
 AbiAssigner::AbiAssigner(const PlatformDescription& desc) : desc(desc), iargIdx(0), fargIdx(0), stackBytes(0) {}
 
-static uint32_t StackArgSize(CbcTypeKind kind, bool compact)
+uint32_t StackArgSize(CbcTypeKind kind, bool compact)
 {
     if (!compact) {
         return STACK_SLOT_SIZE;

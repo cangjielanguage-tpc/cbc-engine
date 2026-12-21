@@ -14,6 +14,8 @@ extern "C" {
 
 extern void engine_c2i_call_pc_start();
 extern void engine_c2i_call_pc_end();
+extern void engine_n2i_call_pc_start();
+extern void engine_n2i_call_pc_end();
 extern void engine_trampolines_direct_start();
 extern void engine_trampolines_dyn_start();
 extern void engine_trampolines_dyn_end();
@@ -21,6 +23,7 @@ extern void engine_trampolines_dyn_sret_start();
 extern void engine_trampolines_dyn_sret_end();
 extern void engine_trampolines_dyn_static_start();
 extern void engine_trampolines_dyn_static_end();
+extern void engine_call_n2i(void* fuh, void* ectype, void* tls, void* tail, uint64_t* results);
 extern void engine_iregs_only_c2i_call();
 extern void engine_all_regs_c2i_call();
 extern void common_landing_pad();
@@ -36,6 +39,9 @@ extern void engine_c_abi_adapter_end();
 extern void (*engine_stack_grow_stub)();
 extern void (*engine_i2n_stub)();
 extern void* (*engine_tls_function)();
+extern void (*engine_get_published_unwind_context)(DYN_UnwindContext* context);
+extern void (*engine_set_published_unwind_context)(void* fa, void* pc, DYN_UnwindState state);
+extern void (*engine_set_stack_grow)(bool enable);
 extern void (*engine_implicit_exception_thrower)(int kind);
 extern void* engine_future_execute_function;
 extern void* engine_set_runtime_cjthread_handle_function;

@@ -16,8 +16,19 @@
 #define THUNK_OP_COUNT 14
 
 #define TLS_STACK_BORDER_OFFSET 40
-#define TLS_FIBER_DATA_OFFSET 16
-#define FIBER_DATA_ECTYPE_OFFSET 16
+#define TLS_FIBER_DATA_OFFSET 8
+// Mutator layout depends on the target C++ library and pthread ABI.
+#if defined(__ANDROID__) && defined(__aarch64__)
+    #define FIBER_DATA_ECTYPE_OFFSET 528
+#elif defined(__APPLE__) && (defined(__aarch64__) || defined(__x86_64__))
+    #define FIBER_DATA_ECTYPE_OFFSET 576
+#elif defined(__linux__) && defined(__aarch64__)
+    #define FIBER_DATA_ECTYPE_OFFSET 560
+#elif defined(__linux__) && defined(__x86_64__)
+    #define FIBER_DATA_ECTYPE_OFFSET 544
+#else
+    #error Unsupported runtime TLS layout
+#endif
 
 #define ECTYPE_IACC_NUM 14
 #define ECTYPE_REG_SIZE 8
@@ -27,8 +38,8 @@
 #define ECTYPE_IACC_OFFSET (ECTYPE_IREGS_OFFSET + ECTYPE_REG_SIZE * ECTYPE_IACC_NUM)
 
 #define ECTYPE_FUNC_COUNTER_OFFSET 248
-#define N2I_SAVED_FA_OFFSET 16
-#define N2I_SAVED_PC_OFFSET 8
+#define N2I_SAVED_FA_OFFSET 24
+#define N2I_SAVED_PC_OFFSET 16
 #define UNWIND_STATE_NORMAL 0
 #define UNWIND_STATE_NATIVE 1
 

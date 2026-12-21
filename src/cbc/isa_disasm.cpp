@@ -355,7 +355,7 @@ struct IsaDisasm : public IsaParser {
         stream.PrintLn("call.interf.g {}, @{}{}", argnum, method, ArgsStr(args));
     }
 
-    void LeaCForeign(IReg dst, uint32_t method) override { stream.PrintLn("lea.cforeign {}, @{}", dst, method); }
+    void LeaCFunc(IReg dst, uint32_t method) override { stream.PrintLn("lea.cfunc {}, @{}", dst, method); }
 
     void CallCFunc(IReg target, uint32_t methodId, Utils::Span<const Location> args) override
     {

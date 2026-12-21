@@ -171,7 +171,7 @@ protected:
     virtual void LeaGeneric(IReg dst, IReg base, IReg ti, uint32_t field)                 = 0;
     virtual void LeaBox(IReg dst, IReg base)                                              = 0;
 
-    virtual void LeaCForeign(IReg dst, uint32_t methodId)                                    = 0;
+    virtual void LeaCFunc(IReg dst, uint32_t methodId)                                       = 0;
     virtual void CallCFunc(IReg target, uint32_t methodId, Utils::Span<const Location> args) = 0;
     virtual void St(AnyReg src, IReg base, uint32_t field)                                   = 0;
     virtual void StStatic(AnyReg src, uint32_t field)                                        = 0;

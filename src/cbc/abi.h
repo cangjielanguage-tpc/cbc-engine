@@ -9,6 +9,8 @@
 
 namespace Cbc {
 
+uint32_t StackArgSize(CbcTypeKind kind, bool compact);
+
 template <typename ArgType> struct ArgTypeTraits {
     CbcTypeKind Kind(const ArgType& t);
 };

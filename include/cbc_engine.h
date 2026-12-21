@@ -1,6 +1,7 @@
 #ifndef CBC_ENGINE_H
 #define CBC_ENGINE_H
 
+#include <stddef.h>
 #include <stdint.h>
 #define CBC_EXPORT __attribute__((visibility("default"), used))
 
@@ -160,6 +161,13 @@ typedef struct CbcFunction {
     void* code;
     struct FunctionHandle* fuh;
 } CbcFunction;
+
+/// Invoke a dynamic interpreted handle on an initialized, registered Cangjie thread.
+/// Arguments follow signature order with C default promotions;
+/// Structs can only be passed by value (in accordance with Cangjie ABI).
+/// Result points to storage of the declared return type, or is NULL for void.
+/// Escaping exceptions return to native code with an unspecified result, then rethrow at I2N.
+CBC_EXPORT void engine_invoke_function(struct FunctionHandle* fuh, void* result, ...);
 
 /// Query the function with the given type and function names.
 /// The type name is the full name of the enclosing type and may itself contain

@@ -11,6 +11,12 @@
     #define engine_log_int_end _engine_log_int_end
     #define engine_c2i_call_pc_start _engine_c2i_call_pc_start
     #define engine_c2i_call_pc_end _engine_c2i_call_pc_end
+    #define engine_call_n2i _engine_call_n2i
+    #define engine_n2i_call_pc_start _engine_n2i_call_pc_start
+    #define engine_n2i_call_pc_end _engine_n2i_call_pc_end
+    #define engine_get_published_unwind_context _engine_get_published_unwind_context
+    #define engine_set_published_unwind_context _engine_set_published_unwind_context
+    #define engine_set_stack_grow _engine_set_stack_grow
     #define engine_trampolines_dyn_start _engine_trampolines_dyn_start
     #define engine_trampolines_dyn_end _engine_trampolines_dyn_end
     #define engine_trampolines_dyn_sret_start _engine_trampolines_dyn_sret_start
@@ -115,6 +121,12 @@ UNWIND_HINT_PROLOGUE_OFFS 16
 // exported
 declare_hidden engine_c2i_call_pc_start
 declare_hidden engine_c2i_call_pc_end
+declare_hidden engine_n2i_call_pc_start
+declare_hidden engine_n2i_call_pc_end
+declare_hidden engine_get_published_unwind_context
+declare_hidden engine_set_published_unwind_context
+declare_hidden engine_set_stack_grow
+declare_hidden engine_call_n2i
 declare_hidden engine_trampolines_dyn_start
 declare_hidden engine_trampolines_dyn_end
 declare_hidden engine_trampolines_dyn_sret_start
@@ -191,6 +203,12 @@ engine_set_runtime_cjthread_handle_function:
   .skip 8
 engine_newobject_pinned_function:
   .skip 8
+engine_get_published_unwind_context:
+  .skip 8
+engine_set_published_unwind_context:
+  .skip 8
+engine_set_stack_grow:
+  .skip 8
 
 // --- SECTION TEXT ---
 #ifdef __APPLE__
@@ -198,6 +216,100 @@ engine_newobject_pinned_function:
 #else
 .section .text
 #endif
+
+.balign 16
+// expects: (x0: fuh, x1: ectype, x2: TLS, x3: tail, x4: result registers)
+// Preserves the native ABI callee-saved registers, including TLS_REG.
+engine_call_n2i:
+FUNC_START engine_call_n2i
+CFI_LABEL engine_n2i_call_pc_start
+// Frame layout (offsets from FP):
+// | Saved FP, LR                       |  0x00
+// | Saved unwind state                 | -0x08
+// | Saved native PC                    | -0x10
+// | Saved native FA                    | -0x18
+// | Unused                             | -0x20
+// | Saved x19, x20                     | -0x30
+// | Saved x21, x28                     | -0x40
+// | FunctionHandle, tail storage       | -0x50
+// | Result registers pointer, padding  | -0x60 <-- SP
+// N2IGetUnwind uses saved FA/PC to skip native frames.
+  stp   x29, x30, [sp, #-16]!
+  UNWIND_HINT_PROLOGUE
+  mov   x29, sp
+  .cfi_def_cfa_register 29
+  sub   sp, sp, #0x60
+
+  stp   x19, x20, [x29, #-0x30]
+  stp   x21, x28, [x29, #-0x40]
+  stp   x0, x3, [x29, #-0x50]
+  str   x4, [x29, #-0x60]
+  mov   ECTYPE_REG, x1
+  mov   TLS_REG, x2
+
+  // Snapshot native context.
+  sub   x0, x29, #N2I_SAVED_FA_OFFSET // DYN_UnwindContext: FA, PC, state
+  adrp  x10, Page(engine_get_published_unwind_context)
+  ldr   x10, [x10, PageOff(engine_get_published_unwind_context)]
+  blr   x10
+
+  // Prevent stack expansion.
+  mov   x0, #0
+  adrp  x10, Page(engine_set_stack_grow)
+  ldr   x10, [x10, PageOff(engine_set_stack_grow)]
+  blr   x10
+
+  // Update unwind context to normal.
+  mov   x0, #0
+  mov   x1, #0
+  mov   x2, #UNWIND_STATE_NORMAL
+  adrp  x10, Page(engine_set_published_unwind_context)
+  ldr   x10, [x10, PageOff(engine_set_published_unwind_context)]
+  blr   x10
+
+  // Set TR from prepared tail.
+  ldp   x0, x1, [x29, #-0x50]
+  str   x1, [ECTYPE_REG, #TAIL_REG_OFFS]
+
+  bl    perform_2i_call
+
+  // Set scalar results.
+  ldr   x9, [ECTYPE_REG, #(ECTYPE_IREGS_OFFSET + ECTYPE_REG_SIZE)]
+  ldr   x10, [ECTYPE_REG, #ECTYPE_FREGS_OFFSET]
+  ldr   x11, [x29, #-0x60]
+  stp   x9, x10, [x11]
+
+  // Count down stack-growth restriction.
+  mov   x0, #1
+  adrp  x10, Page(engine_set_stack_grow)
+  ldr   x10, [x10, PageOff(engine_set_stack_grow)]
+  blr   x10
+
+CFI_LABEL .Ln2i_restore_context
+  // Restore native context before saferegion re-entry.
+  ldp   x0, x1, [x29, #-N2I_SAVED_FA_OFFSET]
+  ldr   x2, [x29, #-8]
+  adrp  x10, Page(engine_set_published_unwind_context)
+  ldr   x10, [x10, PageOff(engine_set_published_unwind_context)]
+  blr   x10
+
+  ldp   x19, x20, [x29, #-0x30]
+  ldp   x21, x28, [x29, #-0x40]
+  mov   sp, x29
+  ldp   x29, x30, [sp], #16
+  .cfi_def_cfa 31, 0
+  ret
+  .cfi_def_cfa 29, 16
+CFI_LABEL .Lhandle_n2i_exception
+  // The thrower releases the restriction; the N2I return PC keeps the exception pending.
+  adrp  x10, Page(engine_throw_out_of_interpreter)
+  ldr   x10, [x10, PageOff(engine_throw_out_of_interpreter)]
+  blr   x10
+  ldr   x9, [x29, #-0x60]
+  stp   xzr, xzr, [x9] // result is unspecified on exceptional return
+  b     .Ln2i_restore_context
+FUNC_END engine_call_n2i
+engine_n2i_call_pc_end:
 
 .macro PUSH_REGS list_reg, stack_reg, exec_info_reg, tmp1, tmp2
     ldr   \list_reg, [\exec_info_reg, #EXEC_BYTECODE_INFO_SAVED_IREGS_OFFSET]
@@ -939,6 +1051,15 @@ engine_soe_landing_pad:
   mov   sp, x29
   ldp   x29, x30, [sp], #16
 
+  // N2I returns to native code with the exception pending.
+  adr   x9, engine_n2i_call_pc_start
+  cmp   x30, x9
+  b.lo  .Lcheck_c2i_exception_boundary
+  adr   x9, engine_n2i_call_pc_end
+  cmp   x30, x9
+  b.lo  .Lhandle_n2i_exception
+
+CFI_LABEL .Lcheck_c2i_exception_boundary
   // Check if next method is C2I adapter
   adr   x9, engine_c2i_call_pc_start
   cmp   x30, x9
