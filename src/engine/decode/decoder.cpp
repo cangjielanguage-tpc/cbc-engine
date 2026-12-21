@@ -13,8 +13,6 @@
 
 namespace Decode {
 
-static constexpr size_t OFFSET_ADJUSTMENT = Image::POOL_OFFSET_ADJUSTMENT;
-
 // ------------------ Utilities ------------------
 
 template <typename K> struct Hash;
@@ -100,79 +98,6 @@ Image::MemberIndex<void> Reader::ReadIndex(IO::StreamFileReader& reader, FileId 
     return Image::MemberIndex<void>(file, bucketTableOffs, bucketTableSize, bucketsOffs, bucketsSize);
 }
 
-// ------------------ AOT data decoding ------------------
-
-template <typename T>
-static Identifier<T> FindAotData(IO::RandomAccessFile* file, uint32_t id, Image::MemberIndex<T> const* index)
-{
-    for (auto v : FindBucketRange<T>(file, *index, id)) {
-        auto offset  = v.GetOffset();
-        auto entryId = ReadAt(file, offset + OFFSET_ADJUSTMENT);
-        if (id == entryId) {
-            return v;
-        }
-    }
-    FATAL("Incorrect encoding of aot data");
-}
-
-template <>
-Image::DirectCallAotData Decoder::GetAotData<Image::DirectCallAotData>(RefIdentifier<Image::MethodReference> index)
-{
-    auto [cbc, raf] = session.File(index.GetFileId());
-    auto id         = FindAotData(&raf, index.GetIndex(), &cbc.GetDirectCallAotTable());
-
-    // skip index
-    IO::StreamFileReader reader(raf, OFFSET_ADJUSTMENT + id.GetOffset() + 4);
-    auto name = Image::Offset<Image::String>(reader.ReadU32());
-    return { Image::Identifier(name, index.GetFileId()) };
-}
-
-template <>
-Image::VirtualCallAotData Decoder::GetAotData<Image::VirtualCallAotData>(RefIdentifier<Image::MethodReference> index)
-{
-    auto [cbc, raf] = session.File(index.GetFileId());
-    auto id         = FindAotData(&raf, index.GetIndex(), &cbc.GetVirtualCallAotTable());
-
-    // skip index
-    IO::StreamFileReader reader(raf, OFFSET_ADJUSTMENT + id.GetOffset() + 4);
-    return { reader.ReadU16(), reader.ReadU16() };
-}
-
-template <>
-Image::InterfaceCallAotData Decoder::GetAotData<Image::InterfaceCallAotData>(RefIdentifier<Image::MethodReference> index
-)
-{
-    auto [cbc, raf] = session.File(index.GetFileId());
-    auto id         = FindAotData(&raf, index.GetIndex(), &cbc.GetInterfaceCallAotTable());
-
-    // skip index
-    IO::StreamFileReader reader(raf, OFFSET_ADJUSTMENT + id.GetOffset() + 4);
-    return { reader.ReadU16() };
-}
-
-template <>
-Image::StaticFieldAotData Decoder::GetAotData<Image::StaticFieldAotData>(RefIdentifier<Image::FieldReference> index)
-{
-    auto [cbc, raf] = session.File(index.GetFileId());
-    auto id         = FindAotData(&raf, index.GetIndex(), &cbc.GetStaticFieldAotTable());
-
-    // skip index
-    IO::StreamFileReader reader(raf, OFFSET_ADJUSTMENT + id.GetOffset() + 4);
-    auto name = Image::Offset<Image::String>(reader.ReadU32());
-    return { Image::Identifier(name, index.GetFileId()) };
-}
-
-template <>
-Image::InstanceFieldAotData Decoder::GetAotData<Image::InstanceFieldAotData>(RefIdentifier<Image::FieldReference> index)
-{
-    auto [cbc, raf] = session.File(index.GetFileId());
-    auto id         = FindAotData(&raf, index.GetIndex(), &cbc.GetInstanceFieldAotTable());
-
-    // skip index
-    IO::StreamFileReader reader(raf, OFFSET_ADJUSTMENT + id.GetOffset() + 4);
-    return { reader.ReadU32() };
-}
-
 // ------------------ Hash table range ------------------
 
 template <typename T>
@@ -221,9 +146,10 @@ template <typename T> bool HashTableRange<T>::Iterator::operator==(HashTableRang
 
 template <typename T> static bool CompareName(IO::RandomAccessFile* file, Image::Offset<T> offs, std::string_view str)
 {
-    IO::StreamFileReader reader(file, OFFSET_ADJUSTMENT + offs);
+    auto poolOffset = file->ReadU32(8);
+    IO::StreamFileReader reader(file, poolOffset + offs);
     auto strOffs = Image::Offset<Image::String>(reader.ReadU32());
-    IO::StreamFileReader stringReader(file, OFFSET_ADJUSTMENT + strOffs);
+    IO::StreamFileReader stringReader(file, poolOffset + strOffs);
     uint32_t size = stringReader.ReadULEB();
     if (str.size() != size) {
         return false;

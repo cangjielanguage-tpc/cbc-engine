@@ -26,8 +26,6 @@ uint32_t CbcFile::GetMethodRefSectionOffs() const { return this->poolOffset; }
 
 uint32_t CbcFile::GetFieldRefSectionOffs() const { return this->poolOffset; }
 
-uint32_t CbcFile::GetAotDataSectionOffs() const { return this->poolOffset; }
-
 // FIXME:store path and name of cbc file.
 String CbcFile::GetPath() const { return String(this->name); }
 
@@ -60,15 +58,5 @@ std::optional<Offset<String>> CbcFile::CbcDependencies() const
 }
 
 const std::optional<Identifier<String>> CbcFile::GetMainTypeName() const { return this->mainTypeName; }
-
-const DirectCallAotTable& CbcFile::GetDirectCallAotTable() const { return this->directCallAotTable; }
-
-const VirtualCallAotTable& CbcFile::GetVirtualCallAotTable() const { return this->virtualCallAotTable; }
-
-const InterfaceCallAotTable& CbcFile::GetInterfaceCallAotTable() const { return this->interfaceCallAotTable; }
-
-const StaticFieldAotTable& CbcFile::GetStaticFieldAotTable() const { return this->staticFieldAotTable; }
-
-const InstanceFieldAotTable& CbcFile::GetInstanceFieldAotTable() const { return this->instanceFieldAotTable; }
 
 } // namespace Image
