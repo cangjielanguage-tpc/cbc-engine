@@ -67,16 +67,6 @@ std::optional<Identifier<T>> Find(Engine::Session& s, Image::MemberIndex<T> cons
     return s.Decoder().Find(index, name);
 }
 
-template <typename T> T GetAotData(Engine::Session& s, RefIdentifier<Image::MethodReference> index)
-{
-    return s.Decoder().GetAotData<T>(index);
-}
-
-template <typename T> T GetAotData(Engine::Session& s, RefIdentifier<Image::FieldReference> index)
-{
-    return s.Decoder().GetAotData<T>(index);
-}
-
 template <typename T> Decode::RefSequence<T> Resolve(Engine::Session& s, Image::RefSequence<T> seq)
 {
     return s.Decoder().Resolve(seq);
