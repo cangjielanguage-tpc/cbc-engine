@@ -411,6 +411,11 @@ if(CBC_ENGINE_ENABLE_ISA_FORMATTING AND NOT ANDROID
   add_subdirectory(tools/dis)
 endif()
 
+if(NOT BUILD_TESTING AND NOT ANDROID
+    AND NOT (CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND CBC_OSX_SYSROOT_LOWER MATCHES "iphone"))
+  add_subdirectory(tools/encodings)
+endif()
+
 if(BUILD_TESTING)
   if(CBC_ENGINE_ENABLE_ISA_FORMATTING)
     add_library(cbc_test_lib ALIAS cbc_lib)
