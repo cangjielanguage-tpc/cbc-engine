@@ -1246,9 +1246,34 @@ static std::optional<TypeInfo> BuildTypeDef(TypeInfoBuilder& builder, bool needG
     bool isAot = def.GetFlags().Is(Image::TypeFlag::CJN_AOT);
     auto name  = Decode::Read(builder.session, def.GetName());
 
-    bool isFuture = name == CORE_FUTURE_TYPE_NAME;
-    bool mustBeCJNativeComputed =
-        (isAot && builder.targetTerm.GetLength() == 0) || (isFuture && !Options::cbc_only);
+
+
+    auto syncFlag = [&]() -> uint8_t {
+        if (name == "std.sync:Mutex") {
+            return MUTEX_CLASS;
+        } else if (name == "std.sync:Monitor") {
+            return MONITOR_CLASS;
+        } else if (name == "std.sync:WaitQueue") {
+            return WAIT_QUEUE_CLASS;
+        } else if (name == CORE_FUTURE_TYPE_NAME) {
+            return FUTURE_CLASS;
+        } else {
+            return 0;
+        }
+    };
+
+    bool mustBeCJNativeComputed = [&]() {
+        if (Options::cbc_only) {
+            return false;
+        } else if (isAot && builder.targetTerm.GetLength() == 0)  {
+            return true;
+        } else if (syncFlag() != 0)  {
+            return true;
+        } else {
+            return false;
+        }
+    }();;
+
     if (mustBeCJNativeComputed) {
         // FIXME: Pure cbc mode of execution must skip this path.
         std::string n(name);
@@ -1300,20 +1325,14 @@ static std::optional<TypeInfo> BuildTypeDef(TypeInfoBuilder& builder, bool needG
         builder.InitNoFields();
     }
     if (!isAot) {
-        uint8_t syncFlag = 0;
-        if (name == "std.sync:Mutex") {
-            syncFlag = MUTEX_CLASS;
-        } else if (name == "std.sync:Monitor") {
-            syncFlag = MONITOR_CLASS;
-        } else if (name == "std.sync:WaitQueue") {
-            syncFlag = WAIT_QUEUE_CLASS;
-        } else if (isFuture) {
-            syncFlag = FUTURE_CLASS;
-        }
-        if (syncFlag) {
-            constexpr uint32_t syncObjectSlotSize = 168;
-            builder.instanceSize = syncObjectSlotSize - MetaInfo::ObjectHeaderSize();
-            builder.flag |= syncFlag;
+        uint8_t flag = syncFlag();
+        if (flag) {
+            // CJNative runtime uses pthread_mutex as field in `sync` objects.
+            // If field is initialized, int would call `pthread_mutex_destroy` in finalizer.
+            // All such objects require `pinned` allocation.
+            ASSERT(builder.instanceSize < 160);
+            builder.instanceSize = 160;
+            builder.flag |= flag;
         }
     }
     builder.InitTypeArgs();
