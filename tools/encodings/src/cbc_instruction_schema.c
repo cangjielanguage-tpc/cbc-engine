@@ -2,7 +2,8 @@
 
 static uint64_t const bitfield_widths[] = {32, 64};
 static CbcOperandMember const argument_members[] = {
-    {.kinds = {CBC_OPERAND_IREG, CBC_OPERAND_FREG, CBC_OPERAND_UNTYPED_SLOT}, .kind_count = 3, .maximum = UINT64_MAX}};
+    {.kinds = {CBC_OPERAND_IREG}, .kind_count = 1, .maximum = 13},
+    {.kinds = {CBC_OPERAND_FREG, CBC_OPERAND_UNTYPED_SLOT}, .kind_count = 2, .maximum = UINT64_MAX}};
 static CbcOperandMember const location_members[] = {
     {.kinds = {CBC_OPERAND_IREG}, .kind_count = 1, .maximum = UINT64_MAX},
     {.kinds = {CBC_OPERAND_IREG, CBC_OPERAND_FIELD}, .kind_count = 2, .maximum = UINT64_MAX}};
@@ -45,7 +46,7 @@ static CbcOperandSchema const operands[] = {
     [CBC_OPERAND_ARGUMENTS] = {.kind = CBC_OPERAND_ARGUMENTS,
                                .payload = CBC_PAYLOAD_GROUP,
                                .members = argument_members,
-                               .member_count = 1,
+                               .member_count = 2,
                                .minimum_count = 0,
                                .maximum_count = UINT32_MAX,
                                .repeated = 1},

@@ -13,7 +13,7 @@ static CbcFieldSchema const file_fields[] = {
 static CbcFieldSchema const type_fields[] = {
     {CBC_PROP_NAME, .kind = CBC_VALUE_STRING},          {CBC_PROP_SUPER, .kind = CBC_VALUE_RECORD, .allows_none = 1},
     {CBC_PROP_METHODS, .kind = CBC_VALUE_SEQUENCE},     {CBC_PROP_FIELDS, .kind = CBC_VALUE_SEQUENCE},
-    {CBC_PROP_INTERFACES, .kind = CBC_VALUE_SEQUENCE},  {CBC_PROP_ARITY, .kind = CBC_VALUE_UNSIGNED},
+    {CBC_PROP_INTERFACES, .kind = CBC_VALUE_SEQUENCE},  {CBC_PROP_ARITY, .kind = CBC_VALUE_UNSIGNED, .bounded = 1, .maximum = UINT8_MAX},
     {CBC_PROP_FLAGS, .kind = CBC_VALUE_SEQUENCE},       {CBC_PROP_ENUM_KIND, .kind = CBC_VALUE_SYMBOL},
     {CBC_PROP_UNION_FIELDS, .kind = CBC_VALUE_SEQUENCE}};
 static CbcFieldSchema const method_fields[] = {{CBC_PROP_NAME, .kind = CBC_VALUE_STRING},
@@ -24,7 +24,7 @@ static CbcFieldSchema const method_fields[] = {{CBC_PROP_NAME, .kind = CBC_VALUE
                                                {CBC_PROP_SOURCE_FULL_NAME, .kind = CBC_VALUE_STRING, .allows_none = 1},
                                                {CBC_PROP_SOURCE_FILE_NAME, .kind = CBC_VALUE_STRING, .allows_none = 1},
                                                {CBC_PROP_LINKAGE_NAME, .kind = CBC_VALUE_STRING, .allows_none = 1},
-                                               {CBC_PROP_ARITY, .kind = CBC_VALUE_UNSIGNED}};
+                                               {CBC_PROP_ARITY, .kind = CBC_VALUE_UNSIGNED, .bounded = 1, .maximum = 127}};
 static CbcFieldSchema const field_fields[] = {{CBC_PROP_NAME, .kind = CBC_VALUE_STRING},
                                               {CBC_PROP_TYPE, .kind = CBC_VALUE_RECORD},
                                               {CBC_PROP_FLAGS, .kind = CBC_VALUE_SEQUENCE},
@@ -32,33 +32,35 @@ static CbcFieldSchema const field_fields[] = {{CBC_PROP_NAME, .kind = CBC_VALUE_
 static CbcFieldSchema const extension_fields[] = {{CBC_PROP_EXTENDED_TYPE, .kind = CBC_VALUE_RECORD},
                                                   {CBC_PROP_METHODS, .kind = CBC_VALUE_SEQUENCE},
                                                   {CBC_PROP_INTERFACES, .kind = CBC_VALUE_SEQUENCE},
-                                                  {CBC_PROP_ARITY, .kind = CBC_VALUE_UNSIGNED},
+                                                  {CBC_PROP_ARITY, .kind = CBC_VALUE_UNSIGNED, .bounded = 1, .maximum = UINT8_MAX},
                                                   {CBC_PROP_CONSTRAINTS, .kind = CBC_VALUE_SEQUENCE}};
 static CbcFieldSchema const code_fields[] = {{CBC_PROP_SEGMENT, .kind = CBC_VALUE_RECORD},
-                                             {CBC_PROP_UNTYPED_STACK_SLOTS, .kind = CBC_VALUE_UNSIGNED},
-                                             {CBC_PROP_NONVOL_I_REGS, .kind = CBC_VALUE_UNSIGNED},
-                                             {CBC_PROP_NONVOL_F_REGS, .kind = CBC_VALUE_UNSIGNED},
-                                             {CBC_PROP_MAX_CALLEE_STACK_ARGS, .kind = CBC_VALUE_UNSIGNED},
-                                             {CBC_PROP_NATIVE_CALLS, .kind = CBC_VALUE_UNSIGNED},
+                                             {CBC_PROP_UNTYPED_STACK_SLOTS, .kind = CBC_VALUE_UNSIGNED, .bounded = 1, .maximum = UINT32_MAX},
+                                             {CBC_PROP_NONVOL_I_REGS, .kind = CBC_VALUE_UNSIGNED, .bounded = 1, .maximum = UINT8_MAX},
+                                             {CBC_PROP_NONVOL_F_REGS, .kind = CBC_VALUE_UNSIGNED, .bounded = 1, .maximum = UINT8_MAX},
+                                             {CBC_PROP_MAX_CALLEE_STACK_ARGS, .kind = CBC_VALUE_UNSIGNED, .bounded = 1, .maximum = UINT32_MAX},
+                                             {CBC_PROP_NATIVE_CALLS, .kind = CBC_VALUE_UNSIGNED, .bounded = 1, .maximum = 1},
                                              {CBC_PROP_STACK_ALLOCATED_TYPES, .kind = CBC_VALUE_SEQUENCE},
-                                             {CBC_PROP_VARIABLE_SIZE_TYPES, .kind = CBC_VALUE_SEQUENCE},
+                                             {CBC_PROP_VARIABLE_SIZE_TYPES, .kind = CBC_VALUE_SEQUENCE, .bounded_count = 1},
                                              {CBC_PROP_EXCEPTIONS, .kind = CBC_VALUE_SEQUENCE},
                                              {CBC_PROP_CODE_METADATA, .kind = CBC_VALUE_SEQUENCE}};
+static CbcFieldSchema const tuple_sig[] = {{CBC_PROP_TYPE, .kind = CBC_VALUE_SYMBOL},
+                                          {CBC_PROP_TYPEARGS, .kind = CBC_VALUE_SEQUENCE}};
 static CbcFieldSchema const basic_sig[] = {{CBC_PROP_TYPE, .kind = CBC_VALUE_SYMBOL},
-                                           {CBC_PROP_TYPEARGS, .kind = CBC_VALUE_SEQUENCE}};
+                                           {CBC_PROP_TYPEARGS, .kind = CBC_VALUE_SEQUENCE, .bounded_count = 1, .maximum_count = UINT8_MAX}};
 static CbcFieldSchema const named_sig[] = {{CBC_PROP_TYPE, .kind = CBC_VALUE_SYMBOL},
                                            {CBC_PROP_NAME, .kind = CBC_VALUE_STRING},
-                                           {CBC_PROP_TYPEARGS, .kind = CBC_VALUE_SEQUENCE}};
+                                           {CBC_PROP_TYPEARGS, .kind = CBC_VALUE_SEQUENCE, .bounded_count = 1, .maximum_count = UINT8_MAX}};
 static CbcFieldSchema const function_sig[] = {{CBC_PROP_TYPE, .kind = CBC_VALUE_SYMBOL},
-                                              {CBC_PROP_TYPEARGS, .kind = CBC_VALUE_SEQUENCE},
+                                              {CBC_PROP_TYPEARGS, .kind = CBC_VALUE_SEQUENCE, .bounded_count = 1, .maximum_count = UINT8_MAX},
                                               {CBC_PROP_RESULT, .kind = CBC_VALUE_RECORD}};
 static CbcFieldSchema const unary_sig[] = {{CBC_PROP_TYPE, .kind = CBC_VALUE_SYMBOL},
                                            {CBC_PROP_SIGNATURE, .kind = CBC_VALUE_RECORD}};
 static CbcFieldSchema const varray_sig[] = {{CBC_PROP_TYPE, .kind = CBC_VALUE_SYMBOL},
                                             {CBC_PROP_SIGNATURE, .kind = CBC_VALUE_RECORD},
-                                            {CBC_PROP_LENGTH, .kind = CBC_VALUE_UNSIGNED}};
+                                            {CBC_PROP_LENGTH, .kind = CBC_VALUE_UNSIGNED, .bounded = 1, .maximum = UINT32_MAX}};
 static CbcFieldSchema const variable_sig[] = {{CBC_PROP_TYPE, .kind = CBC_VALUE_SYMBOL},
-                                              {CBC_PROP_ID, .kind = CBC_VALUE_UNSIGNED}};
+                                              {CBC_PROP_ID, .kind = CBC_VALUE_UNSIGNED, .bounded = 1, .maximum = UINT8_MAX}};
 static CbcFieldSchema const method_ref[] = {{CBC_PROP_REF_TYPE, .kind = CBC_VALUE_RECORD},
                                             {CBC_PROP_NAME, .kind = CBC_VALUE_STRING},
                                             {CBC_PROP_SIGNATURE, .kind = CBC_VALUE_RECORD},
@@ -72,10 +74,10 @@ static CbcFieldSchema const single_ref[] = {{CBC_PROP_KIND, .kind = CBC_VALUE_SY
                                             {CBC_PROP_AOT_DATA, .kind = CBC_VALUE_RECORD, .allows_none = 1}};
 static CbcFieldSchema const index_ref[] = {{CBC_PROP_KIND, .kind = CBC_VALUE_SYMBOL},
                                            {CBC_PROP_REF_TYPE, .kind = CBC_VALUE_RECORD},
-                                           {CBC_PROP_INDEX, .kind = CBC_VALUE_UNSIGNED},
+                                           {CBC_PROP_INDEX, .kind = CBC_VALUE_UNSIGNED, .bounded = 1, .maximum = UINT32_MAX},
                                            {CBC_PROP_TYPE, .kind = CBC_VALUE_RECORD}};
 static CbcFieldSchema const multi_ref[] = {{CBC_PROP_KIND, .kind = CBC_VALUE_SYMBOL},
-                                           {CBC_PROP_SUBREFS, .kind = CBC_VALUE_SEQUENCE}};
+                                           {CBC_PROP_SUBREFS, .kind = CBC_VALUE_SEQUENCE, .bounded_count = 1, .minimum_count = 1, .maximum_count = SIZE_MAX}};
 static CbcFieldSchema const none_ref[] = {{CBC_PROP_KIND, .kind = CBC_VALUE_SYMBOL},
                                           {CBC_PROP_SIGNATURE, .kind = CBC_VALUE_RECORD}};
 static CbcFieldSchema const signed_constant[] = {{CBC_PROP_KIND, .kind = CBC_VALUE_SYMBOL},
@@ -85,13 +87,13 @@ static CbcFieldSchema const unsigned_constant[] = {{CBC_PROP_KIND, .kind = CBC_V
 static CbcFieldSchema const linkage_aot[] = {{CBC_PROP_KIND, .kind = CBC_VALUE_SYMBOL},
                                              {CBC_PROP_LINKAGE_NAME, .kind = CBC_VALUE_STRING}};
 static CbcFieldSchema const virtual_aot[] = {{CBC_PROP_KIND, .kind = CBC_VALUE_SYMBOL},
-                                             {CBC_PROP_VIRTUAL_NUMBER, .kind = CBC_VALUE_UNSIGNED},
-                                             {CBC_PROP_EXTENSION_NUMBER, .kind = CBC_VALUE_UNSIGNED}};
+                                             {CBC_PROP_VIRTUAL_NUMBER, .kind = CBC_VALUE_UNSIGNED, .bounded = 1, .maximum = UINT16_MAX},
+                                             {CBC_PROP_EXTENSION_NUMBER, .kind = CBC_VALUE_UNSIGNED, .bounded = 1, .maximum = UINT16_MAX}};
 static CbcFieldSchema const interface_aot[] = {{CBC_PROP_KIND, .kind = CBC_VALUE_SYMBOL},
-                                               {CBC_PROP_INTERFACE_NUMBER, .kind = CBC_VALUE_UNSIGNED}};
+                                               {CBC_PROP_INTERFACE_NUMBER, .kind = CBC_VALUE_UNSIGNED, .bounded = 1, .maximum = UINT16_MAX}};
 static CbcFieldSchema const instance_aot[] = {{CBC_PROP_KIND, .kind = CBC_VALUE_SYMBOL},
-                                              {CBC_PROP_ORDINAL, .kind = CBC_VALUE_UNSIGNED}};
-static CbcFieldSchema const indexed_aot[] = {{CBC_PROP_INDEX, .kind = CBC_VALUE_UNSIGNED},
+                                              {CBC_PROP_ORDINAL, .kind = CBC_VALUE_UNSIGNED, .bounded = 1, .maximum = UINT32_MAX}};
+static CbcFieldSchema const indexed_aot[] = {{CBC_PROP_INDEX, .kind = CBC_VALUE_UNSIGNED, .bounded = 1, .maximum = UINT32_MAX},
                                              {CBC_PROP_AOT_DATA, .kind = CBC_VALUE_RECORD}};
 static CbcFieldSchema const string_fields[] = {{CBC_PROP_VALUE, .kind = CBC_VALUE_STRING}};
 static CbcFieldSchema const segment_fields[] = {{CBC_PROP_INSTRUCTIONS, .kind = CBC_VALUE_SEQUENCE}};
@@ -100,14 +102,14 @@ static CbcFieldSchema const exception_fields[] = {{CBC_PROP_START, .kind = CBC_V
                                                   {CBC_PROP_END, .kind = CBC_VALUE_SYMBOL},
                                                   {CBC_PROP_TARGET, .kind = CBC_VALUE_SYMBOL}};
 static CbcFieldSchema const metadata_fields[] = {{CBC_PROP_POSITION, .kind = CBC_VALUE_SYMBOL},
-                                                 {CBC_PROP_LIVE_REFS_MASK, .kind = CBC_VALUE_UNSIGNED, .optional = 1},
+                                                 {CBC_PROP_LIVE_REFS_MASK, .kind = CBC_VALUE_UNSIGNED, .optional = 1, .forbidden_bits = ~UINT64_C(0x3ffe)},
                                                  {CBC_PROP_LIVE_REFS_SLOTS, .kind = CBC_VALUE_SEQUENCE, .optional = 1},
-                                                 {CBC_PROP_LIVE_STACK_MASK, .kind = CBC_VALUE_UNSIGNED, .optional = 1},
+                                                 {CBC_PROP_LIVE_STACK_MASK, .kind = CBC_VALUE_UNSIGNED, .optional = 1, .forbidden_bits = ~UINT64_C(0x3ffe)},
                                                  {CBC_PROP_LIVE_STACK_SLOTS, .kind = CBC_VALUE_SEQUENCE, .optional = 1},
                                                  {CBC_PROP_DERIVED_POINTERS, .kind = CBC_VALUE_SEQUENCE, .optional = 1},
-                                                 {CBC_PROP_SOURCE_LINE, .kind = CBC_VALUE_UNSIGNED, .optional = 1}};
-static CbcFieldSchema const derived_fields[] = {{CBC_PROP_BASE, .kind = CBC_VALUE_UNSIGNED},
-                                                {CBC_PROP_DERIVED, .kind = CBC_VALUE_UNSIGNED}};
+                                                 {CBC_PROP_SOURCE_LINE, .kind = CBC_VALUE_UNSIGNED, .optional = 1, .bounded = 1, .maximum = UINT32_MAX}};
+static CbcFieldSchema const derived_fields[] = {{CBC_PROP_BASE, .kind = CBC_VALUE_UNSIGNED, .bounded = 1, .minimum = 1, .maximum = UINT16_MAX + UINT64_C(14)},
+                                                {CBC_PROP_DERIVED, .kind = CBC_VALUE_UNSIGNED, .bounded = 1, .minimum = 1, .maximum = UINT16_MAX + UINT64_C(14)}};
 
 #define LENGTH(array) (sizeof(array) / sizeof((array)[0]))
 
@@ -137,6 +139,8 @@ static CbcRecordSchema const schemas[] = {
     {CBC_ETAG_TYPESIG, CBC_PROP_TYPE, CBC_TYPE_VARRAY, varray_sig, LENGTH(varray_sig)},
     {CBC_ETAG_TYPESIG, CBC_PROP_TYPE, CBC_TYPE_FUNC_VARIABLE, variable_sig, LENGTH(variable_sig)},
     {CBC_ETAG_TYPESIG, CBC_PROP_TYPE, CBC_TYPE_CLASS_VARIABLE, variable_sig, LENGTH(variable_sig)},
+    {CBC_ETAG_TYPESIG, CBC_PROP_TYPE, CBC_TYPE_TUPLE, tuple_sig, LENGTH(tuple_sig)},
+    {CBC_ETAG_TYPESIG, CBC_PROP_TYPE, CBC_TYPE_PACKED_TUPLE, tuple_sig, LENGTH(tuple_sig)},
     {CBC_ETAG_TYPESIG, -1, -1, basic_sig, LENGTH(basic_sig)},
     {CBC_ETAG_METHOD_REF, -1, -1, method_ref, LENGTH(method_ref)},
     {CBC_ETAG_FIELD_REF, CBC_PROP_KIND, CBC_FIELD_REF_SINGLE, single_ref, LENGTH(single_ref)},
@@ -187,10 +191,6 @@ CbcRecordSchema const* cbc_schema_find(ExprUniverse const* universe, CbcProperty
             for (size_t field = 0; field < count; field++) {
                 if (!cbc_entity_is_tag(universe, properties[field].property, CBC_PROP_TYPE)) {
                     continue;
-                }
-                if (cbc_entity_is_tag(universe, properties[field].value, CBC_TYPE_TUPLE) ||
-                    cbc_entity_is_tag(universe, properties[field].value, CBC_TYPE_PACKED_TUPLE)) {
-                    return schema;
                 }
                 for (Tag builtin = CBC_TYPE_NIL; builtin <= CBC_TYPE_VAR_ARG_LABEL; builtin++) {
                     if (cbc_entity_is_tag(universe, properties[field].value, builtin)) {

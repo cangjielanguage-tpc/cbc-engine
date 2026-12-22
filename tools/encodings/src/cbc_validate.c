@@ -202,16 +202,13 @@ static void visit_field(Validation* validation, CbcValidationLocation location, 
         break;
     case CBC_VALUE_SIGNED:
     case CBC_VALUE_UNSIGNED:
-        if (tag != EXPR_INT_NUMBER ||
-            (field->property == CBC_PROP_NATIVE_CALLS && universe->expressions[entity].inum > 1)) {
+        if (tag != EXPR_INT_NUMBER) {
             report(validation, location, CBC_INVALID_VALUE);
             return;
         }
-        if (((field->property == CBC_PROP_LIVE_REFS_MASK || field->property == CBC_PROP_LIVE_STACK_MASK) &&
-             (universe->expressions[entity].inum > 0x3fff || (universe->expressions[entity].inum & 1))) ||
-            (field->property == CBC_PROP_SOURCE_LINE && universe->expressions[entity].inum > UINT32_MAX) ||
-            ((field->property == CBC_PROP_BASE || field->property == CBC_PROP_DERIVED) &&
-             (!universe->expressions[entity].inum || universe->expressions[entity].inum > UINT16_MAX + UINT64_C(14)))) {
+        if ((field->bounded && (universe->expressions[entity].inum < field->minimum ||
+                                universe->expressions[entity].inum > field->maximum)) ||
+            (universe->expressions[entity].inum & field->forbidden_bits)) {
             report(validation, location, CBC_INVALID_VALUE);
         }
         break;
@@ -258,7 +255,7 @@ static void visit_field(Validation* validation, CbcValidationLocation location, 
                 visit_record(validation, child, nested_kind(record->etag, field->property), depth + 1);
             }
         }
-        if (field->property == CBC_PROP_SUBREFS && !index) {
+        if (field->bounded_count && (index < field->minimum_count || index > field->maximum_count)) {
             report(validation, location, CBC_INVALID_VALUE);
         }
         return;
@@ -278,6 +275,65 @@ static Entity metadata_field(Validation const* validation, Entity record, Tag pr
         }
     }
     return ILLEGAL_ENTITY;
+}
+
+static int record_has_flag(Validation const* validation, Entity record, Tag flag) {
+    Entity flags = metadata_field(validation, record, CBC_PROP_FLAGS);
+    if (flags == ILLEGAL_ENTITY) {
+        return 0;
+    }
+    for (EntityList const* link = validation->universe->expressions[flags].entities; link != &entity_list_dummy;
+         link = link->link) {
+        if (is_tag(validation, link->entity, flag)) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static void verify_record_metadata(Validation* validation, CbcValidationLocation location, Tag tag) {
+    Entity record = location.entity;
+    ExprUniverse const* universe = validation->universe;
+    unsigned access = record_has_flag(validation, record, CBC_FLAG_PUBLIC) +
+                      record_has_flag(validation, record, CBC_FLAG_PRIVATE) +
+                      record_has_flag(validation, record, CBC_FLAG_PROTECTED);
+    unsigned abi = 0;
+    Tag const abi_flags[] = {CBC_FLAG_STATIC, CBC_FLAG_HAS_THIS_TI, CBC_FLAG_MUT, CBC_FLAG_REC_RECEIVER,
+                             CBC_FLAG_REF_RECEIVER, CBC_FLAG_PRIM_RECEIVER, CBC_FLAG_FPRIM_RECEIVER};
+    if (tag == CBC_ETAG_METHOD_DEF || tag == CBC_ETAG_METHOD_REF) {
+        for (size_t index = 0; index < sizeof(abi_flags) / sizeof(*abi_flags); ++index) {
+            abi += record_has_flag(validation, record, abi_flags[index]);
+        }
+    }
+    if (access > 1 || abi > 1) {
+        report(validation, location, CBC_INVALID_COMBINATION);
+    }
+    if (tag != CBC_ETAG_METHOD_REF && tag != CBC_ETAG_FIELD_REF) {
+        return;
+    }
+    Entity aot = metadata_field(validation, record, CBC_PROP_AOT_DATA);
+    int present = aot != ILLEGAL_ENTITY && !is_tag(validation, aot, CBC_NONE);
+    if (tag == CBC_ETAG_METHOD_REF) {
+        if (present != record_has_flag(validation, record, CBC_FLAG_CJN_AOT)) {
+            report(validation, location, CBC_INVALID_COMBINATION);
+        }
+        Entity typevars = metadata_field(validation, record, CBC_PROP_TYPEVARS);
+        if (typevars != ILLEGAL_ENTITY &&
+            validation->universe->expressions[typevars].entities != &entity_list_dummy &&
+            !record_has_flag(validation, record, CBC_FLAG_HAS_FTVARS)) {
+            report(validation, location, CBC_INVALID_COMBINATION);
+        }
+    }
+    if (present) {
+        Entity kind = metadata_field(validation, aot, CBC_PROP_KIND);
+        int allowed = tag == CBC_ETAG_METHOD_REF
+                          ? is_tag(validation, kind, CBC_AOT_DIRECT_CALL) || is_tag(validation, kind, CBC_AOT_VIRTUAL_CALL) ||
+                                is_tag(validation, kind, CBC_AOT_INTERFACE_CALL)
+                          : is_tag(validation, kind, CBC_AOT_STATIC_FIELD) || is_tag(validation, kind, CBC_AOT_INSTANCE_FIELD);
+        if (!allowed) {
+            report(validation, location, CBC_INVALID_COMBINATION);
+        }
+    }
 }
 
 static uint64_t label_position(Validation* validation, Entity instructions, Entity name,
@@ -518,6 +574,9 @@ static void visit_record(Validation* validation, CbcValidationLocation location,
         }
     }
     validation->labels = previous_labels;
+    if (validation->errors == record_errors) {
+        verify_record_metadata(validation, location, schema->etag);
+    }
     if (schema->etag == CBC_ETAG_METHOD_CODE && validation->errors == record_errors) {
         verify_method_metadata(validation, location);
     }
@@ -627,12 +686,18 @@ static int visit_operand(Validation* validation, CbcValidationLocation location,
                 position >= schema->member_count) {
                 continue;
             }
-            CbcOperandMember const* descriptor = &schema->members[position];
-            int accepted = 0;
-            for (size_t choice = 0; choice < descriptor->kind_count; choice++) {
-                accepted |= operand.kind == descriptor->kinds[choice];
+            CbcOperandMember const* descriptor = NULL;
+            size_t end = schema->repeated ? schema->member_count : position + 1;
+            for (size_t candidate = position; candidate < end && !descriptor; candidate++) {
+                CbcOperandMember const* member_schema = &schema->members[candidate];
+                for (size_t choice = 0; choice < member_schema->kind_count; choice++) {
+                    if (operand.kind == member_schema->kinds[choice]) {
+                        descriptor = member_schema;
+                        break;
+                    }
+                }
             }
-            if (!accepted) {
+            if (!descriptor) {
                 report(validation, member, CBC_INVALID_OPERAND);
                 continue;
             }
@@ -660,6 +725,20 @@ static int instruction_semantics(Validation* validation, CbcInstruction kind, Op
     if (!count) {
         return 1;
     }
+    for (uint32_t index = 0; index < count; ++index) {
+        if (operands[index].kind != CBC_OPERAND_LOCATION) {
+            continue;
+        }
+        uint32_t member_index = 0;
+        for (EntityList const* link = validation->universe->expressions[operands[index].payload].entities;
+             link != &entity_list_dummy; link = link->link, ++member_index) {
+            EntityList const* member = validation->universe->expressions[link->entity].entities;
+            int field = named(validation, member->entity, cbc_operand_name(CBC_OPERAND_FIELD));
+            if (field != (kind == CBC_INSTR_CAS && member_index == 1)) {
+                return 0;
+            }
+        }
+    }
     if (kind == CBC_INSTR_FPOWI) {
         static char const* const widths[] = {"32", "64"};
         for (size_t index = 0; index < sizeof(widths) / sizeof(*widths); index++) {
@@ -686,6 +765,13 @@ static int instruction_semantics(Validation* validation, CbcInstruction kind, Op
                kinds[3] == cbc_cast_bank(cast.from);
     }
     case CBC_BRANCH_OP: {
+        static char const* const unsupported[] = {"GT", "LE", "UGT", "ULE", "TESTBIT", "TESTNBIT",
+                                                  "FGT", "FNGT", "FLE", "FNLE"};
+        for (size_t index = 0; index < sizeof(unsupported) / sizeof(*unsupported); ++index) {
+            if (named(validation, operands[0].payload, unsupported[index])) {
+                return 0;
+            }
+        }
         uint32_t right = count - 1;
         if (kinds[right] == CBC_OPERAND_LABEL) {
             right--;

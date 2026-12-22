@@ -23,6 +23,13 @@ typedef struct {
     CbcValueKind kind;
     int allows_none;
     int optional;
+    int bounded;
+    uint64_t minimum;
+    uint64_t maximum;
+    uint64_t forbidden_bits;
+    int bounded_count;
+    size_t minimum_count;
+    size_t maximum_count;
 } CbcFieldSchema;
 
 typedef struct {

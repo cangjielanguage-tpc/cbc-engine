@@ -197,7 +197,8 @@ TEST_F(PublicCbcTest, ReferencesAndTypeVariantsUsePublicConstructors)
            cbc_make_field_ref_const_index(file, named, zero, integer),
            cbc_make_field_ref_multi(file, List({ field })),
            cbc_make_field_ref_none(file, integer),
-           cbc_make_method_ref(file, named, Text("method"), function, empty, direct, empty),
+           cbc_make_method_ref(file, named, Text("method"), function,
+                               List({ cbc_value_symbol(file, CBC_SYMBOL_FLAG_CJN_AOT) }), direct, empty),
            cbc_make_aot_virtual_call(file, zero, zero),
            cbc_make_aot_interface_call(file, zero),
            cbc_make_aot_static_field(file, Text("field")),
@@ -291,12 +292,12 @@ TEST_F(PublicCbcTest, CompoundOperandsUseOnlyPublicConstructors)
         named,
         Text("method"),
         function,
-        empty,
+        List({ cbc_value_symbol(file, CBC_SYMBOL_FLAG_CJN_AOT) }),
         cbc_make_aot_interface_call(file, cbc_value_integer(file, 0)),
         empty
     );
     CbcValue field     = cbc_make_field_ref_none(file, integer);
-    CbcValue location  = List({ cbc_make_ireg(file, 1), cbc_make_field_operand(file, field) });
+    CbcValue location  = List({ cbc_make_ireg(file, 1), cbc_make_ireg(file, 3) });
     CbcValue arguments = List({ cbc_make_ireg(file, 1), cbc_make_freg(file, 2), cbc_make_untyped_slot(file, 0) });
     CbcValue bitfield  = List(
         { cbc_make_int_immediate(file, 32),
@@ -312,6 +313,44 @@ TEST_F(PublicCbcTest, CompoundOperandsUseOnlyPublicConstructors)
     cbc_code_emit_payload_generic(code, 1, 2, List({ cbc_make_ireg(file, 3), cbc_make_ireg(file, 4) }), integer);
     cbc_code_emit_bfx(code, 1, 2, bitfield);
     EXPECT_EQ(CBC_SUCCESS, cbc_value_validate(file, cbc_code_finish(code), nullptr, nullptr));
+}
+
+TEST_F(PublicCbcTest, VerificationRejectsArityOverflowAndDiscardedMetadata)
+{
+    auto empty = List({});
+    auto none = cbc_value_none(file);
+    auto zero = cbc_value_integer(file, 0);
+    auto integer = cbc_make_typesig(file, CBC_SYMBOL_TYPE_I32, empty);
+    auto signature = cbc_make_functional_typesig(file, empty, integer);
+    auto owner = cbc_make_named_typesig(file, CBC_SYMBOL_TYPE_NAMED, Text("Demo"), empty);
+    auto aot = cbc_make_aot_direct_call(file, Text("target"));
+    auto aotFlags = List({cbc_value_symbol(file, CBC_SYMBOL_FLAG_CJN_AOT)});
+    auto typevarFlags = List({cbc_value_symbol(file, CBC_SYMBOL_FLAG_HAS_FTVARS)});
+    for (uint64_t arity : {UINT64_C(255), UINT64_C(256), UINT64_MAX}) {
+        auto definition = cbc_make_type_def(file, Text("Demo"), none, empty, empty, empty,
+                                            cbc_value_integer(file, arity),
+                                            cbc_value_symbol(file, CBC_SYMBOL_ENUM_NOT_ENUM), empty, empty);
+        EXPECT_EQ(arity <= 255 ? CBC_SUCCESS : CBC_SEMANTIC_ERROR,
+                  cbc_value_validate(file, definition, nullptr, nullptr));
+    }
+    for (auto reference : {
+             cbc_make_method_ref(file, owner, Text("missingFlag"), signature, empty, aot, empty),
+             cbc_make_method_ref(file, owner, Text("missingPayload"), signature, aotFlags, none, empty),
+             cbc_make_method_ref(file, owner, Text("missingTypevarFlag"), signature, empty, none, List({integer})),
+             cbc_make_method_ref(file, owner, Text("wrongPayload"), signature, aotFlags,
+                                 cbc_make_aot_static_field(file, Text("field")), empty),
+             cbc_make_field_ref_single(file, owner, Text("field"), integer, aot),
+             cbc_make_method_ref(file, owner, Text("conflictingAbi"), signature,
+                                 List({cbc_value_symbol(file, CBC_SYMBOL_FLAG_STATIC),
+                                       cbc_value_symbol(file, CBC_SYMBOL_FLAG_MUT)}), none, empty)}) {
+        EXPECT_EQ(CBC_SEMANTIC_ERROR, cbc_value_validate(file, reference, nullptr, nullptr));
+    }
+    EXPECT_EQ(CBC_SUCCESS, cbc_value_validate(file,
+        cbc_make_method_ref(file, owner, Text("aot"), signature, aotFlags, aot, empty), nullptr, nullptr));
+    EXPECT_EQ(CBC_SUCCESS, cbc_value_validate(file,
+        cbc_make_method_ref(file, owner, Text("emptyTypevars"), signature, typevarFlags, none, empty), nullptr, nullptr));
+    EXPECT_EQ(CBC_SUCCESS, cbc_value_validate(file,
+        cbc_make_method_def(file, Text("method"), Text("Demo"), signature, none, empty, none, none, none, zero), nullptr, nullptr));
 }
 
 TEST_F(PublicCbcTest, CHeaderOnlyConsumerLinks)

@@ -394,7 +394,10 @@ TEST_F(ValidationTest, GroupDescriptorsExposeMembersAndDiscreteBounds)
     CbcOperandSchema const* arguments = cbc_operand_schema(CBC_OPERAND_ARGUMENTS);
     ASSERT_NE(nullptr, arguments->members);
     EXPECT_TRUE(arguments->repeated);
-    EXPECT_EQ(3u, arguments->members[0].kind_count);
+    EXPECT_EQ(2u, arguments->member_count);
+    EXPECT_EQ(1u, arguments->members[0].kind_count);
+    EXPECT_EQ(13u, arguments->members[0].maximum);
+    EXPECT_EQ(2u, arguments->members[1].kind_count);
     EXPECT_EQ(UINT32_MAX, arguments->maximum_count);
     CbcOperandSchema const* location = cbc_operand_schema(CBC_OPERAND_LOCATION);
     EXPECT_EQ(2u, location->member_count);
@@ -407,6 +410,49 @@ TEST_F(ValidationTest, GroupDescriptorsExposeMembersAndDiscreteBounds)
     EXPECT_EQ(127u, bitfield->members[4].maximum);
     EXPECT_EQ(14u, cbc_operand_schema(CBC_OPERAND_IREG)->maximum);
     EXPECT_EQ(CBC_ETAG_TYPESIG, cbc_operand_schema(CBC_OPERAND_SIGNATURE)->record_tag);
+}
+
+TEST_F(ValidationTest, ArgumentSchemaRestrictsIntegerRegistersOnly)
+{
+    Entity integer = cbc_encode_ireg(&encoder, 14);
+    EXPECT_EQ(CBC_VALID, Validate(integer));
+    EXPECT_EQ(CBC_INVALID_VALUE, Validate(cbc_encode_operand_group(&encoder, CBC_OPERAND_ARGUMENTS, &integer, 1)));
+    Entity members[] = { cbc_encode_ireg(&encoder, 13), cbc_encode_freg(&encoder, 15),
+                         cbc_encode_operand(&encoder, CBC_OPERAND_UNTYPED_SLOT, Number(UINT16_MAX)) };
+    EXPECT_EQ(CBC_VALID, Validate(cbc_encode_operand_group(&encoder, CBC_OPERAND_ARGUMENTS, members, 3)));
+}
+
+TEST_F(ValidationTest, RecordSchemaEnforcesScalarBoundaries)
+{
+    auto variable = [&](uint64_t value) {
+        return List({ Pair(CBC_PROP_ETAG, cbc_encode_tag(&encoder, CBC_ETAG_TYPESIG)),
+                      Pair(CBC_PROP_TYPE, cbc_encode_tag(&encoder, CBC_TYPE_FUNC_VARIABLE)),
+                      Pair(CBC_PROP_ID, Number(value)) });
+    };
+    EXPECT_EQ(CBC_VALID, Validate(variable(UINT8_MAX)));
+    EXPECT_EQ(CBC_INVALID_VALUE, Validate(variable(UINT64_C(1) + UINT8_MAX)));
+    auto virtualAot = [&](uint64_t value) {
+        return List({ Pair(CBC_PROP_ETAG, cbc_encode_tag(&encoder, CBC_ETAG_AOT_DATA)),
+                      Pair(CBC_PROP_KIND, cbc_encode_tag(&encoder, CBC_AOT_VIRTUAL_CALL)),
+                      Pair(CBC_PROP_VIRTUAL_NUMBER, Number(value)),
+                      Pair(CBC_PROP_EXTENSION_NUMBER, Number(value)) });
+    };
+    EXPECT_EQ(CBC_VALID, Validate(virtualAot(UINT16_MAX)));
+    EXPECT_EQ(CBC_INVALID_VALUE, Validate(virtualAot(UINT64_C(1) + UINT16_MAX)));
+}
+
+TEST_F(ValidationTest, SignatureSchemaKeepsTupleCountsUnbounded)
+{
+    Entity empty = List({});
+    Entity item = cbc_encode_cons_typesig(&encoder, CBC_TYPE_I32, empty);
+    std::vector<Entity> members(256, item);
+    auto signature = [&](Tag kind, size_t count) {
+        return cbc_encode_cons_typesig(&encoder, kind, cbc_encode_list(&encoder, members.data(), count));
+    };
+    EXPECT_EQ(CBC_VALID, Validate(signature(CBC_TYPE_I32, 255)));
+    EXPECT_EQ(CBC_INVALID_VALUE, Validate(signature(CBC_TYPE_I32, 256)));
+    EXPECT_EQ(CBC_VALID, Validate(signature(CBC_TYPE_TUPLE, 256)));
+    EXPECT_EQ(CBC_VALID, Validate(signature(CBC_TYPE_PACKED_TUPLE, 256)));
 }
 
 TEST_F(ValidationTest, ArithmeticRegisterAndImmediateFormsRemainDistinct)
