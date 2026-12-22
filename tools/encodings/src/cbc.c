@@ -1,4 +1,7 @@
 #include "cbc.h"
+#ifdef CBC_WIP_ENCODER
+#include "cbc_binary_internal.h"
+#endif
 #include "base64.h"
 #include "cbc_encode.h"
 #include "cbc_segment.h"
@@ -77,6 +80,12 @@ void cbc_file_destroy(CbcFile* file) {
 }
 
 /* Snapshot the current file properties and registered definitions. */
+#ifdef CBC_WIP_ENCODER
+ExprUniverse const* cbc_file_universe(CbcFile const* file) {
+    return file ? &file->encoder.exprs_universe : NULL;
+}
+#endif
+
 CbcValue cbc_file_root(CbcFile* file) {
     return cbc_encode_file(encoder_of(file));
 }
