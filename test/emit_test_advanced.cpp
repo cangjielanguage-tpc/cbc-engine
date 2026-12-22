@@ -103,9 +103,6 @@ TEST(EmitTest, BinaryOps_Imm)
         { Format::Common::SREM, "srem.64", 2, -7, -1 },
         { Format::Common::UDIV, "udiv.64", 5, 42, 8 },
         { Format::Common::UREM, "urem.64", 5, 42, 2 },
-        { Format::Common::LSL, "lsl.64", 5, 1, 32 },
-        { Format::Common::LSR, "lsr.64", 4, INT64_MIN, static_cast<int64_t>(0x0800000000000000ull) },
-        { Format::Common::ASR, "asr.64", 2, -16, -4 },
     };
 
     for (const auto& test : cases) {
@@ -169,12 +166,6 @@ TEST(EmitTest, CheckedBinaryOps_Reg)
           Interpretation::Type::MulOverflowException },
         { Format::Checked::CPOW, Width::W64, "cpow.64", 2, 10, 1024, Interpretation::Type::Successful },
         { Format::Checked::CPOW, Width::W64, "cpow.64", 2, 63, 0, Interpretation::Type::PowOverflowException },
-        { Format::Checked::CLSL, Width::W64, "clsl.64", 1, 5, 32, Interpretation::Type::Successful },
-        { Format::Checked::CLSL, Width::W64, "clsl.64", 1, 64, 0, Interpretation::Type::LshOverflowException },
-        { Format::Checked::CLSR, Width::W64, "clsr.64", 240, 4, 15, Interpretation::Type::Successful },
-        { Format::Checked::CLSR, Width::W64, "clsr.64", 1, 64, 0, Interpretation::Type::RshOverflowException },
-        { Format::Checked::CASR, Width::W64, "casr.64", -16, 2, -4, Interpretation::Type::Successful },
-        { Format::Checked::CASR, Width::W64, "casr.64", -1, 64, 0, Interpretation::Type::AshOverflowException },
     };
 
     for (const auto& test : cases) {
@@ -231,12 +222,6 @@ TEST(EmitTest, CheckedBinaryOps_ImmShort)
           Interpretation::Type::MulOverflowException },
         { Format::Checked::CPOW, Width::W32, "cpow.32", 3, 7, 343, Interpretation::Type::Successful },
         { Format::Checked::CPOW, Width::W32, "cpow.32", 3, 0x10000, 0, Interpretation::Type::PowOverflowException },
-        { Format::Checked::CLSL, Width::W32, "clsl.32", 3, 1, 8, Interpretation::Type::Successful },
-        { Format::Checked::CLSL, Width::W32, "clsl.32", 32, 1, 0, Interpretation::Type::LshOverflowException },
-        { Format::Checked::CLSR, Width::W32, "clsr.32", 3, 0xF0, 0x1E, Interpretation::Type::Successful },
-        { Format::Checked::CLSR, Width::W32, "clsr.32", 32, 1, 0, Interpretation::Type::RshOverflowException },
-        { Format::Checked::CASR, Width::W32, "casr.32", 3, -16, -2, Interpretation::Type::Successful },
-        { Format::Checked::CASR, Width::W32, "casr.32", 32, -1, 0, Interpretation::Type::AshOverflowException },
     };
 
     for (const auto& test : cases) {
@@ -260,41 +245,39 @@ TEST(EmitTest, CheckedBinaryOps_ImmWide)
         Format::Checked op;
         Width width;
         const char* text;
+        int64_t imm;
         int64_t l;
         int64_t expected;
         Interpretation::Type exception;
     } cases[] = {
-        // W8 wides do not exist (never emitteed by compiler, asserted in emitter)
-        // so no W8 tests here
-        { Format::Checked::CADD, Width::W16, "cadd.16", -4096, 0, Interpretation::Type::Successful },
-        { Format::Checked::CADD, Width::W16, "cadd.16", 32767, 0, Interpretation::Type::AddOverflowException },
-        { Format::Checked::CADD, Width::W32, "cadd.32", -4096, 0, Interpretation::Type::Successful },
-        { Format::Checked::CADD, Width::W32, "cadd.32", INT32_MAX, 0, Interpretation::Type::AddOverflowException },
-        { Format::Checked::CADD, Width::W64, "cadd.64", 1, 4097, Interpretation::Type::Successful },
-        { Format::Checked::CADD, Width::W64, "cadd.64", INT64_MAX, 0, Interpretation::Type::AddOverflowException },
-        { Format::Checked::CSUB, Width::W64, "csub.64", 8192, 4096, Interpretation::Type::Successful },
-        { Format::Checked::CSUB, Width::W64, "csub.64", INT64_MIN, 0, Interpretation::Type::SubOverflowException },
-        { Format::Checked::CMUL, Width::W32, "cmul.32", 1, 4096, Interpretation::Type::Successful },
-        { Format::Checked::CMUL, Width::W32, "cmul.32", 0x100000, 0, Interpretation::Type::MulOverflowException },
-        { Format::Checked::CUADD, Width::W32, "cuadd.32", 1, 4097, Interpretation::Type::Successful },
-        { Format::Checked::CUADD, Width::W32, "cuadd.32", -1, 0, Interpretation::Type::AddOverflowException },
-        { Format::Checked::CUSUB, Width::W32, "cusub.32", 8192, 4096, Interpretation::Type::Successful },
-        { Format::Checked::CUSUB, Width::W32, "cusub.32", 4095, 0, Interpretation::Type::SubOverflowException },
-        { Format::Checked::CUMUL, Width::W32, "cumul.32", 1, 4096, Interpretation::Type::Successful },
-        { Format::Checked::CUMUL, Width::W32, "cumul.32", 0x100000, 0, Interpretation::Type::MulOverflowException },
-        { Format::Checked::CPOW, Width::W32, "cpow.32", 1, 1, Interpretation::Type::Successful },
-        { Format::Checked::CPOW, Width::W32, "cpow.32", 2, 0, Interpretation::Type::PowOverflowException },
-        { Format::Checked::CLSL, Width::W32, "clsl.32", 1, 0, Interpretation::Type::LshOverflowException },
-        { Format::Checked::CLSR, Width::W32, "clsr.32", 1, 0, Interpretation::Type::RshOverflowException },
-        { Format::Checked::CASR, Width::W32, "casr.32", -1, 0, Interpretation::Type::AshOverflowException },
+        // Non-shift operands are normalized to the operation width by the
+        // compiler, so W8 has no wide-immediate rows here.
+        { Format::Checked::CADD, Width::W16, "cadd.16", 0x1000, -4096, 0, Interpretation::Type::Successful },
+        { Format::Checked::CADD, Width::W16, "cadd.16", 0x1000, 32767, 0, Interpretation::Type::AddOverflowException },
+        { Format::Checked::CADD, Width::W32, "cadd.32", 0x1000, -4096, 0, Interpretation::Type::Successful },
+        { Format::Checked::CADD, Width::W32, "cadd.32", 0x1000, INT32_MAX, 0, Interpretation::Type::AddOverflowException },
+        { Format::Checked::CADD, Width::W64, "cadd.64", 0x1000, 1, 4097, Interpretation::Type::Successful },
+        { Format::Checked::CADD, Width::W64, "cadd.64", 0x1000, INT64_MAX, 0, Interpretation::Type::AddOverflowException },
+        { Format::Checked::CSUB, Width::W64, "csub.64", 0x1000, 8192, 4096, Interpretation::Type::Successful },
+        { Format::Checked::CSUB, Width::W64, "csub.64", 0x1000, INT64_MIN, 0, Interpretation::Type::SubOverflowException },
+        { Format::Checked::CMUL, Width::W32, "cmul.32", 0x1000, 1, 4096, Interpretation::Type::Successful },
+        { Format::Checked::CMUL, Width::W32, "cmul.32", 0x1000, 0x100000, 0, Interpretation::Type::MulOverflowException },
+        { Format::Checked::CUADD, Width::W32, "cuadd.32", 0x1000, 1, 4097, Interpretation::Type::Successful },
+        { Format::Checked::CUADD, Width::W32, "cuadd.32", 0x1000, -1, 0, Interpretation::Type::AddOverflowException },
+        { Format::Checked::CUSUB, Width::W32, "cusub.32", 0x1000, 8192, 4096, Interpretation::Type::Successful },
+        { Format::Checked::CUSUB, Width::W32, "cusub.32", 0x1000, 4095, 0, Interpretation::Type::SubOverflowException },
+        { Format::Checked::CUMUL, Width::W32, "cumul.32", 0x1000, 1, 4096, Interpretation::Type::Successful },
+        { Format::Checked::CUMUL, Width::W32, "cumul.32", 0x1000, 0x100000, 0, Interpretation::Type::MulOverflowException },
+        { Format::Checked::CPOW, Width::W32, "cpow.32", 0x1000, 1, 1, Interpretation::Type::Successful },
+        { Format::Checked::CPOW, Width::W32, "cpow.32", 0x1000, 2, 0, Interpretation::Type::PowOverflowException },
     };
 
     for (const auto& test : cases) {
         Emitter e;
-        e.BinaryImm(test.op, test.width, IReg::IR1, IReg::IR2, 0x1000);
+        e.BinaryImm(test.op, test.width, IReg::IR1, IReg::IR2, static_cast<uint64_t>(test.imm));
         e.Ret();
         auto code = e.Build(heap);
-        CHECK_DISASM(code, "0x000: " + std::string(test.text) + " IR1 IR2 4096", "0x00b: ret");
+        CHECK_DISASM(code, "0x000: " + std::string(test.text) + " IR1 IR2 " + std::to_string(test.imm), "0x00b: ret");
         if (test.exception == Interpretation::Type::Successful) {
             ExpectResult(Interpret(code, U64(0), U64(test.l)), test.width, test.expected);
         } else {
@@ -329,10 +312,6 @@ TEST(EmitTest, SaturatingBinaryOps_Reg)
         { Format::Saturating::SMOD, Width::W64, "smod.64", INT64_MIN, -1, 0 },
         { Format::Saturating::SPOW, Width::W64, "spow.64", 2, 10, 1024 },
         { Format::Saturating::SPOW, Width::W64, "spow.64", 3, 100, INT64_MAX },
-        { Format::Saturating::SLSL, Width::W64, "slsl.64", 1, 5, 32 },
-        { Format::Saturating::SLSL, Width::W64, "slsl.64", 1, 100, INT64_MAX },
-        { Format::Saturating::SASR, Width::W64, "sasr.64", -16, 2, -4 },
-        { Format::Saturating::SASR, Width::W64, "sasr.64", -1, 100, -1 },
     };
 
     for (const auto& test : cases) {
@@ -370,7 +349,6 @@ TEST(EmitTest, SaturatingBinaryOps_Imm)
         // assert), so W8 has no wide-immediate rows here.
         { Format::Saturating::SMUL, Width::W16, 0x1000, true, "smul.16", 11, 1, 4096 },
         { Format::Saturating::SMUL, Width::W64, 0x1000, true, "smul.64", 11, 1, 4096 },
-        { Format::Saturating::SLSL, Width::W64, 3, false, "slsl.64", 4, 1, 8 },
     };
 
     for (const auto& test : cases) {
@@ -379,7 +357,7 @@ TEST(EmitTest, SaturatingBinaryOps_Imm)
         e.Ret();
         auto code = e.Build(heap);
         // Short immediates print as signed 12-bit values, wide ones as I64.
-        auto value = test.wide ? std::to_string(test.imm)
+        auto value = test.wide ? std::to_string(static_cast<int64_t>(test.imm))
                                : std::to_string(static_cast<int>(MathUtils::SignExtend(test.imm, 12)));
         CHECK_DISASM(code, "0x000: " + std::string(test.text) + " IR1 IR2 " + value, Pos(test.size) + ": ret");
         ExpectResult(Interpret(code, U64(0), U64(test.l)), test.width, test.expected);

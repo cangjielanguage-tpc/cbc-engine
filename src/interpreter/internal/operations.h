@@ -202,7 +202,7 @@ static inline ArithmeticResult SatArith(Saturating::Value op, Value::Primitive l
             // Provisional semantics until cjc defines saturating shifts:
             // out-of-range shift amounts are clamped to the bit width - 1.
             constexpr int64_t bitWidth = std::numeric_limits<utype>::digits;
-            int64_t shift              = static_cast<int64_t>(Traits::sget(r));
+            int64_t shift              = static_cast<int64_t>(r.u64);
             if (shift < 0) {
                 shift = 0;
             }
@@ -217,7 +217,7 @@ static inline ArithmeticResult SatArith(Saturating::Value op, Value::Primitive l
             // Provisional semantics until cjc defines saturating shifts:
             // out-of-range shift amounts are clamped to the bit width - 1.
             constexpr int64_t bitWidth = std::numeric_limits<utype>::digits;
-            int64_t shift              = static_cast<int64_t>(Traits::sget(r));
+            int64_t shift              = static_cast<int64_t>(r.u64);
             if (shift < 0) {
                 shift = 0;
             }
@@ -269,7 +269,7 @@ static inline ArithmeticResult SatArithU(Saturating::Value op, Value::Primitive 
         }
         case Saturating::SULSL: {
             constexpr int64_t bitWidth = std::numeric_limits<utype>::digits;
-            int64_t shift              = static_cast<int64_t>(Traits::uget(r));
+            int64_t shift              = static_cast<int64_t>(r.u64);
             if (shift < 0) {
                 shift = 0;
             }
@@ -281,7 +281,7 @@ static inline ArithmeticResult SatArithU(Saturating::Value op, Value::Primitive 
         }
         case Saturating::SULSR: {
             constexpr int64_t bitWidth = std::numeric_limits<utype>::digits;
-            int64_t shift              = static_cast<int64_t>(Traits::uget(r));
+            int64_t shift              = static_cast<int64_t>(r.u64);
             if (shift < 0) {
                 shift = 0;
             }
@@ -507,8 +507,8 @@ static inline CheckedArithmeticResult Arith(Checked::Value op, Value::Primitive 
             return { Traits::make(result), overflow ? Type::PowOverflowException : Type::Successful };
         }
         case Checked::CLSL: {
-            utype base  = Traits::uget(l);
-            stype shift = Traits::sget(r);
+            utype base    = Traits::uget(l);
+            int64_t shift = static_cast<int64_t>(r.u64);
             if (!checkOverflowShift(shift)) {
                 return { l, Type::LshOverflowException };
             } else if (!checkNegativeShift(shift)) {
@@ -517,8 +517,8 @@ static inline CheckedArithmeticResult Arith(Checked::Value op, Value::Primitive 
             return { Traits::make(static_cast<utype>(base << shift)), Type::Successful };
         }
         case Checked::CLSR: {
-            utype base  = Traits::uget(l); // forces >> to be logical shift
-            stype shift = Traits::sget(r);
+            utype base    = Traits::uget(l); // forces >> to be logical shift
+            int64_t shift = static_cast<int64_t>(r.u64);
             if (!checkOverflowShift(shift)) {
                 return { l, Type::RshOverflowException };
             } else if (!checkNegativeShift(shift)) {
@@ -527,8 +527,8 @@ static inline CheckedArithmeticResult Arith(Checked::Value op, Value::Primitive 
             return { Traits::make(static_cast<utype>(base >> shift)), Type::Successful };
         }
         case Checked::CASR: {
-            stype base  = Traits::sget(l); // forces >> to be arith shift
-            stype shift = Traits::sget(r);
+            stype base    = Traits::sget(l); // forces >> to be arith shift
+            int64_t shift = static_cast<int64_t>(r.u64);
             if (!checkOverflowShift(shift)) {
                 return { l, Type::AshOverflowException };
             } else if (!checkNegativeShift(shift)) {

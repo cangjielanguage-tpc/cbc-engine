@@ -1,0 +1,24 @@
+#include "saturating_shifts_common.h"
+
+namespace Cbc {
+namespace Emitter {
+using namespace Cbc::Format;
+
+SUITE_NAME(EmitTest)
+
+SUITE_INPUT(
+    {0x0000000000000000, 0x0000000000000000},
+    {0x0000000000000000, 0x0000000000000008},
+    {0x0000000000000000, 0x0000000000000010},
+    {0x0000000000000000, 0x0000000000000020},
+    {0x0000000000000000, 0x0000000000000040},
+    {0x0000000000000000, 0x8000000000000000},
+)
+
+SAT_SHIFT_REG_CASE(SASR, Sasr, Sasr8,   W8,  8,  "sasr.8",  u32);
+SAT_SHIFT_REG_CASE(SASR, Sasr, Sasr16,  W16, 16, "sasr.16", u32);
+SAT_SHIFT_REG_CASE(SASR, Sasr, Sasr32,  W32, 32, "sasr.32", u32);
+SAT_SHIFT_REG_CASE(SASR, Sasr, Sasr64,  W64, 64, "sasr.64", u64);
+
+} // namespace Emitter
+} // namespace Cbc
