@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <utility>
+#include <vector>
 
 #include "asm_export.h"
 #include "cbc/offsets_index.h"
@@ -18,6 +19,7 @@ namespace Interpretation {
 
 #ifdef CBC_ENGINE_ENABLE_INLINER
 struct DynamicFunctionHandle;
+class Ectype;
 
 #endif
 struct Code {
@@ -199,6 +201,12 @@ struct StackTraceFrame {
     std::optional<uint32_t> sourcePos;
 };
 
+struct InlineRegisterSave {
+    int32_t offset; // Relative to frame.start.
+    uint8_t reg;
+    bool floating;
+};
+
 struct InlineTraceFrame {
     uint32_t begin;
     uint32_t end;
@@ -206,6 +214,8 @@ struct InlineTraceFrame {
     std::optional<size_t> parent;
     std::optional<uint32_t> callerSourcePos;
     std::vector<std::pair<uint32_t, uint32_t>> sourcePositions;
+    std::vector<Image::ExceptionRegion> exceptionRegions;
+    std::vector<InlineRegisterSave> saves;
 };
 
 struct InlineRegisterSaves {
@@ -245,6 +255,7 @@ struct ExecBytecodeInfo {
     Cbc::InstructionOffsetsIndex offsetsIndex; // TODO: remove, use bcPositionsForExceptions
     std::vector<std::pair<uint32_t, uint32_t>> bcPositionsForExceptions;
 #ifdef CBC_ENGINE_ENABLE_INLINER
+    std::vector<Image::ExceptionRegion> exceptionRegions;
     std::vector<InlineTraceFrame> inlineTraceFrames;
     InlineInfo inlineInfo;
     uint32_t inlineAreaSize = 0;
@@ -256,6 +267,7 @@ struct ExecBytecodeInfo {
 
     // rtPos is the cursor just after the current instruction.
     std::optional<size_t> FindInlineTraceFrame(uint32_t rtPos) const;
+    std::optional<uint32_t> UnwindException(uint32_t cursor, Ectype& ectype, uintptr_t frameStart) const;
     std::vector<StackTraceFrame> GetStackTraceFrames(uint32_t rtPos) const;
 #endif
 

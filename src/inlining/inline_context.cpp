@@ -39,6 +39,20 @@ std::optional<uint32_t> InlineContext::FindSourcePosition(
     return found != positions.end() && found->first == rtPos ? std::optional<uint32_t>(found->second) : std::nullopt;
 }
 
+std::vector<Image::ExceptionRegion> RelocateRegions(
+    std::vector<Image::ExceptionRegion> regions, const std::vector<RewrittenCodeEdit>& edits, uint32_t base
+)
+{
+    for (auto& region : regions) {
+        for (auto* offset : { &region.start, &region.end, &region.target }) {
+            const auto relocated = RelocateRewrittenPosition(*offset, edits);
+            ASSERTION(relocated.has_value(), "Exception region points inside a replaced instruction");
+            *offset = *relocated + base;
+        }
+    }
+    return regions;
+}
+
 void InlineContext::Relocate(const std::vector<RewrittenCodeEdit>& edits, uint32_t rtBase)
 {
     const auto relocate = [&](uint32_t position) {
@@ -50,6 +64,7 @@ void InlineContext::Relocate(const std::vector<RewrittenCodeEdit>& edits, uint32
         frame.begin = relocate(frame.begin);
         frame.end = relocate(frame.end);
         frame.offsetsIndex = frame.offsetsIndex.RelocateRewrittenOffsets(edits, rtBase);
+        frame.exceptionRegions = RelocateRegions(std::move(frame.exceptionRegions), edits, rtBase);
         for (auto& entry : frame.sourcePositions) {
             entry.first = relocate(entry.first);
         }

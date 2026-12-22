@@ -2368,6 +2368,17 @@ std::optional<Interpretation::ExecBytecodeInfo> Rewrite(
     auto rewrittenCode = emitter.Build(heap);
 #ifdef CBC_ENGINE_ENABLE_INLINER
     auto offsetsIndex = rewriter.BuildOffsetsIndex();
+    std::vector<Image::ExceptionRegion> exceptionRegions;
+    for (auto region : Decode::GetExceptionRegions(session, code)) {
+        for (auto* offset : { &region.start, &region.end, &region.target }) {
+            auto rt = offsetsIndex.FindMappedOffset(InstructionType::CBC, *offset);
+            if (!rt) {
+                FATAL("Couldn't translate exception region offset to RT bytecode");
+            }
+            *offset = *rt;
+        }
+        exceptionRegions.push_back(region);
+    }
 #endif
 
     return Interpretation::ExecBytecodeInfo {
@@ -2396,6 +2407,7 @@ std::optional<Interpretation::ExecBytecodeInfo> Rewrite(
 #endif
         .bcPositionsForExceptions = CalculateBcPositionsForExceptions(session, code, emitter, rewriter.statePoints),
 #ifdef CBC_ENGINE_ENABLE_INLINER
+        .exceptionRegions         = std::move(exceptionRegions),
         .stackCallSites           = rewriter.BuildStackCallSites(),
 #endif
     };

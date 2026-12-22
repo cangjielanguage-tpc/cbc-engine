@@ -8,6 +8,7 @@
 #include "utils/ostream.h"
 #ifdef CBC_ENGINE_ENABLE_INLINER
 #include <algorithm>
+#include <cstring>
 #endif
 #include <cstdint>
 #include <string_view>
@@ -56,6 +57,39 @@ std::optional<size_t> ExecBytecodeInfo::FindInlineTraceFrame(uint32_t rtPos) con
         }
     }
     return std::nullopt;
+}
+
+std::optional<uint32_t> ExecBytecodeInfo::UnwindException(uint32_t cursor, Ectype& ectype, uintptr_t frameStart) const
+{
+    auto owner = FindInlineTraceFrame(cursor);
+    auto level = owner;
+    const auto& frames = inlineTraceFrames;
+    // Relocation replaces a call with its entire expansion. A parent's [start, end)
+    // therefore contains the throwing byte iff it protected the original call.
+    const auto position = static_cast<uint32_t>(cursor - 1);
+    for (;;) {
+        const auto& regions = level ? frames[*level].exceptionRegions : exceptionRegions;
+        auto handler = std::find_if(regions.begin(), regions.end(), [position](const auto& region) {
+            return region.start <= position && position < region.end;
+        });
+        if (handler != regions.end()) {
+            // Only crossed boundaries skip their normal restore. On a miss the
+            // trampoline unwinds the physical frame with registers untouched.
+            while (owner != level) {
+                const auto& frame = frames[*owner];
+                for (const auto& save : frame.saves) {
+                    auto& value = save.floating ? ectype.fregs[save.reg].primitive : ectype.iregs[save.reg].primitive;
+                    std::memcpy(&value, reinterpret_cast<const void*>(frameStart + save.offset), sizeof(value));
+                }
+                owner = frame.parent;
+            }
+            return handler->target;
+        }
+        if (!level) {
+            return std::nullopt;
+        }
+        level = frames[*level].parent;
+    }
 }
 
 std::vector<StackTraceFrame> ExecBytecodeInfo::GetStackTraceFrames(uint32_t rtPos) const

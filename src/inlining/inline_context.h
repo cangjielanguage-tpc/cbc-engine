@@ -13,6 +13,10 @@ namespace Cbc {
 
 struct FrameRelocation;
 
+std::vector<Image::ExceptionRegion> RelocateRegions(
+    std::vector<Image::ExceptionRegion> regions, const std::vector<RewrittenCodeEdit>& edits, uint32_t base
+);
+
 struct InlineFrame {
     uint32_t begin;
     uint32_t end;
@@ -22,6 +26,7 @@ struct InlineFrame {
     uint32_t callerCbcOffset;    // The original instruction in the logical caller.
     std::optional<uint32_t> callerSourcePos;
     InstructionOffsetsIndex offsetsIndex;
+    std::vector<Image::ExceptionRegion> exceptionRegions;
     std::vector<std::pair<uint32_t, uint32_t>> sourcePositions;
     Interpretation::InlineRegisterSaves saves;
     std::optional<uint16_t> incomingArgBase; // From the physical frame bottom.

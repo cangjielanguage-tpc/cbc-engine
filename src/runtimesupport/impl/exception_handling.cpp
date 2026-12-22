@@ -6,10 +6,9 @@
 
 #include "engine/image/reader.h"
 #include "engine/terms.h"
+#include "interpreter/ectype.h"
 #ifdef CBC_ENGINE_ENABLE_INLINER
 #include "interpreter/frame.h"
-#else
-#include "interpreter/ectype.h"
 #endif
 #include "interpreter/function_handle.h"
 
@@ -17,21 +16,27 @@ namespace EHSupport {
 
 #ifdef CBC_ENGINE_ENABLE_INLINER
 uint64_t engine_get_exception_handler(
-    Interpretation::DynamicFunctionHandle* handle,
+    const Interpretation::ExecBytecodeInfo* bytecode,
     Decoder::ByteReader& reader,
-    Interpretation::ExecBytecodeInfo* bytecode
+    Interpretation::Ectype* ectype,
+    uintptr_t frameStart
 )
+{
+    const auto cursor = reader.Cursor() - bytecode->code.bytecode;
+    ASSERT(cursor > 0 && static_cast<size_t>(cursor) <= bytecode->code.bytecodeSize);
+    const auto target = bytecode->UnwindException(cursor, *ectype, frameStart);
+    if (!target) {
+        return EXC_HANDLER_NOT_FOUND;
+    }
+    reader.Advance(static_cast<int64_t>(*target) - cursor);
+    return EXC_HANDLER_FOUND;
+}
 #else
 uint64_t engine_get_exception_handler(Interpretation::DynamicFunctionHandle* handle, Decoder::ByteReader& reader)
-#endif
 {
     Engine::Session session(Engine::GetEngineInstance());
-#ifdef CBC_ENGINE_ENABLE_INLINER
-    const auto& offsetsIndex = bytecode->offsetsIndex;
-#else
     auto bytecode     = handle->bytecode.load();
     auto offsetsIndex = bytecode->offsetsIndex;
-#endif
 
     auto methodDef = Decode::Read(session, handle->methodDef);
     if (!methodDef.MethodCode().has_value()) {
@@ -45,13 +50,6 @@ uint64_t engine_get_exception_handler(Interpretation::DynamicFunctionHandle* han
     const auto bcPos = reader.Cursor() - bcStart;
     ASSERT(bcPos > 0);
 
-#ifdef CBC_ENGINE_ENABLE_INLINER
-    // The pinned bytecode owns both the cursor and the inline body ranges.
-    if (bytecode->FindInlineTraceFrame(bcPos)) {
-        FATAL("exception is unsupport with inline");
-    }
-
-#endif
     const auto exPos = bcPos - 1;
     auto methodCode = Decode::Read(session, methodDef.MethodCode().value());
     auto regions    = Decode::GetExceptionRegions(session, methodCode);
@@ -81,6 +79,7 @@ uint64_t engine_get_exception_handler(Interpretation::DynamicFunctionHandle* han
     reader.Advance(delta);
     return EXC_HANDLER_FOUND;
 }
+#endif
 
 void FrameInfoProvider(DYN_InstructionPointer ip, DYN_FramePointer fp, INT_InterpretedFrameInfo* info)
 {

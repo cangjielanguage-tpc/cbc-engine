@@ -906,10 +906,13 @@ engine_soe_landing_pad:
 .Lengine_handle_exception:
   mov   EXTRA_REG, rdi
 
-  mov   rdi, QWORD PTR [rbp - FUH_SLOT_OFFSET]
   lea   rsi, QWORD PTR [rbp - READER_SLOT_OFFSET] // reader
 #ifdef CBC_ENGINE_ENABLE_INLINER
-  mov   rdx, QWORD PTR [rbp - PINNED_BYTECODE_SLOT_OFFSET]
+  mov   rdi, QWORD PTR [rbp - PINNED_BYTECODE_SLOT_OFFSET]
+  mov   rdx, ECTYPE_REG
+  lea   rcx, [rbp - LOCAL_SLOTS_OFFSET] // frame.start
+#else
+  mov   rdi, QWORD PTR [rbp - FUH_SLOT_OFFSET]
 #endif
   call  engine_get_exception_handler
 

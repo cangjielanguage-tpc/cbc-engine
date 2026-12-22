@@ -245,6 +245,7 @@ std::optional<InlineContext> BuildInlineContext(
                 .callerCbcOffset = site.callerCbcOffset,
                 .callerSourcePos = callerContext.FindSourcePosition(source, site.oldEnd),
                 .offsetsIndex    = site.callee->offsetsIndex.RelocateRewrittenOffsets(site.body.edits, begin),
+                .exceptionRegions = RelocateRegions(site.callee->exceptionRegions, site.body.edits, begin),
                 .sourcePositions = std::move(sourcePositions),
                 .saves           = {
                     .iRegSaveOffsets = { placement.iRegSaveOffsets.begin(), placement.iRegSaveOffsets.end() },
@@ -418,6 +419,7 @@ std::optional<RelocatedMetadata> RelocateMetadata(
         return std::nullopt;
     }
     RelocatedMetadata metadata {
+        .exceptionRegions         = RelocateRegions(source.exceptionRegions, assembled.edits, 0),
         .gcInfo                   = std::move(gcInfo),
         .stackPtrsInfo            = std::move(stackPtrsInfo),
         .bcPositionsForExceptions = std::move(bcPositionsForExceptions),
@@ -436,7 +438,18 @@ std::optional<RelocatedMetadata> RelocateMetadata(
             .parent = frame.parent,
             .callerSourcePos = frame.callerSourcePos,
             .sourcePositions = frame.sourcePositions,
+            .exceptionRegions = frame.exceptionRegions,
         });
+        auto& saves = traceFrames.back().saves;
+        const auto append = [&](const auto& offsets, bool floating) {
+            for (size_t reg = 0; reg < offsets.size(); ++reg) {
+                if (offsets[reg] != 0) {
+                    saves.push_back({ offsets[reg], static_cast<uint8_t>(reg), floating });
+                }
+            }
+        };
+        append(frame.saves.iRegSaveOffsets, false);
+        append(frame.saves.fRegSaveOffsets, true);
     }
 
     metadata.traceFrames = std::move(traceFrames);

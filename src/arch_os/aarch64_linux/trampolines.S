@@ -937,10 +937,13 @@ engine_soe_landing_pad:
 .Lengine_handle_exception:
   mov   EXTRA_REG, x0
 
-  ldr   x0, [x29, #-FUH_SLOT_OFFSET]
   sub   x1, x29, #READER_SLOT_OFFSET // reader
 #ifdef CBC_ENGINE_ENABLE_INLINER
-  ldr   x2, [x29, #-PINNED_BYTECODE_SLOT_OFFSET]
+  ldr   x0, [x29, #-PINNED_BYTECODE_SLOT_OFFSET]
+  mov   x2, ECTYPE_REG
+  sub   x3, x29, #LOCAL_SLOTS_OFFSET // frame.start
+#else
+  ldr   x0, [x29, #-FUH_SLOT_OFFSET]
 #endif
   bl    engine_get_exception_handler
 

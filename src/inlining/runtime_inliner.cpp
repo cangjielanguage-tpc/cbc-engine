@@ -341,6 +341,7 @@ std::optional<RebuiltBytecode> RuntimeInliner::Rebuild(const InlinePlan& plan, M
         .stackPtrsInfo            = std::move(metadata.stackPtrsInfo),
         .offsetsIndex             = std::move(metadata.offsetsIndex),
         .bcPositionsForExceptions = std::move(metadata.bcPositionsForExceptions),
+        .exceptionRegions         = std::move(metadata.exceptionRegions),
         .inlineTraceFrames        = std::move(metadata.traceFrames),
         .inlineInfo               = std::move(metadata.inlineInfo),
         .inlineAreaSize           = layout.inlineAreaSize,
