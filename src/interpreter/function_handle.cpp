@@ -9,6 +9,7 @@
 
 #include "adapters.h"
 #include "cbc/isa_rewriter.h"
+#include "engine/aot_units.h"
 #include "engine/engine.h"
 #include "engine/image/flags.h"
 #include "engine/resolving_output.h"
@@ -17,6 +18,7 @@
 #include "interpreter/loggers.h"
 #include "resolution/resolution.h"
 #include "runtimesupport/adapters.h"
+#include "utils/rt_logger.h"
 #include "utils/assertion.h"
 #include "utils/misc.h"
 #include "utils/ostream.h"
@@ -29,6 +31,7 @@ namespace Interpretation {
 
 static_assert(offsetof(DynamicFunctionHandle, c2call) == FUNCTION_HANDLE_C2CALL_OFFSET);
 static_assert(offsetof(DynamicFunctionHandle, bytecode) == FUNCTION_HANDLE_BYTECODE_OFFSET);
+static_assert(offsetof(DynamicFunctionHandle, codeAddr) == FUNCTION_HANDLE_CODE_ADDR_OFFSET);
 
 using namespace Engine;
 using namespace Image;
@@ -153,9 +156,7 @@ TaggedFunctionHandle FunctionHandleManager::AcquireTagged(
         return mem;
     };
 
-    auto newDynFuh = [&]() -> DynamicFunctionHandle* {
-        auto c2Call = PrepareC2Call(session, methodDef);
-
+    auto newDynFuhWith = [&](Interpretation::C2Call c2Call) -> DynamicFunctionHandle* {
         char* name = nullptr;
         if (engine_store_debug_names) {
             name = MethodName(session, method);
@@ -170,7 +171,17 @@ TaggedFunctionHandle FunctionHandleManager::AcquireTagged(
         return mem;
     };
 
-    auto fuh = flags.Is(MethodFlag::CJN_AOT) ? TaggedFunctionHandle(newStaticFuh()) : TaggedFunctionHandle(newDynFuh());
+    auto newDynFuh = [&]() -> DynamicFunctionHandle* {
+        return newDynFuhWith(PrepareC2Call(session, methodDef));
+    };
+
+    // An AOT method starts out the same way: its C2 call adapter prepares it,
+    // and preparation is what puts the body in place.
+    auto fuh =
+        flags.Is(MethodFlag::AOT) ? TaggedFunctionHandle(newDynFuh())
+        : flags.Is(MethodFlag::CJN_AOT)
+            ? TaggedFunctionHandle(newStaticFuh())
+            : TaggedFunctionHandle(newDynFuh());
 
     impl->fuhMap.insert({ methodDef.Pack(), fuh });
     return fuh;
@@ -186,12 +197,12 @@ FunctionHandle* FunctionHandleManager::Acquire(Session& session, Image::Identifi
     }
 }
 
-ExecBytecodeInfo* FunctionHandleManager::Prepare(Session& session, DynamicFunctionHandle* fuh)
+void FunctionHandleManager::Prepare(Session& session, DynamicFunctionHandle* fuh)
 {
     std::lock_guard guard(fuh->lock);
 
-    if (auto bytecode = fuh->bytecode.load(); bytecode != nullptr) {
-        return bytecode;
+    if (IsPrepared(*fuh)) {
+        return;
     }
 
     auto& logger = Interpretation::Log::preparation;
@@ -200,13 +211,18 @@ ExecBytecodeInfo* FunctionHandleManager::Prepare(Session& session, DynamicFuncti
         logger, session, "started preparation of method (fuh={}) {}", Stream::Hex(fuh), Stream::Detailed(fuh->methodDef)
     );
 
+    if (Decode::Read(session, fuh->methodDef).GetFlags().Is(MethodFlag::AOT)) {
+        PrepareAotBody(session, fuh);
+        return;
+    }
+
     Resolution::Resolver resolver(session, fuh->methodDef);
 
     auto& heap    = session.GetEngine().CodeHeap();
     auto bytecode = Cbc::Rewrite(session, fuh->methodDef, heap);
 
     if (!bytecode.has_value()) {
-        return nullptr;
+        return;
     }
 
     auto bc = new (std::nothrow) ExecBytecodeInfo(bytecode.value());
@@ -216,7 +232,76 @@ ExecBytecodeInfo* FunctionHandleManager::Prepare(Session& session, DynamicFuncti
     // ensure `bc` content writes completes before publication.
     std::atomic_thread_fence(std::memory_order_seq_cst);
     fuh->bytecode.store(bc, std::memory_order_relaxed);
-    return bc;
+}
+
+/// The `FunctionHandle` base of a tagged handle: what the tables identify a
+/// handle by, whatever kind it is.
+static void* HandleBase(TaggedFunctionHandle fuh)
+{
+    auto dynFuh = std::get_if<DynamicFunctionHandle*>(&fuh);
+    if (dynFuh != nullptr) {
+        return &(*dynFuh)->base;
+    }
+    return &std::get<StaticFunctionHandle*>(fuh)->base;
+}
+
+/// Writes the slots one machine-code method reads, and publishes its body.
+///
+/// A method is resolved the first time one of its slots is entered, and its
+/// body starts right after that, so the slots its own code reaches through
+/// have to be ready by then. Only those are filled: the numbering is shared
+/// by the whole unit, but a method that calls into another one relies on
+/// that callee resolving its own references in turn -- every call goes back
+/// through the engine, which is what makes this safe.
+void FunctionHandleManager::PrepareAotBody(Session& session, DynamicFunctionHandle* fuh)
+{
+    auto unit = Aot::FindUnit(fuh->methodDef.GetFileId());
+    if (unit == nullptr || unit->file == nullptr) {
+        return;
+    }
+
+    auto aot = Decode::Read(session, fuh->methodDef).GetAotCode();
+    if (!aot.has_value()) {
+        return;
+    }
+
+    auto body = Aot::BodyAddress(*unit, aot->defIndex);
+    Resolution::Resolver resolver(session, fuh->methodDef);
+
+    for (auto& entry : aot->funcs) {
+        auto target = resolver.ResolveAotTarget(fuh->methodDef.GetFileId(), entry.refIndex);
+        if (!target.has_value()) {
+            continue;
+        }
+
+        auto callee = AcquireTagged(session, *target);
+
+        // Machine code never calls a `CJN_AOT` function: the target of a slot
+        // is always a dynamic handle, because only such a handle can be
+        // entered through the C2 call adapter.
+        if (!std::holds_alternative<DynamicFunctionHandle*>(callee)) {
+            FATAL("aot: AOT code calls a CJN_AOT function");
+        }
+
+        // The stub the slot starts at, so that the call site heals into the
+        // body on its own: the stub goes through the universal trampoline and
+        // the handle, and the wrapper removes both for the next call.
+        auto trampoline = Aot::Trampoline(*unit, entry.nativeIndex);
+        if (!Aot::FillSlot(*unit, entry.nativeIndex, HandleBase(callee), trampoline)) {
+            continue;
+        }
+
+        LOG_TRACE(
+            RTSupport::Log::rt,
+            "aot: unit \"{}\" slot {} -> reference {}",
+            unit->fingerprint,
+            entry.nativeIndex,
+            entry.refIndex
+        );
+    }
+
+    fuh->c2call.store(const_cast<char*>(body), std::memory_order_release);
+    fuh->codeAddr.store(RTSupport::Adapters::C2CallSelfHealing(), std::memory_order_release);
 }
 
 void* FunctionHandleManager::GetFunctionPtrForDirectCall(TaggedFunctionHandle fuh)

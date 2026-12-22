@@ -311,7 +311,7 @@ function(configure_cbc_core target enable_isa_formatting)
     target_compile_options(${target} PRIVATE -fno-plt)
   endif()
 
-  target_include_directories(${target} PUBLIC "${PROJECT_SOURCE_DIR}/src")
+  target_include_directories(${target} PUBLIC "${PROJECT_SOURCE_DIR}/src" "${PROJECT_SOURCE_DIR}/include")
   target_include_directories(${target} PRIVATE "${PLATFORM_DIR}")
   target_compile_definitions(${target} PUBLIC
     CBC_ENGINE_LOG_LEVEL=${cbc_log_level_number}

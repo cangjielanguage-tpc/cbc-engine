@@ -2,6 +2,7 @@
 #include "asm_trampolines.h"
 #include "interpreter/code.h"
 #include "interpreter/function_handle.h"
+#include "resolution/resolution.h"
 #include "runtimesupport/impl/typeinfo_ext.h"
 #include "utils/assertion.h"
 
@@ -10,6 +11,8 @@ namespace RTSupport {
 void* Adapters::GenericC2ICallInstance() { return reinterpret_cast<void*>(&Asm::engine_all_regs_c2i_call); }
 
 void* Adapters::IregOnlyC2ICallInstance() { return reinterpret_cast<void*>(&Asm::engine_iregs_only_c2i_call); }
+
+void* Adapters::C2CallSelfHealing() { return reinterpret_cast<void*>(&Asm::engine_c2call_self_healing); }
 
 void* Adapters::C2ICall(Interpretation::AbiInfo info)
 {
@@ -22,20 +25,25 @@ void* Adapters::C2ICall(Interpretation::AbiInfo info)
 std::mutex g_directCallFuhsMutex;
 static size_t directCallFuhsCount;
 
-extern "C" Interpretation::DynamicFunctionHandle* engine_prepare_bytecode(
-    Interpretation::DynamicFunctionHandle* fuh
-)
+/// Prepares the method whose handle `fuhSlot` holds, and stores a substitute
+/// into the slot when preparation failed. The caller reads the handle from the
+/// slot afterwards, because a failure replaces it with an error helper.
+extern "C" void engine_prepare_fuh(Interpretation::DynamicFunctionHandle** fuhSlot)
 {
     Engine::Session session(Engine::GetEngineInstance());
     auto& manager = Interpretation::FunctionHandleManager::Of(session);
 
-    auto preparedBcInfo = manager.Prepare(session, fuh);
-    if (preparedBcInfo != nullptr) {
-        return fuh;
-    }
-    fuh = manager.GetHelper(Interpretation::Helper::ThrowSymbolResolutionError);
+    auto* fuh = *fuhSlot;
     manager.Prepare(session, fuh);
-    return fuh;
+    if (Interpretation::IsPrepared(*fuh)) {
+        return;
+    }
+    fuh    = manager.GetHelper(Interpretation::Helper::ThrowSymbolResolutionError);
+    *fuhSlot = fuh;
+    manager.Prepare(session, fuh);
+    if (!Interpretation::IsPrepared(*fuh)) {
+        FATAL("Failed to prepare the error helper");
+    }
 }
 
 static void* GetAddressOfDirectCallTrampoline(int i)

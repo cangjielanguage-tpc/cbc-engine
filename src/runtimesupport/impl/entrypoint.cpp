@@ -20,6 +20,7 @@
 #include "cbc_engine.h"
 #include "cbc_loader.h"
 #include "cjnative.h"
+#include "engine/aot_units.h"
 #include "engine/decode/reader.h"
 #include "engine/engine.h"
 #include "engine/image/io/filesystem.h"
@@ -115,6 +116,11 @@ static CbcStatus LoadEngine()
     }
 
     loader.Build();
+
+    {
+        Engine::Session session(Engine::GetEngineInstance());
+        Engine::Aot::BindUnits(session);
+    }
 
     {
         Engine::Session session(Engine::GetEngineInstance());
@@ -433,6 +439,25 @@ extern "C" {
 CBC_EXPORT int interpreter_bridge_init(
     struct INT_InterpreterInterface* interpInterf, struct DYN_CJNativeInterface* rtInterf
 );
+
+/// Only records the unit. The call arrives from inside `dlopen`, or before
+/// `main`, i.e. while `GetEngineInstance()` is still unset, so resolving
+/// anything here is not possible; the tables are filled lazily, per unit,
+/// when a reference into that unit is first resolved.
+CBC_EXPORT void engine_register_aot_unit(CbcAotDescriptor const* descriptor, CbcAotLink* link)
+{
+    if (descriptor == nullptr || link == nullptr) {
+        LOG_WARN(RTSupport::Log::rt, "engine_register_aot_unit: null descriptor or link");
+        return;
+    }
+    Engine::Aot::RegisterUnit(descriptor, link);
+    LOG_TRACE(
+        RTSupport::Log::rt,
+        "engine_register_aot_unit: unit \"{}\" at {}",
+        Engine::Aot::Fingerprint(*descriptor),
+        descriptor
+    );
+}
 
 CBC_EXPORT CbcStatus engine_set_cbcpath(char const* cbcPath)
 {

@@ -144,7 +144,8 @@ static void InterpreterI2CallTest(
     if (!bytecode) {
         Engine::Session session(Engine::GetEngineInstance());
         auto& manager = FunctionHandleManager::Of(session);
-        bytecode      = manager.Prepare(session, fuh);
+        manager.Prepare(session, fuh);
+        bytecode = fuh->bytecode.load();
     }
     auto code = bytecode->code;
 
@@ -467,6 +468,8 @@ void* Adapters::GenericC2ICallInstance() { return reinterpret_cast<void*>(&C2ICa
 void* Adapters::IregOnlyC2ICallInstance() { return reinterpret_cast<void*>(&C2ICall); }
 
 void* Adapters::C2ICall(Interpretation::AbiInfo info) { return reinterpret_cast<void*>(&C2ICall); }
+
+void* Adapters::C2CallSelfHealing() { return reinterpret_cast<void*>(&C2ICall); }
 
 void* Adapters::GetDirectCallTrampoline(Interpretation::DynamicFunctionHandle* fuh) { FATAL("Should not reach here."); }
 

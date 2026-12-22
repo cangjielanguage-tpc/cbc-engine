@@ -15,5 +15,8 @@ struct Adapters {
     static void* TryGetDirectCallTrampoline(Interpretation::DynamicFunctionHandle* fuh);
     static void* GetDynCallTrampoline(int fuhIdx, bool sret, bool isStatic = false);
     static void* C2ICall(Interpretation::AbiInfo info);
+    /// Entered through `codeAddr` once an AOT method is prepared: patches the
+    /// slot the call came through, then enters the body.
+    static void* C2CallSelfHealing();
 };
 } // namespace RTSupport

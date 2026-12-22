@@ -61,6 +61,14 @@ std::optional<Offset<String>> CbcFile::CbcDependencies() const
 
 const std::optional<Identifier<String>> CbcFile::GetMainTypeName() const { return this->mainTypeName; }
 
+const std::optional<Identifier<String>> CbcFile::GetFingerprint() const
+{
+    if (this->fingerprintOffset < 0) {
+        return std::nullopt;
+    }
+    return Identifier<String>(Offset<String>(this->fingerprintOffset), this->id);
+}
+
 const DirectCallAotTable& CbcFile::GetDirectCallAotTable() const { return this->directCallAotTable; }
 
 const VirtualCallAotTable& CbcFile::GetVirtualCallAotTable() const { return this->virtualCallAotTable; }

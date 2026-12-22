@@ -1,4 +1,5 @@
 #include "resolution.h"
+#include "engine/aot_units.h"
 #include "engine/decode/decoder.h"
 #include "engine/engine.h"
 #include "engine/field_layout.h"
@@ -15,6 +16,7 @@
 #include "utils/assertion.h"
 #include "utils/logger.h"
 #include "utils/ostream.h"
+#include "utils/rt_logger.h"
 #include "utils/span.h"
 #include "utils/vector.h"
 #include <cstdint>
@@ -664,6 +666,56 @@ struct ResolverProxy {
         }
         return true;
     }
+    /// The definition a method reference names: looked up among the type's own
+    /// methods, then among the methods it inherits.
+    static std::optional<Image::Identifier<Image::MethodDefinition>> FindTargetMethod(
+        Resolver& resolver, ResolvedMethodReference& ref, MethodSignature const& methodSig
+    )
+    {
+        // FIXME: search in hierarchy.
+        auto type = Decode::Read(resolver, ExtractTypeDefIdentifier(ref.refType));
+
+        for (auto m : Decode::FindBucket(resolver, type.GetMethods(), ref.name)) {
+            auto def = Decode::Read(resolver, m);
+            auto sig = InstantiateABISignature(resolver, TermManager::Resolve(resolver, def.Signature()), ref.refType);
+
+            if (sig == ref.signature) {
+                return m;
+            }
+            if (methodSig.isVarArg && IsVarArgSigCompatible(sig, ref.signature)) {
+                return m;
+            }
+        }
+
+        for (auto m : Decode::Resolve(resolver, type.GetVirtualMethods())) {
+            auto def  = Decode::Read(resolver, m);
+            auto name = Decode::Read(resolver, def.Name());
+            auto sig  = InstantiateABISignature(resolver, TermManager::Resolve(resolver, def.Signature()), ref.refType);
+            if (name == ref.name && sig == ref.signature) {
+                return m;
+            }
+        }
+
+        LOGS_ERROR(log, resolver, "Failed to resolve method {}.{}{}", ref.refType, ref.name, ref.signature);
+        return std::nullopt;
+    }
+
+    static std::optional<Image::Identifier<Image::MethodDefinition>> ResolveAotTarget(
+        Resolver& resolver, Image::FileId fileId, uint32_t refIndex
+    )
+    {
+        auto ident = RefIdentifier<Image::MethodReference>(Image::RefId<Image::MethodReference>(refIndex), fileId);
+        auto ref   = ResolveReference(resolver.session, resolver.termManager, ident);
+        if (!ref.isResolved) {
+            return std::nullopt;
+        }
+
+        auto method = FindTargetMethod(resolver, ref, ConstructSignature(resolver, ref));
+        if (!method.has_value()) {
+            LOGS_ERROR(log, resolver, "Failed to resolve method {}.{}{}", ref.refType, ref.name, ref.signature);
+        }
+        return method;
+    }
 
     static std::optional<DirectCall::Content> ResolveAotDirectCall(Resolver& resolver, ResolvedMethodReference& ref)
     {
@@ -701,44 +753,42 @@ struct ResolverProxy {
             return ResolveAotDirectCall(resolver, ref);
         }
 
-        auto termIdent = ExtractTypeDefIdentifier(ref.refType);
-        auto type      = Decode::Read(resolver, termIdent);
         auto methodSig = ConstructSignature(resolver, ref);
-
-        // FIXME: search in hierarchy
-        auto method = [&]() -> std::optional<Identifier<Image::MethodDefinition>> {
-            for (auto m : Decode::FindBucket(resolver, type.GetMethods(), ref.name)) {
-                auto def = Decode::Read(resolver, m);
-                auto sig = InstantiateABISignature(resolver, TermManager::Resolve(resolver, def.Signature()), ref.refType);
-
-                if (sig == ref.signature) {
-                    return m;
-                }
-                if (methodSig.isVarArg && IsVarArgSigCompatible(sig, ref.signature)) {
-                    return m;
-                }
-            }
-
-            for (auto m : Decode::Resolve(resolver, type.GetVirtualMethods())) {
-                auto def  = Decode::Read(resolver, m);
-                auto name = Decode::Read(resolver, def.Name());
-                auto sig  = InstantiateABISignature(resolver, TermManager::Resolve(resolver, def.Signature()), ref.refType);
-                if (name == ref.name && sig == ref.signature) {
-                    return m;
-                }
-            }
-
-            LOGS_ERROR(log, resolver, "Failed to resolve method {}.{}{}", ref.refType, ref.name, ref.signature);
-            return std::nullopt;
-        }();
+        auto method = FindTargetMethod(resolver, ref, methodSig);
 
         if (!method.has_value()) {
             return std::nullopt;
         }
 
         auto defFlags = Decode::Read(resolver, method.value()).GetFlags();
+        auto refType  = resolver.Wrap(ref.refType);
+
+        // A self-AOT method has no bytecode to interpret, so its calls are
+        // prepared here, at the one point that knows the call site, and the
+        // body is entered directly. Calls the body itself makes go through
+        // the trampolines, so they resolve on their own.
+        if (defFlags.Is(Image::MethodFlag::AOT)) {
+            auto& fuhs = Interpretation::FunctionHandleManager::Of(resolver.session);
+            auto* fuh  = std::get<Interpretation::DynamicFunctionHandle*>(
+                fuhs.AcquireTagged(resolver.session, method.value())
+            );
+            fuhs.Prepare(resolver.session, fuh);
+
+            // Preparation is what makes an AOT method enterable, and it runs
+            // entirely inside `Prepare`: the body it publishes is what the
+            // call site jumps to.
+            if (!Interpretation::IsPrepared(*fuh)) {
+                LOGS_ERROR(log, resolver, "failed to locate machine code of {}", method.value());
+                return std::nullopt;
+            }
+            DirectCall::CallData data = DirectCall::Compiled {
+                .funcPtr   = reinterpret_cast<uintptr_t>(fuh->c2call.load()),
+                .isForeign = false,
+            };
+            return DirectCall::Content { refType, ref.name, std::move(methodSig), data };
+        }
+
         auto fuh = Interpretation::FunctionHandleManager::Of(resolver.session).AcquireTagged(resolver, method.value());
-        auto refType = resolver.Wrap(ref.refType);
         // TODO: simplify
         if (auto* staticFuh = std::get_if<Interpretation::StaticFunctionHandle*>(&fuh)) {
             auto fuh                  = *staticFuh;
@@ -993,5 +1043,12 @@ Utils::Span<Term> MethodSignature::Params() const
 }
 
 uint32_t MethodSignature::ParamCount() const { return term.GetLength() - 1; }
+
+std::optional<Image::Identifier<Image::MethodDefinition>> Resolver::ResolveAotTarget(
+    Image::FileId fileId, uint32_t refIndex
+)
+{
+    return ResolverProxy::ResolveAotTarget(*this, fileId, refIndex);
+}
 
 } // namespace Resolution

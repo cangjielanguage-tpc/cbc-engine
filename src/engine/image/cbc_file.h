@@ -389,6 +389,23 @@ using StaticFieldAotTable   = MemberIndex<StaticFieldAotData>;
 
 // -------------------------------- end of aot tables --------------------------------
 
+struct AotCodeRef {
+    uint32_t refIndex;
+    uint32_t nativeIndex;
+};
+
+/// The native side of a self-AOT method: where its body lives and which
+/// references its code reaches through the tables.
+///
+/// `defIndex` indexes the unit's `def_table`. Each list runs parallel to the
+/// native table it names.
+struct AotCode {
+    uint32_t defIndex;
+    Utils::Vector<AotCodeRef> funcs;
+    Utils::Vector<AotCodeRef> gvs;
+    Utils::Vector<AotCodeRef> types;
+};
+
 /// Executable Code & Runtime Metadata.
 ///
 /// The following structures capture executable byte sequences along with the
@@ -634,6 +651,8 @@ public:
         std::optional<Identifier<String>> sourceFile     = std::nullopt;
         std::optional<Identifier<String>> sourceFullName = std::nullopt;
         std::optional<Identifier<String>> linkageName    = std::nullopt;
+
+        std::optional<AotCode> aotCode = std::nullopt;
     };
 
     inline Identifier<String> Name() const { return Identifier(content.nameOffset, content.identifier.GetFileId()); }
@@ -652,6 +671,10 @@ public:
     std::optional<Identifier<String>> SourceFullName() const { return content.sourceFullName; }
 
     std::optional<Identifier<String>> LinkageName() const { return content.linkageName; }
+
+    bool HasAotCode() const { return content.aotCode.has_value(); }
+
+    std::optional<AotCode> const& GetAotCode() const { return content.aotCode; }
 
     inline Image::FileId FileId() const { return content.identifier.GetFileId(); }
 
@@ -893,6 +916,10 @@ public:
     const TypeIndex& GetTypeIndex() const;
     const std::optional<Identifier<String>> GetMainTypeName() const;
 
+    /// The name the unit declares for itself, which is what the runtime
+    /// matches an AOT unit's registration against.
+    const std::optional<Identifier<String>> GetFingerprint() const;
+
     /// FIXME: tables should be assigned to corresponding regions.
     const DirectCallAotTable& GetDirectCallAotTable() const;
     const VirtualCallAotTable& GetVirtualCallAotTable() const;
@@ -914,6 +941,7 @@ public:
     int aotDeps;
     int cbcDeps;
     int foreignLibs;
+    int fingerprintOffset;
     std::optional<Identifier<String>> mainTypeName;
 
     uint32_t poolOffset;
@@ -925,6 +953,6 @@ public:
 // FIXME:
 //   - use this constant instead of cbcfile.Get*SectionOffs;
 //   - remove garbage from cbc file format and make this constant stable between versions.
-static constexpr size_t POOL_OFFSET_ADJUSTMENT = 57;
+static constexpr size_t POOL_OFFSET_ADJUSTMENT = 61;
 
 } // namespace Image

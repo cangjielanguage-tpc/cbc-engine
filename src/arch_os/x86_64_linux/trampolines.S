@@ -4,7 +4,7 @@
 #include "abi.inc"
 
 #ifdef __APPLE__
-    #define engine_prepare_bytecode _engine_prepare_bytecode
+    #define engine_prepare_fuh _engine_prepare_fuh
     #define engine_interpretation_loop _engine_interpretation_loop
     #define engine_fiber_data_init _engine_fiber_data_init
     #define engine_get_exception_handler _engine_get_exception_handler
@@ -79,7 +79,7 @@
 .endm
 
 .extern engine_unsupported_c2i_static_virtual_call
-.extern engine_prepare_bytecode
+.extern engine_prepare_fuh
 .extern engine_interpretation_loop
 .extern engine_fiber_data_init
 .extern engine_get_exception_handler
@@ -104,6 +104,7 @@ declare_hidden engine_c_abi_adapter
 declare_hidden engine_c_abi_adapter_start
 declare_hidden engine_c_abi_adapter_end
 declare_hidden engine_universal_direct_function_handles
+declare_hidden engine_c2call_self_healing
 declare_hidden engine_tls_function
 declare_hidden engine_read_generic
 declare_hidden engine_throw_out_of_interpreter
@@ -352,6 +353,21 @@ engine_n2i_call_pc_end:
 .endm
 
 .balign 16
+// Entered through `codeAddr` of an AOT handle the call site reached through a
+// slot. The universal trampoline leaves the handle in rax and the address of
+// the slot in r11, and the call's arguments are still in the ABI registers.
+//
+// The body address is already published in `c2call`, so all that is left is to
+// put it where the call site reads it: the next call goes straight into the
+// body, and neither the stub, nor the trampoline, nor the handle are touched.
+engine_c2call_self_healing:
+FUNC_START engine_c2call_self_healing
+  mov   r10, [rax + FUNCTION_HANDLE_C2CALL_OFFSET]
+  mov   [r11 + AOT_SLOT_TARGET_OFFSET], r10
+  jmp   r10 // the body is entered as a plain C ABI callee
+FUNC_END engine_c2call_self_healing
+
+.balign 16
 engine_universal_direct_call:
   lea   r10, [rip + engine_universal_direct_function_handles]
   mov   rax, [r10 + rax * 8] // put FuH on rax
@@ -429,7 +445,7 @@ engine_trampolines_dyn_static_end:
 
 // expects: (TLS_REG: th, rax: fuh)
 // System-V abi, except r15 can be changed after context-switches
-.macro engine_c2i_call ireg_count freg_count
+.macro engine_c2_call ireg_count freg_count
   push  rbp
   mov   rbp, rsp
 
@@ -441,6 +457,55 @@ engine_trampolines_dyn_static_end:
 
   push  rax // rbp - 0x30 : FunctionHandle that will help to scan saved regs
 
+  // Fast path: preparation fills `bytecode` for an interpreted method, so the
+  // presence of it means the method is prepared and is bytecode after all.
+  cmp   QWORD PTR [rax + FUNCTION_HANDLE_BYTECODE_OFFSET], 0
+  jne   .Lc2_args_preparation\@
+
+  // Slow path: this is the first call, and it has to prepare the method. The
+  // arguments are the callee's, not the stub's, so they are saved around it.
+  push_lst rdi, rsi, rdx, rcx, r8, r9
+  sub   rsp, 0x40
+  movsd qword PTR [rsp + 0x00], xmm0
+  movsd qword PTR [rsp + 0x08], xmm1
+  movsd qword PTR [rsp + 0x10], xmm2
+  movsd qword PTR [rsp + 0x18], xmm3
+  movsd qword PTR [rsp + 0x20], xmm4
+  movsd qword PTR [rsp + 0x28], xmm5
+  movsd qword PTR [rsp + 0x30], xmm6
+  movsd qword PTR [rsp + 0x38], xmm7
+
+  lea   rdi, [rbp - 0x30] // the handle may be replaced, so it is passed by address
+  call  engine_prepare_fuh
+
+  movsd xmm0, qword PTR [rsp + 0x00]
+  movsd xmm1, qword PTR [rsp + 0x08]
+  movsd xmm2, qword PTR [rsp + 0x10]
+  movsd xmm3, qword PTR [rsp + 0x18]
+  movsd xmm4, qword PTR [rsp + 0x20]
+  movsd xmm5, qword PTR [rsp + 0x28]
+  movsd xmm6, qword PTR [rsp + 0x30]
+  movsd xmm7, qword PTR [rsp + 0x38]
+  add   rsp, 0x40
+  pop_lst r9, r8, rcx, rdx, rsi, rdi
+
+  mov   rax, [rbp - 0x30] // whatever the slot holds now is the handle
+  cmp   QWORD PTR [rax + FUNCTION_HANDLE_BYTECODE_OFFSET], 0
+  jne   .Lc2_args_preparation\@
+
+  // A machine-code method has no bytecode to interpret: preparation published
+  // its body in `c2call`, and that is entered with the arguments in place.
+  mov   r11, [rax + FUNCTION_HANDLE_C2CALL_OFFSET]
+  pop   rbx // remove FunctionHandle
+  pop   rbx
+  pop   r12
+  pop   r13
+  pop   r14
+  pop   rbp // do not restore r15
+  pop   rbp
+  jmp   r11
+
+.Lc2_args_preparation\@:
   mov   ECTYPE_REG, QWORD PTR [rip + engine_carrier_specific_offset]
   mov   r12, [TLS_REG + ECTYPE_REG]
   mov   ECTYPE_REG, QWORD PTR [rip + engine_cjthread_specific_offset]
@@ -450,7 +515,7 @@ engine_trampolines_dyn_static_end:
   test  ECTYPE_REG, ECTYPE_REG
   jz    .Lc2i_prepare_ectype\@
 
-.Lc2i_args_preparation\@:
+.Lc2i_emit_args\@:
   c2i_emit_iregs_abi \ireg_count
   c2i_emit_fregs_abi \freg_count
 
@@ -474,7 +539,7 @@ engine_trampolines_dyn_static_end:
 
 .Lc2i_prepare_ectype\@:
   call c2i_prepare_ectype
-  jmp   .Lc2i_args_preparation\@
+  jmp   .Lc2i_emit_args\@
 .endm
 
 .balign 16
@@ -523,14 +588,14 @@ FUNC_END c2i_prepare_ectype
 engine_c2i_call_pc_start:
 engine_all_regs_c2i_call:
 FUNC_START engine_all_regs_c2i_call
-  engine_c2i_call IREG_ABI_AMOUNT, FREG_ABI_AMOUNT
+  engine_c2_call IREG_ABI_AMOUNT, FREG_ABI_AMOUNT
 FUNC_END engine_all_regs_c2i_call
 
 .balign 16
 // variation of c2i call that only passes iregs
 engine_iregs_only_c2i_call:
 FUNC_START engine_iregs_only_c2i_call
-  engine_c2i_call IREG_ABI_AMOUNT, 0
+  engine_c2_call IREG_ABI_AMOUNT, 0
 FUNC_END engine_iregs_only_c2i_call
 
 // label that is used to range-check all c2i call variations
@@ -589,12 +654,12 @@ FUNC_START perform_2i_call
   test  rax, rax
   jnz   .Lhave_bytecode
 
-  // function handle is already on rdi
-  call  engine_prepare_bytecode
+  // the handle may be substituted for an error one, so it is read back from
+  // the slot rather than taken from the return value.
+  lea   rdi, [rbp - FUH_SLOT_OFFSET]
+  call  engine_prepare_fuh
 
-  // Unconditionally update `fuh` with returned value, almost always it is the same as old value,
-  // except cases of failures during preparation procedure.
-  mov   [rbp - FUH_SLOT_OFFSET], rax
+  mov   rax, [rbp - FUH_SLOT_OFFSET]
   mov   rax, [rax + FUNCTION_HANDLE_BYTECODE_OFFSET]
 
 .Lhave_bytecode:
