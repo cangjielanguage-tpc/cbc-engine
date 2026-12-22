@@ -508,6 +508,7 @@ public:
 
     uint32_t untypedSlotCount    = 0;
     uint32_t stackAllocSigsCount = 0;
+    // FIXME: Remove the obsolete OHM slot count; CBC has no OHM slots.
     uint32_t ohmSlotCount        = 0;
 
     uint32_t* stackAllocSigs = nullptr;
