@@ -47,6 +47,7 @@ template <typename T> Image::OffsetSequence<T> ReadOffsSeq(IO::StreamFileReader&
     return Image::OffsetSequence<T>(file, startPos, endPos);
 }
 
+Image::TypeReference* Read(Engine::Session& session, Image::RefIdentifier<Image::TypeReference*> id);
 Image::MethodReference Read(Engine::Session& session, Image::RefIdentifier<Image::MethodReference> id);
 Image::FieldReference Read(Engine::Session& session, Image::RefIdentifier<Image::FieldReference> id);
 

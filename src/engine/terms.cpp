@@ -3,7 +3,6 @@
 #include "engine/engine.h"
 #include "engine/identifiers.h"
 #include "engine/image/cbc_file.h"
-#include "engine/image/io/stream_file_reader.h"
 #include "engine/image/type_kind.h"
 #include "engine/resolving_output.h"
 #include "resolution/resolution.h"
@@ -18,7 +17,6 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
-#include <memory>
 #include <mutex>
 #include <optional>
 #include <string_view>
@@ -56,34 +54,6 @@ struct TermData {
 
     Utils::Span<Term> Subterms() { return Utils::Span<Term>(subterms, length); }
     Utils::Span<Term const> Subterms() const { return Utils::Span<Term const>(subterms, length); }
-};
-
-enum Tag : uint8_t {
-    NIL               = 0x0,
-    REF               = 0x1,
-    AOT_REF           = 0x2,
-    CANGJIE_ARRAY     = 0x3,
-    VARRAY            = 0x4,
-    ENUM_WRAPPER      = 0x5, // TODO: delete
-    C_POINTER         = 0x6,
-    FUNC_TYPE_VAR     = 0x7,
-    CLASS_TYPE_VAR    = 0x8,
-    GENERIC_RECORD    = 0x9,
-    GENERIC_REFERENCE = 0xa,
-    NULLABLE          = 0xb,
-    FUNCTIONAL        = 0xc,
-    REC               = 0xd,
-    AOT_REC           = 0xe,
-    NON_NULLABLE      = 0xf,
-    GENERIC_AOT_REF   = 0x10,
-    GENERIC_AOT_REC   = 0x11,
-    TUPLE             = 0x12,
-    BOX               = 0x13,
-    FST               = 0x14,
-    OPTION            = 0x15,
-    UNION_ENUM        = 0x16,
-    PRIMITIVE_ENUM    = 0x17,
-    PACKED_TUPLE_HACK = 0x18,
 };
 
 // Utilities for resolution failure diagnostics
@@ -697,12 +667,9 @@ bool TermManager::Comparator::operator()(TermData* const& left, TermData* const&
 }
 
 struct TermResolver {
-    Image::RegionData const& regionData;
     Session& session;
     Memory::Heap& heap;
     FileId fileId;
-    IO::RandomAccessFile& raf;
-    Image::CbcFile& file;
     TermManager& manager;
 
     std::optional<FailReason> failReason;
@@ -719,14 +686,13 @@ struct TermResolver {
         return Undefined(session, Image::RefIdentifier(refId, fileId));
     }
 
-    bool ReadSubTerms(TermData* data, bool* isGenericLoc, int length, IO::StreamFileReader& reader)
+    bool ReadSubTerms(TermData* data, bool* isGenericLoc, int length, Image::TypeReference const& ref, Image::RefId<Term> refId)
     {
         using namespace Image;
         bool isGeneric = false;
 
         for (int i = 0; i < length; i++) {
-            auto subtermIdx = reader.ReadULEB();
-            auto subterm    = Resolve(RefId<Term>(subtermIdx));
+            auto subterm = Resolve(*ref.subtypes[i], refId);
             if (subterm.GetKind() == TermKind::UNDEFINED) {
                 return false;
             }
@@ -738,22 +704,7 @@ struct TermResolver {
     }
 
     Term ResolveTypeDefTerm(
-        IO::StreamFileReader& reader,
-        Image::Offset<Image::String> nameOffs,
-        int expectedLength,
-        bool isReference,
-        Image::RefId<Term> refId,
-        bool wasAot
-    )
-    {
-        using namespace Image;
-
-        auto name = Reader::Read(session, fileId, nameOffs);
-        return ResolveTypeDefTerm(reader, name, expectedLength, isReference, refId, wasAot);
-    }
-
-    Term ResolveTypeDefTerm(
-        IO::StreamFileReader& reader,
+        Image::TypeReference const& ref,
         Image::String name,
         int expectedLength,
         bool isReference,
@@ -781,7 +732,7 @@ struct TermResolver {
 
         auto data      = AllocateTerm(heap, expectedLength);
         bool isGeneric = false;
-        if (!ReadSubTerms(data, &isGeneric, expectedLength, reader)) {
+        if (!ReadSubTerms(data, &isGeneric, expectedLength, ref, refId)) {
             return NewUndefined(refId, SUBTERM_UNDEFINED, name);
         }
 
@@ -796,7 +747,7 @@ struct TermResolver {
     }
 
     Term ResolveEnumTerm(
-        IO::StreamFileReader& reader, Image::String name, int expectedLength, Image::RefId<Term> refId, Tag tag
+        Image::TypeReference const& ref, Image::String name, int expectedLength, Image::RefId<Term> refId, Image::TypeReferenceTag tag
     )
     {
         using namespace Image;
@@ -846,7 +797,7 @@ struct TermResolver {
 
         auto data      = AllocateTerm(heap, expectedLength);
         bool isGeneric = false;
-        if (!ReadSubTerms(data, &isGeneric, expectedLength, reader)) {
+        if (!ReadSubTerms(data, &isGeneric, expectedLength, ref, refId)) {
             return NewUndefined(refId, SUBTERM_UNDEFINED, name);
         }
 
@@ -865,18 +816,17 @@ struct TermResolver {
     }
 
     Term ResolveAotType(
-        IO::StreamFileReader& reader,
-        Image::Offset<Image::String> nameOffs,
+        Image::TypeReference const& ref,
         int length,
         bool isReference,
         Image::RefId<Term> refId
     )
     {
-        auto name = Decode::Read(session, fileId, nameOffs);
+        auto name = Decode::Read(session, ref.name);
         // Attempt to find type definition, even if the type is tagged as aot.
         // Because the type could present in `TypeDefinition` super closure
         // or be present as "patch".
-        auto term = ResolveTypeDefTerm(reader, name, length, isReference, refId, true);
+        auto term = ResolveTypeDefTerm(ref, name, length, isReference, refId, true);
         if (term.GetKind() != TermKind::UNDEFINED) {
             return term;
         }
@@ -884,7 +834,7 @@ struct TermResolver {
 
         auto data      = AllocateTerm(heap, length);
         bool isGeneric = false;
-        if (!ReadSubTerms(data, &isGeneric, length, reader)) {
+        if (!ReadSubTerms(data, &isGeneric, length, ref, refId)) {
             return NewUndefined(refId, SUBTERM_UNDEFINED, name);
         }
         TermFlags flags   = F_LOCAL;
@@ -897,12 +847,12 @@ struct TermResolver {
         return Term(LocalTerm(data));
     }
 
-    Term NewTerm(IO::StreamFileReader& reader, Image::RefId<Term> refId, TermId id, uint16_t length, TermFlags flags, std::string_view debugName)
+    Term NewTerm(Image::TypeReference const& ref, Image::RefId<Term> refId, TermId id, uint16_t length, TermFlags flags, std::string_view debugName)
     {
         auto* data = AllocateTerm(heap, length);
 
         bool isGeneric = false;
-        if (!ReadSubTerms(data, &isGeneric, length, reader)) {
+        if (!ReadSubTerms(data, &isGeneric, length, ref, refId)) {
             return NewUndefined(refId, SUBTERM_UNDEFINED, debugName);
         }
         flags.isGeneric = isGeneric;
@@ -914,81 +864,96 @@ struct TermResolver {
     {
         using namespace Image;
 
-        if (refId < FIRST_NON_PRIMITIVE) {
-            return Term::Predefined(TermKind(refId.GetValue()));
-        }
+        // FIXME: remove Term refids/ids and use TypeReference*
+        TypeReference* ref = Decode::Read(session, RefIdentifier<TypeReference*>(RefId<TypeReference*>(refId.GetValue()), fileId));
 
-        auto pool  = file.GetRegionData().template ErasedPool<Term>();
-        auto index = refId - pool.adjustment;
-        assert(index < pool.size);
+        return Resolve(*ref, refId);
+    }
 
-        auto offset = raf.ReadU32(pool.offset + index * sizeof(uint32_t));
-        IO::StreamFileReader reader(raf, file.GetTermSectionOffs() + offset);
+    Term Resolve(Image::TypeReference const& ref, Image::RefId<Term> refId)
+    {
+        using namespace Image;
 
-        auto tag = static_cast<Tag>(reader.ReadU8());
+        auto tag = ref.tag;
         switch (tag) {
+            case NIL: return Term::Predefined(TermKind::NIL);
+            case VOID: return Term::Predefined(TermKind::VOID);
+            case UNIT: return Term::Predefined(TermKind::UNIT);
+            case NOTHING: return Term::Predefined(TermKind::NOTHING);
+            case BOOLEAN: return Term::Predefined(TermKind::BOOLEAN);
+            case I8: return Term::Predefined(TermKind::I8);
+            case U8: return Term::Predefined(TermKind::U8);
+            case I16: return Term::Predefined(TermKind::I16);
+            case U16: return Term::Predefined(TermKind::U16);
+            case I32: return Term::Predefined(TermKind::I32);
+            case U32: return Term::Predefined(TermKind::U32);
+            case UCHAR32: return Term::Predefined(TermKind::UCHAR32);
+            case I64: return Term::Predefined(TermKind::I64);
+            case U64: return Term::Predefined(TermKind::U64);
+            case IADDR: return Term::Predefined(TermKind::IADDR);
+            case UADDR: return Term::Predefined(TermKind::UADDR);
+            case BSTRING: return Term::Predefined(TermKind::BSTRING);
+            case F16: return Term::Predefined(TermKind::F16);
+            case F32: return Term::Predefined(TermKind::F32);
+            case F64: return Term::Predefined(TermKind::F64);
+            case VARARGLABEL: return Term::Predefined(TermKind::VARARGLABEL);
             case REC: // fall-through
             case REF: {
-                auto nameOffs = Offset<String>(reader.ReadULEB());
-                return ResolveTypeDefTerm(reader, nameOffs, 0, tag == REF, refId, false);
+                auto name = Decode::Read(session, ref.name);
+                return ResolveTypeDefTerm(ref, name, ref.arity, tag == REF, refId, false);
             }
             case GENERIC_RECORD:
             case GENERIC_REFERENCE: {
-                auto nameOffs = Offset<String>(reader.ReadULEB());
-                auto length   = reader.ReadU8();
-                return ResolveTypeDefTerm(reader, nameOffs, length, tag == GENERIC_REFERENCE, refId, false);
+                auto name = Decode::Read(session, ref.name);
+                return ResolveTypeDefTerm(ref, name, ref.arity, tag == GENERIC_REFERENCE, refId, false);
             }
             case AOT_REC: // fall-through
             case AOT_REF: {
-                auto nameOffs = Offset<String>(reader.ReadULEB());
-                return ResolveAotType(reader, nameOffs, 0, tag == AOT_REF, refId);
+                return ResolveAotType(ref, ref.arity, tag == AOT_REF, refId);
             }
             case GENERIC_AOT_REC:
             case GENERIC_AOT_REF: {
-                auto nameOffs = Offset<String>(reader.ReadULEB());
-                auto length   = reader.ReadU8();
-                bool isRef    = tag == GENERIC_AOT_REF;
-                return ResolveAotType(reader, nameOffs, length, isRef, refId);
+                bool isRef = tag == GENERIC_AOT_REF;
+                return ResolveAotType(ref, ref.arity, isRef, refId);
             }
             case FUNCTIONAL: {
-                auto len = reader.ReadU8() + 1; // +1 for ret type
-                return NewTerm(reader, refId, TagTermId(TermKind::FUNCTIONAL), len, F_LOCAL | F_REFERENCE, "functional");
+                auto len = ref.arity;
+                return NewTerm(ref, refId, TagTermId(TermKind::FUNCTIONAL), len, F_LOCAL | F_REFERENCE, "functional");
             }
             case VARRAY: {
-                auto length = reader.ReadULEB();
-                return NewTerm(reader, refId, VArrayTermId(length), 1, F_LOCAL | F_RECORD, "varray");
+                auto length = ref.vArrayLength;
+                return NewTerm(ref, refId, VArrayTermId(length), 1, F_LOCAL | F_RECORD, "varray");
             }
             case TUPLE: {
-                auto len = reader.ReadULEB();
-                return NewTerm(reader, refId, TagTermId(TermKind::TUPLE), len, F_LOCAL | F_RECORD, "tuple");
+                auto len = ref.arity;
+                return NewTerm(ref, refId, TagTermId(TermKind::TUPLE), len, F_LOCAL | F_RECORD, "tuple");
             }
             case PACKED_TUPLE_HACK: {
-                auto len = reader.ReadULEB();
-                return NewTerm(reader, refId, TagTermId(TermKind::PACKED_TUPLE_HACK), len, F_LOCAL | F_RECORD, "packed-tuple");
+                auto len = ref.arity;
+                return NewTerm(ref, refId, TagTermId(TermKind::PACKED_TUPLE_HACK), len, F_LOCAL | F_RECORD, "packed-tuple");
             }
             case NULLABLE: {
-                return NewTerm(reader, refId, TagTermId(TermKind::NULLABLE), 1, F_LOCAL | F_REFERENCE, "nullable");
+                return NewTerm(ref, refId, TagTermId(TermKind::NULLABLE), 1, F_LOCAL | F_REFERENCE, "nullable");
             }
             case CLASS_TYPE_VAR: {
-                auto id = reader.ReadU8();
+                auto id = ref.typeVarIdx;
                 return Term::ClassTypeVariable(id);
             }
             case FUNC_TYPE_VAR: {
-                auto id = reader.ReadU8();
+                auto id = ref.typeVarIdx;
                 return Term::FuncTypeVariable(id);
             }
             case CANGJIE_ARRAY: {
-                return NewTerm(reader, refId, TagTermId(TermKind::CANGJIE_ARRAY), 1, F_LOCAL | F_REFERENCE, "cangjie-array");
+                return NewTerm(ref, refId, TagTermId(TermKind::CANGJIE_ARRAY), 1, F_LOCAL | F_REFERENCE, "cangjie-array");
             }
             case C_POINTER: {
-                return NewTerm(reader, refId, TagTermId(TermKind::C_POINTER), 1, F_LOCAL, "c-pointer");
+                return NewTerm(ref, refId, TagTermId(TermKind::C_POINTER), 1, F_LOCAL, "c-pointer");
             }
             case BOX: {
-                return NewTerm(reader, refId, TagTermId(TermKind::BOX), 1, F_LOCAL | F_REFERENCE, "box");
+                return NewTerm(ref, refId, TagTermId(TermKind::BOX), 1, F_LOCAL | F_REFERENCE, "box");
             }
             case FST: {
-                auto subtermIdx = reader.ReadULEB();
-                auto subterm    = Resolve(RefId<Term>(subtermIdx));
+                auto subterm = Resolve(*ref.subtypes[0], refId);
                 if (subterm.GetKind() == TermKind::UNDEFINED) {
                     return NewUndefined(refId, SUBTERM_UNDEFINED, "box");
                 }
@@ -998,10 +963,8 @@ struct TermResolver {
             case UNION_ENUM:
             case PRIMITIVE_ENUM:
             case OPTION:         {
-                auto nameOffs = Offset<String>(reader.ReadULEB());
-                auto name     = Reader::Read(session, fileId, nameOffs);
-                auto arity    = reader.ReadU8();
-                return ResolveEnumTerm(reader, name, arity, refId, tag);
+                auto name = Decode::Read(session, ref.name);
+                return ResolveEnumTerm(ref, name, ref.arity, refId, tag);
             }
             default: {
                 FATAL("Not implemented for tag %d", tag);
@@ -1025,18 +988,12 @@ Utils::StringPool::String TermManager::GetNameOfAotType(AotTermId type)
 
 Term TermManager::Resolve(Session& session, RefIdentifier<Term> ident)
 {
-    auto& raf  = session.FileOf(ident.GetFileId());
-    auto& file = session.CbcFileOf(ident.GetFileId());
-
     auto& manager = TermManager::Of(session);
 
     TermResolver resolver {
-        .regionData = file.GetRegionData(),
         .session    = session,
         .heap       = session.Allocator(),
         .fileId     = ident.GetFileId(),
-        .raf        = *raf,
-        .file       = file,
         .manager    = manager,
     };
 

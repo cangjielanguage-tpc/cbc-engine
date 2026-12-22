@@ -762,6 +762,69 @@ enum FieldRefTag {
     NONE
 };
 
+enum TypeReferenceTag : uint8_t {
+    // follow file encoding
+    NIL               = 0x0,
+    REF               = 0x1,
+    AOT_REF           = 0x2,
+    CANGJIE_ARRAY     = 0x3,
+    VARRAY            = 0x4,
+    C_POINTER         = 0x6,
+    FUNC_TYPE_VAR     = 0x7,
+    CLASS_TYPE_VAR    = 0x8,
+    GENERIC_RECORD    = 0x9,
+    GENERIC_REFERENCE = 0xa,
+    NULLABLE          = 0xb,
+    FUNCTIONAL        = 0xc,
+    REC               = 0xd,
+    AOT_REC           = 0xe,
+    NON_NULLABLE      = 0xf,
+    GENERIC_AOT_REF   = 0x10,
+    GENERIC_AOT_REC   = 0x11,
+    TUPLE             = 0x12,
+    BOX               = 0x13,
+    FST               = 0x14,
+    OPTION            = 0x15,
+    UNION_ENUM        = 0x16,
+    PRIMITIVE_ENUM    = 0x17,
+    PACKED_TUPLE_HACK = 0x18,
+
+    // extra tags to represent primitives/builtins
+    VOID,
+    UNIT,
+    NOTHING,
+    BOOLEAN,
+    I8,
+    U8,
+    I16,
+    U16,
+    I32,
+    U32,
+    UCHAR32,
+    I64,
+    U64,
+    IADDR,
+    UADDR,
+    BSTRING,
+    F16,
+    F32,
+    F64,
+    VARARGLABEL,
+};
+
+struct TypeReference {
+    TypeReferenceTag tag;
+    uint32_t arity;
+    TypeReference** subtypes;
+
+    union {
+        Identifier<String> name;
+        uint32_t vArrayLength;
+        uint32_t typeVarIdx;
+        uint64_t raw;
+    };
+};
+
 struct FieldReference {
     static constexpr uint8_t CJN_AOT = 0xc0;
 
@@ -881,6 +944,8 @@ struct RegionData {
     template <typename T> ErasedOffsetPool ErasedPool() const;
 
     template <> ErasedOffsetPool ErasedPool<Term>() const { return terms.Erased(); }
+
+    template <> ErasedOffsetPool ErasedPool<TypeReference*>() const { return terms.Erased(); }
 
     template <> ErasedOffsetPool ErasedPool<MethodReference>() const { return methods.Erased(); }
 
