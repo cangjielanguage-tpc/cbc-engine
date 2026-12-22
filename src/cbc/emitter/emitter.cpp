@@ -302,12 +302,17 @@ void Emitter::SatBinaryImm(Format::Saturating op, Width width, IReg d, IReg l, u
     // The compiler normalizes constant operands of checked/saturating ops to
     // the operation width (BFX of a constant folds in range), so an immediate
     // outside the width's signed or unsigned range would be silently
-    // truncated to a different value by the interpreter.
-    switch (width) {
-        case Width::W8:  ASSERT(MathUtils::IsNBitsSigned(imm, 8) || imm <= 0xFF); break;
-        case Width::W16: ASSERT(MathUtils::IsNBitsSigned(imm, 16) || imm <= 0xFFFF); break;
-        case Width::W32: ASSERT(MathUtils::IsNBitsSigned(imm, 32) || imm <= 0xFFFFFFFF); break;
-        case Width::W64: break;
+    // truncated to a different value by the interpreter. Shift counts are the
+    // exception: they are always read as full signed 64-bit values at
+    // execution time, so they carry no width obligation.
+    if (op != Format::Saturating::SLSL && op != Format::Saturating::SASR && op != Format::Saturating::SULSL &&
+        op != Format::Saturating::SULSR) {
+        switch (width) {
+            case Width::W8:  ASSERT(MathUtils::IsNBitsSigned(imm, 8) || imm <= 0xFF); break;
+            case Width::W16: ASSERT(MathUtils::IsNBitsSigned(imm, 16) || imm <= 0xFFFF); break;
+            case Width::W32: ASSERT(MathUtils::IsNBitsSigned(imm, 32) || imm <= 0xFFFFFFFF); break;
+            case Width::W64: break;
+        }
     }
 
     bool isShort = MathUtils::IsNBitsSigned(imm, 12);
@@ -345,12 +350,15 @@ static constexpr RT::Opcode opcodes[][4] = {
 
 void Emitter::BinaryImm(Checked op, Width width, IReg d, IReg l, uint64_t imm)
 {
-    // Same width-range obligation as SatBinaryImm above.
-    switch (width) {
-        case Width::W8:  ASSERT(MathUtils::IsNBitsSigned(imm, 8) || imm <= 0xFF); break;
-        case Width::W16: ASSERT(MathUtils::IsNBitsSigned(imm, 16) || imm <= 0xFFFF); break;
-        case Width::W32: ASSERT(MathUtils::IsNBitsSigned(imm, 32) || imm <= 0xFFFFFFFF); break;
-        case Width::W64: break;
+    // Same width-range obligation as SatBinaryImm above; shift counts (CLSL/
+    // CLSR/CASR) are exempt, they are read as full signed 64-bit values.
+    if (op != Checked::CLSL && op != Checked::CLSR && op != Checked::CASR) {
+        switch (width) {
+            case Width::W8:  ASSERT(MathUtils::IsNBitsSigned(imm, 8) || imm <= 0xFF); break;
+            case Width::W16: ASSERT(MathUtils::IsNBitsSigned(imm, 16) || imm <= 0xFFFF); break;
+            case Width::W32: ASSERT(MathUtils::IsNBitsSigned(imm, 32) || imm <= 0xFFFFFFFF); break;
+            case Width::W64: break;
+        }
     }
 
     bool isShort = MathUtils::IsNBitsSigned(imm, 12);
