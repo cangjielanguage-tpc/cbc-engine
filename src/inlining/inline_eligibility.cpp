@@ -15,8 +15,10 @@ bool WouldInlineRecursively(
 {
     const auto hasInlined = [&](const auto* function) {
         return std::any_of(
-            callee.inlineTraceFrames.begin(), callee.inlineTraceFrames.end(),
-            [function](const auto& frame) { return frame.function == function; });
+            callee.inlineTraceFrames.begin(),
+            callee.inlineTraceFrames.end(),
+            [function](const auto& frame) { return frame.function == function; }
+        );
     };
     // Trace lookup takes a cursor after an instruction, not its start.
     auto owner = caller.FindInlineTraceFrame(callPos + DIRECT_CALL_2I_SIZE);
@@ -77,15 +79,14 @@ Stream::Output& operator<<(Stream::Output& out, const InlineRejection& rejection
         static constexpr const char* opcodeNames[] = { CBC_RT_OPCODES(INLINE_OPCODE_NAME) };
 #undef INLINE_OPCODE_NAME
         switch (body->issue) {
-            case InlineBodyIssue::Empty:
-                return out << "callee RT body is empty";
+            case InlineBodyIssue::Empty: return out << "callee RT body is empty";
             case InlineBodyIssue::InvalidOpcode:
                 return out << "callee has unknown RT opcode " << static_cast<uint32_t>(opcode) << " at rt +" << offset;
             case InlineBodyIssue::CallerOnly:
                 return out << "callee has caller-only instruction " << opcodeNames[opcode] << " at rt +" << offset;
             case InlineBodyIssue::InvalidTerminator:
                 return out << "callee RT body ends with " << opcodeNames[opcode] << " at rt +" << offset
-                           << "; expected RET or THROW";
+                           << "; expected RET, THROW, or THROW followed by GC_POINT";
         }
     }
     switch (rejection.reason) {

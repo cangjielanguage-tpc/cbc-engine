@@ -31,7 +31,7 @@ struct InlineBodyRejection {
     RuntimeInstruction instruction {}; // Not used for Empty.
 };
 
-// Check for a nonempty body ending in RET or THROW with instructions that can use the inline frame.
+// Check for a nonempty body ending in RET, THROW, or THROW followed by GC_POINT.
 std::optional<InlineBodyRejection> FindInlineBodyRejection(const std::vector<RuntimeInstruction>& instructions);
 
 struct BranchPatch {

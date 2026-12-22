@@ -273,6 +273,18 @@ TEST(RuntimeInlining, ReportsSpecificInlineBodyRejections)
     EXPECT_EQ(invalid->instruction.offset, 1U);
 }
 
+TEST(RuntimeInlining, AcceptsUnreachableSafepointAfterThrow)
+{
+    LimitedHeap<1024> heap;
+    Emitter::Emitter emitter;
+    emitter.Throw(IReg::IR1);
+    emitter.GcPoint();
+    const auto code = emitter.Build(heap);
+    const auto instructions = DecodeRuntimeBytecode(code);
+    ASSERT_EQ(instructions.size(), 2U);
+    EXPECT_FALSE(FindInlineBodyRejection(instructions));
+}
+
 TEST(RuntimeBranchRelocation, ShortDeltaLimits)
 {
     EXPECT_TRUE(FitsBranchDelta(RT::Opcode::BRANCH_IS_REF, 2047));

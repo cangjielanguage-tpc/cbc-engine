@@ -72,7 +72,7 @@ bool EmitRelocatedInstruction(
     const auto& info = Info(instruction.opcode);
     switch (info.operand) {
         case Operand::FrameShort: {
-            auto op     = RT::B4xi12rr::Decode(reader);
+            auto op            = RT::B4xi12rr::Decode(reader);
             const auto shifted = frame.FrameOffset(MathUtils::SignExtend(static_cast<int32_t>(op.xi12.imm12), 12));
             if (!shifted) {
                 return false;
@@ -103,7 +103,7 @@ bool EmitRelocatedInstruction(
             break;
         }
         case Operand::FrameImmediate: {
-            auto op = RT::StoreFrameImm::Decode(reader);
+            auto op            = RT::StoreFrameImm::Decode(reader);
             const auto shifted = frame.FrameOffset(op.offs);
             if (!shifted) {
                 return false;
@@ -232,7 +232,7 @@ bool EmitRelocatedInstruction(
             break;
         }
         case Operand::FrameRange: {
-            auto op   = RT::FrameRange::Decode(reader);
+            auto op            = RT::FrameRange::Decode(reader);
             const auto shifted = frame.FrameOffset(op.offset);
             if (!shifted) {
                 return false;
@@ -313,10 +313,10 @@ std::optional<std::vector<BranchPatch>> PrepareBranchPatches(
             return std::nullopt;
         }
         patches.push_back(BranchPatch {
-            .opcode    = instruction.opcode,
-            .offset    = *newOffset,
-            .size      = instruction.size,
-            .operand   = delta,
+            .opcode  = instruction.opcode,
+            .offset  = *newOffset,
+            .size    = instruction.size,
+            .operand = delta,
         });
     }
     return patches;
@@ -363,6 +363,10 @@ std::optional<InlineBodyRejection> FindInlineBodyRejection(const std::vector<Run
         }
     }
     const auto& last = instructions.back();
+    if (last.opcode == RT::Opcode::GC_POINT && instructions.size() >= 2 &&
+        instructions[instructions.size() - 2].opcode == RT::Opcode::THROW) {
+        return std::nullopt;
+    }
     if (Info(last.opcode).operand != Operand::Return && last.opcode != RT::Opcode::THROW) {
         return InlineBodyRejection { InlineBodyIssue::InvalidTerminator, last };
     }
@@ -370,9 +374,7 @@ std::optional<InlineBodyRejection> FindInlineBodyRejection(const std::vector<Run
 }
 
 std::optional<RelocatedInlineBody> RelocateInlineBody(
-    const Interpretation::Code& code,
-    const std::vector<RuntimeInstruction>& instructions,
-    const FrameRelocation& frame
+    const Interpretation::Code& code, const std::vector<RuntimeInstruction>& instructions, const FrameRelocation& frame
 )
 {
     Emitter::Segment output;
@@ -409,10 +411,10 @@ std::optional<RelocatedInlineBody> RelocateInlineBody(
             return std::nullopt;
         }
         patches->push_back(BranchPatch {
-            .opcode    = RT::Opcode::JMP32,
-            .offset    = offset,
-            .size      = RT::B5i32::SIZE,
-            .operand   = delta,
+            .opcode  = RT::Opcode::JMP32,
+            .offset  = offset,
+            .size    = RT::B5i32::SIZE,
+            .operand = delta,
         });
     }
     ApplyBranchPatches(body.Data(), body.Size(), *patches);
