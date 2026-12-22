@@ -35,7 +35,7 @@ bool WouldInlineRecursively(
     return false;
 }
 
-InlineRejectionReason CheckInlineEligibility(
+InlineRejection CheckInlineEligibility(
     Engine::Session& session,
     const Interpretation::ExecBytecodeInfo& caller,
     uint32_t callPos,
@@ -44,38 +44,56 @@ InlineRejectionReason CheckInlineEligibility(
 )
 {
     if (expectedCalleeBytecode == nullptr) {
-        return InlineRejectionReason::MISSING_BYTECODE;
+        return { InlineRejectionReason::MISSING_BYTECODE };
     }
     if (WouldInlineRecursively(caller, callPos, *expectedCalleeBytecode)) {
-        return InlineRejectionReason::RECURSION;
+        return { InlineRejectionReason::RECURSION };
     }
 
     const auto definition = Decode::Read(session, calleeFuh->methodDef);
     const auto codeId     = definition.MethodCode();
     if (!codeId.has_value()) {
-        return InlineRejectionReason::MISSING_BYTECODE;
+        return { InlineRejectionReason::MISSING_BYTECODE };
     }
 
     const auto& calleeCode = expectedCalleeBytecode->code;
 
     if (calleeCode.bytecodeSize > MAX_CODE_SIZE) {
-        return InlineRejectionReason::TOO_LARGE;
+        return { InlineRejectionReason::TOO_LARGE };
     }
     const auto instructions = DecodeRuntimeBytecode(calleeCode);
-    if (!IsSupportedBody(instructions)) {
-        return InlineRejectionReason::UNSUPPORTED_INSTRUCTION;
+    if (const auto body = FindInlineBodyRejection(instructions)) {
+        return { InlineRejectionReason::UNSUPPORTED_INSTRUCTION, body };
     }
-    return InlineRejectionReason::NONE;
+    return { InlineRejectionReason::NONE };
 }
 
-Stream::Output& operator<<(Stream::Output& out, InlineRejectionReason reason)
+Stream::Output& operator<<(Stream::Output& out, const InlineRejection& rejection)
 {
-    switch (reason) {
+    if (const auto& body = rejection.body) {
+        const auto opcode = body->instruction.opcode;
+        const auto offset = body->instruction.offset;
+#define INLINE_OPCODE_NAME(name, encoding, format) #name,
+        static constexpr const char* opcodeNames[] = { CBC_RT_OPCODES(INLINE_OPCODE_NAME) };
+#undef INLINE_OPCODE_NAME
+        switch (body->issue) {
+            case InlineBodyIssue::Empty:
+                return out << "callee RT body is empty";
+            case InlineBodyIssue::InvalidOpcode:
+                return out << "callee has unknown RT opcode " << static_cast<uint32_t>(opcode) << " at rt +" << offset;
+            case InlineBodyIssue::CallerOnly:
+                return out << "callee has caller-only instruction " << opcodeNames[opcode] << " at rt +" << offset;
+            case InlineBodyIssue::InvalidTerminator:
+                return out << "callee RT body ends with " << opcodeNames[opcode] << " at rt +" << offset
+                           << "; expected RET or THROW";
+        }
+    }
+    switch (rejection.reason) {
         case InlineRejectionReason::NONE:                    return out << "none";
         case InlineRejectionReason::RECURSION:               return out << "recursion";
         case InlineRejectionReason::MISSING_BYTECODE:        return out << "missing bytecode";
         case InlineRejectionReason::TOO_LARGE:               return out << "callee is too large";
-        case InlineRejectionReason::UNSUPPORTED_INSTRUCTION: return out << "callee instruction is unsupported for its frame";
+        case InlineRejectionReason::UNSUPPORTED_INSTRUCTION: return out << "unsupported callee RT body";
     }
     return out << "unknown";
 }

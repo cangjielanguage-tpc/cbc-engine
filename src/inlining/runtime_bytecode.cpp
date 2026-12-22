@@ -260,6 +260,10 @@ std::vector<RuntimeInstruction> DecodeRuntimeBytecode(const Interpretation::Code
     while (!reader.EndOfMem(end)) {
         const auto begin  = static_cast<uint32_t>(reader.Cursor() - code.bytecode);
         const auto opcode = RT::Opcode(reader.PeekOpcode());
+        if (opcode >= RT::Opcode::OPCODE_NUM) {
+            instructions.push_back({ opcode, begin, 1 });
+            break;
+        }
         Info(opcode).decode(reader);
         const auto instructionEnd = static_cast<uint32_t>(reader.Cursor() - code.bytecode);
         instructions.push_back(RuntimeInstruction { opcode, begin, instructionEnd - begin });
@@ -345,16 +349,24 @@ void ApplyBranchPatches(uint8_t* bytecode, uint32_t bytecodeSize, const std::vec
     }
 }
 
-bool IsSupportedBody(const std::vector<RuntimeInstruction>& instructions)
+std::optional<InlineBodyRejection> FindInlineBodyRejection(const std::vector<RuntimeInstruction>& instructions)
 {
-    if (instructions.empty() || !std::all_of(instructions.begin(), instructions.end(), [](const auto& instruction) {
-            return instruction.opcode < RT::Opcode::OPCODE_NUM &&
-                   Info(instruction.opcode).operand != Operand::CallerOnly;
-        })) {
-        return false;
+    if (instructions.empty()) {
+        return InlineBodyRejection { InlineBodyIssue::Empty };
     }
-    const auto last = instructions.back().opcode;
-    return Info(last).operand == Operand::Return || last == RT::Opcode::THROW;
+    for (const auto& instruction : instructions) {
+        if (instruction.opcode >= RT::Opcode::OPCODE_NUM) {
+            return InlineBodyRejection { InlineBodyIssue::InvalidOpcode, instruction };
+        }
+        if (Info(instruction.opcode).operand == Operand::CallerOnly) {
+            return InlineBodyRejection { InlineBodyIssue::CallerOnly, instruction };
+        }
+    }
+    const auto& last = instructions.back();
+    if (Info(last.opcode).operand != Operand::Return && last.opcode != RT::Opcode::THROW) {
+        return InlineBodyRejection { InlineBodyIssue::InvalidTerminator, last };
+    }
+    return std::nullopt;
 }
 
 std::optional<RelocatedInlineBody> RelocateInlineBody(
@@ -363,9 +375,6 @@ std::optional<RelocatedInlineBody> RelocateInlineBody(
     const FrameRelocation& frame
 )
 {
-    if (!IsSupportedBody(instructions)) {
-        return std::nullopt;
-    }
     Emitter::Segment output;
     std::vector<RewrittenCodeEdit> edits;
     std::vector<uint32_t> earlyReturns;

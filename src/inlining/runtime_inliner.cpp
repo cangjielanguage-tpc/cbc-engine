@@ -260,7 +260,10 @@ std::optional<PreparedInlining> PrepareInlining(const InlinePlan& plan, const Ru
         return std::nullopt;
     }
     const auto instructions = DecodeRuntimeBytecode(source->code);
-    auto sites              = PrepareSites(plan, *source, *callerContext, inliner, instructions, *framePlan);
+    if (!instructions.empty() && instructions.back().opcode >= RT::Opcode::OPCODE_NUM) {
+        return std::nullopt;
+    }
+    auto sites = PrepareSites(plan, *source, *callerContext, inliner, instructions, *framePlan);
     if (!sites.has_value()) {
         return std::nullopt;
     }

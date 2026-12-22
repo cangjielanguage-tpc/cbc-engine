@@ -1,5 +1,7 @@
 #pragma once
 
+#include "inlining/runtime_bytecode.h"
+
 #include <cstdint>
 
 namespace Stream {
@@ -27,12 +29,17 @@ enum class InlineRejectionReason {
     UNSUPPORTED_INSTRUCTION,
 };
 
+struct InlineRejection {
+    InlineRejectionReason reason;
+    std::optional<InlineBodyRejection> body {};
+};
+
 bool WouldInlineRecursively(
     const Interpretation::ExecBytecodeInfo& caller, uint32_t callPos, const Interpretation::ExecBytecodeInfo& callee
 );
 
 // Filter out callees that this inliner cannot handle before building the plan.
-InlineRejectionReason CheckInlineEligibility(
+InlineRejection CheckInlineEligibility(
     Engine::Session& session,
     const Interpretation::ExecBytecodeInfo& caller,
     uint32_t callPos,
@@ -40,6 +47,6 @@ InlineRejectionReason CheckInlineEligibility(
     Interpretation::ExecBytecodeInfo* expectedCalleeBytecode
 );
 
-Stream::Output& operator<<(Stream::Output& out, InlineRejectionReason reason);
+Stream::Output& operator<<(Stream::Output& out, const InlineRejection& rejection);
 
 } // namespace Cbc

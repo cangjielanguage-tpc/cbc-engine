@@ -24,6 +24,16 @@ struct RuntimeInstruction {
     uint32_t size;
 };
 
+enum class InlineBodyIssue { Empty, InvalidOpcode, CallerOnly, InvalidTerminator };
+
+struct InlineBodyRejection {
+    InlineBodyIssue issue;
+    RuntimeInstruction instruction {}; // Not used for Empty.
+};
+
+// Check for a nonempty body ending in RET or THROW with instructions that can use the inline frame.
+std::optional<InlineBodyRejection> FindInlineBodyRejection(const std::vector<RuntimeInstruction>& instructions);
+
 struct BranchPatch {
     RT::Opcode opcode;
     uint32_t offset;
@@ -50,9 +60,6 @@ std::optional<std::vector<BranchPatch>> PrepareBranchPatches(
 // Update only the displacement, preserving the other encoded fields.
 void ApplyBranchPatches(uint8_t* bytecode, uint32_t bytecodeSize, const std::vector<BranchPatch>& patches);
 
-// Check for a nonempty body ending in RET or THROW with instructions that can use the inline frame.
-bool IsSupportedBody(const std::vector<RuntimeInstruction>& instructions);
-
 struct RelocatedInlineBody {
     Utils::Vector<uint8_t> bytecode;
     std::vector<RewrittenCodeEdit> edits;
@@ -61,6 +68,7 @@ struct RelocatedInlineBody {
 // Relocate the callee's RT bytecode to its assigned frame area. Route every RET to the end
 // of the relocated body, where the caller will append the inline epilogue.
 // Record instruction size changes to retarget branches and relocate metadata.
+// The callee body must have already passed FindInlineBodyRejection.
 // Return nullopt if an operand or branch cannot be encoded.
 std::optional<RelocatedInlineBody> RelocateInlineBody(
     const Interpretation::Code& code,

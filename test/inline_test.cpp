@@ -235,7 +235,7 @@ TEST(RuntimeInlining, KeepsCallerOnlyInstructionsOutOfInlineBodies)
     Interpretation::Code code { .bytecodeSize = sizeof(bytes), .bytecode = bytes };
     const auto instructions = DecodeRuntimeBytecode(code);
     ASSERT_EQ(instructions.size(), 2U);
-    EXPECT_FALSE(IsSupportedBody(instructions));
+    EXPECT_TRUE(FindInlineBodyRejection(instructions));
     EXPECT_FALSE(RelocateInlineBody(code, instructions, { .topShiftBytes = 16 }));
 
     Emitter::Segment caller;
@@ -245,7 +245,32 @@ TEST(RuntimeInlining, KeepsCallerOnlyInstructionsOutOfInlineBodies)
     const auto result = caller.Finish();
     ASSERT_EQ(result.Size(), sizeof(bytes));
     EXPECT_EQ(std::memcmp(result.Data(), bytes, sizeof(bytes)), 0);
-    EXPECT_FALSE(IsSupportedBody({ { Op::OPCODE_NUM, 0, 1 }, { Op::RET, 1, 1 } }));
+}
+
+TEST(RuntimeInlining, ReportsSpecificInlineBodyRejections)
+{
+    using Op = RT::Opcode;
+    const auto empty = FindInlineBodyRejection({});
+    ASSERT_TRUE(empty);
+    EXPECT_EQ(empty->issue, InlineBodyIssue::Empty);
+
+    const auto callerOnly = FindInlineBodyRejection({ { Op::HALT, 0, 1 }, { Op::RET, 1, 1 } });
+    ASSERT_TRUE(callerOnly);
+    EXPECT_EQ(callerOnly->issue, InlineBodyIssue::CallerOnly);
+
+    const auto terminator = FindInlineBodyRejection({ { Op::GC_POINT, 7, 1 } });
+    ASSERT_TRUE(terminator);
+    EXPECT_EQ(terminator->issue, InlineBodyIssue::InvalidTerminator);
+    EXPECT_EQ(terminator->instruction.offset, 7U);
+
+    uint8_t bytes[] = { Op::RET, Op::OPCODE_NUM };
+    Interpretation::Code code { .bytecodeSize = sizeof(bytes), .bytecode = bytes };
+    const auto decoded = DecodeRuntimeBytecode(code);
+    ASSERT_EQ(decoded.size(), 2U);
+    const auto invalid = FindInlineBodyRejection(decoded);
+    ASSERT_TRUE(invalid);
+    EXPECT_EQ(invalid->issue, InlineBodyIssue::InvalidOpcode);
+    EXPECT_EQ(invalid->instruction.offset, 1U);
 }
 
 TEST(RuntimeBranchRelocation, ShortDeltaLimits)
@@ -910,7 +935,7 @@ TEST(RuntimeInlining, SupportsThrowingInstructions)
     emitter.CallClosure(false);
     emitter.Ret();
     const auto code = emitter.Build(heap);
-    EXPECT_TRUE(IsSupportedBody(DecodeRuntimeBytecode(code)));
+    EXPECT_FALSE(FindInlineBodyRejection(DecodeRuntimeBytecode(code)));
 }
 
 TEST(RuntimeInlining, PreservesSpawnAndInterfaceCallWithOutgoingTypeSlots)
@@ -943,7 +968,7 @@ TEST(RuntimeInlining, RelocatesRetainedDirectCallsAndTrailingThrow)
     emitter.Throw(IReg::IR1);
     const auto code = emitter.Build(heap);
     const auto instructions = DecodeRuntimeBytecode(code);
-    ASSERT_TRUE(IsSupportedBody(instructions));
+    ASSERT_FALSE(FindInlineBodyRejection(instructions));
 
     auto body = RelocateInlineBody(code, instructions, { .topShiftBytes = 0 });
     ASSERT_TRUE(body);
@@ -1451,7 +1476,7 @@ TEST(RuntimeInlining, RelocatesUnreachableBranchesToGcPointAndEnd)
 
         const auto code = emitter.Build(heap);
         const auto instructions = DecodeRuntimeBytecode(code);
-        ASSERT_TRUE(IsSupportedBody(instructions));
+        ASSERT_FALSE(FindInlineBodyRejection(instructions));
         auto body = RelocateInlineBody(code, instructions, { .topShiftBytes = 0 });
         ASSERT_TRUE(body);
 
@@ -1753,7 +1778,7 @@ TEST(RuntimeInlining, SupportsReferenceAccessAndInstanceOf)
     emitter.Ret();
 
     const auto code = emitter.Build(heap);
-    EXPECT_TRUE(IsSupportedBody(DecodeRuntimeBytecode(code)));
+    EXPECT_FALSE(FindInlineBodyRejection(DecodeRuntimeBytecode(code)));
 }
 
 TEST(RuntimeInlining, RelocatesGenericAndAtomicReferenceOperations)
@@ -1773,7 +1798,7 @@ TEST(RuntimeInlining, RelocatesGenericAndAtomicReferenceOperations)
 
     const auto code = emitter.Build(heap);
     const auto instructions = DecodeRuntimeBytecode(code);
-    ASSERT_TRUE(IsSupportedBody(instructions));
+    ASSERT_FALSE(FindInlineBodyRejection(instructions));
     const auto body = RelocateInlineBody(code, instructions, { .topShiftBytes = 32 });
     ASSERT_TRUE(body);
     ASSERT_EQ(body->bytecode.Size(), instructions.back().offset);
@@ -1809,7 +1834,7 @@ TEST(RuntimeInlining, SupportsStructureCopiesWithBarriers)
     emitter.Ret();
 
     const auto code = emitter.Build(heap);
-    EXPECT_TRUE(IsSupportedBody(DecodeRuntimeBytecode(code)));
+    EXPECT_FALSE(FindInlineBodyRejection(DecodeRuntimeBytecode(code)));
 }
 
 TEST(RuntimeInlining, PreservesEmbeddedImmediatesAcrossRepeatedInlining)

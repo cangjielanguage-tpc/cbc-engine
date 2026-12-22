@@ -180,7 +180,7 @@ private:
             const auto rejection = CheckInlineEligibility(
                 session, *request.expectedBytecode, request.runtimeCallSiteOffset, request.calleeFuh, expectedCalleeBytecode
             );
-            if (rejection != InlineRejectionReason::NONE) {
+            if (rejection.reason != InlineRejectionReason::NONE) {
                 Log::profiler.Log(Logging::Level::DEBUG, [&](Stream::Output& out) {
                     out.PrintLn(
                         "Inline rejected: caller {} ({}), callee {} ({}), cbc offset {}: {}",

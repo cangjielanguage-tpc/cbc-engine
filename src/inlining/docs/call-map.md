@@ -36,7 +36,7 @@ FiberProfileManager::Run
       │  └─ CheckInlineEligibility
       │     ├─ WouldInlineRecursively
       │     ├─ DecodeRuntimeBytecode
-      │     └─ IsSupportedBody
+      │     └─ FindInlineBodyRejection
       └─ ApplyInlinePlans
          └─ FunctionHandleManager::RebuildAndPublish
 ```
@@ -60,7 +60,6 @@ FunctionHandleManager::RebuildAndPublish
 │  │  │     ├─ WouldInlineRecursively
 │  │  │     ├─ DecodeRuntimeBytecode             callee
 │  │  │     ├─ RelocateInlineBody                перенос тела callee
-│  │  │     │  ├─ IsSupportedBody
 │  │  │     │  ├─ EmitRelocatedInstruction
 │  │  │     │  ├─ PrepareBranchPatches
 │  │     │  └─ ApplyBranchPatches
