@@ -24,7 +24,8 @@ static void append_instruction(CbcSegment* segment, Entity instruction) {
 }
 
 Entity cbc_segment_finish(CbcSegment const* segment) {
-    Entity instructions = cbc_encode_list(segment->storage->encoder, segment->storage->instructions.arr, segment->storage->instructions.size);
+    Entity instructions = cbc_encode_list(segment->storage->encoder, segment->storage->instructions.arr,
+                                          segment->storage->instructions.size);
     return cbc_encode_cons_segment(segment->storage->encoder, instructions);
 }
 
@@ -94,13 +95,12 @@ void cbc_emit_fmovi(CbcSegment* segment, CbcWidth float_width, uint32_t freg1, d
     append_instruction(segment, instruction);
 }
 
-void cbc_emit_fbin(CbcSegment* segment, CbcFbinOp fbin_op, CbcWidth float_width, uint32_t freg2, uint32_t freg3, uint32_t freg4) {
+void cbc_emit_fbin(CbcSegment* segment, CbcFbinOp fbin_op, CbcWidth float_width, uint32_t freg2, uint32_t freg3,
+                   uint32_t freg4) {
     CbcEncoder* encoder = segment->storage->encoder;
     Entity operands[] = {
-        cbc_encode_fbin_op(encoder, fbin_op),
-        cbc_encode_float_width(encoder, float_width),
-        cbc_encode_freg(encoder, freg2),
-        cbc_encode_freg(encoder, freg3),
+        cbc_encode_fbin_op(encoder, fbin_op), cbc_encode_float_width(encoder, float_width),
+        cbc_encode_freg(encoder, freg2),      cbc_encode_freg(encoder, freg3),
         cbc_encode_freg(encoder, freg4),
     };
     Entity instruction = cbc_encode_instruction(segment->storage->encoder, CBC_INSTR_FBIN, operands, 5);
@@ -131,33 +131,32 @@ void cbc_emit_fpowi(CbcSegment* segment, CbcWidth float_width, uint32_t freg1, u
     append_instruction(segment, instruction);
 }
 
-void cbc_emit_common(CbcSegment* segment, CbcCommonOp common_op, CbcWidth integer_width, uint32_t ireg2, uint32_t ireg3, uint32_t ireg4) {
+void cbc_emit_common(CbcSegment* segment, CbcCommonOp common_op, CbcWidth integer_width, uint32_t ireg2, uint32_t ireg3,
+                     uint32_t ireg4) {
     CbcEncoder* encoder = segment->storage->encoder;
     Entity operands[] = {
-        cbc_encode_common_op(encoder, common_op),
-        cbc_encode_integer_width(encoder, integer_width),
-        cbc_encode_ireg(encoder, ireg2),
-        cbc_encode_ireg(encoder, ireg3),
+        cbc_encode_common_op(encoder, common_op), cbc_encode_integer_width(encoder, integer_width),
+        cbc_encode_ireg(encoder, ireg2),          cbc_encode_ireg(encoder, ireg3),
         cbc_encode_ireg(encoder, ireg4),
     };
     Entity instruction = cbc_encode_instruction(segment->storage->encoder, CBC_INSTR_COMMON, operands, 5);
     append_instruction(segment, instruction);
 }
 
-void cbc_emit_commoni(CbcSegment* segment, CbcCommonOp common_op, CbcWidth integer_width, uint32_t ireg2, uint32_t ireg3, int64_t value4) {
+void cbc_emit_commoni(CbcSegment* segment, CbcCommonOp common_op, CbcWidth integer_width, uint32_t ireg2,
+                      uint32_t ireg3, int64_t value4) {
     CbcEncoder* encoder = segment->storage->encoder;
     Entity operands[] = {
-        cbc_encode_common_op(encoder, common_op),
-        cbc_encode_integer_width(encoder, integer_width),
-        cbc_encode_ireg(encoder, ireg2),
-        cbc_encode_ireg(encoder, ireg3),
+        cbc_encode_common_op(encoder, common_op),  cbc_encode_integer_width(encoder, integer_width),
+        cbc_encode_ireg(encoder, ireg2),           cbc_encode_ireg(encoder, ireg3),
         cbc_encode_int_immediate(encoder, value4),
     };
     Entity instruction = cbc_encode_instruction(segment->storage->encoder, CBC_INSTR_COMMONI, operands, 5);
     append_instruction(segment, instruction);
 }
 
-void cbc_emit_checked(CbcSegment* segment, CbcCheckedOp checked_op, CbcWidth arithmetic_width, uint32_t ireg2, uint32_t ireg3, uint32_t ireg4) {
+void cbc_emit_checked(CbcSegment* segment, CbcCheckedOp checked_op, CbcWidth arithmetic_width, uint32_t ireg2,
+                      uint32_t ireg3, uint32_t ireg4) {
     CbcEncoder* encoder = segment->storage->encoder;
     Entity operands[] = {
         cbc_encode_checked_op(encoder, checked_op),
@@ -170,7 +169,8 @@ void cbc_emit_checked(CbcSegment* segment, CbcCheckedOp checked_op, CbcWidth ari
     append_instruction(segment, instruction);
 }
 
-void cbc_emit_checkedi(CbcSegment* segment, CbcCheckedOp checked_op, CbcWidth arithmetic_width, uint32_t ireg2, uint32_t ireg3, int64_t value4) {
+void cbc_emit_checkedi(CbcSegment* segment, CbcCheckedOp checked_op, CbcWidth arithmetic_width, uint32_t ireg2,
+                       uint32_t ireg3, int64_t value4) {
     CbcEncoder* encoder = segment->storage->encoder;
     Entity operands[] = {
         cbc_encode_checked_op(encoder, checked_op),
@@ -183,7 +183,8 @@ void cbc_emit_checkedi(CbcSegment* segment, CbcCheckedOp checked_op, CbcWidth ar
     append_instruction(segment, instruction);
 }
 
-void cbc_emit_saturating(CbcSegment* segment, CbcSaturatingOp saturating_op, CbcWidth arithmetic_width, uint32_t ireg2, uint32_t ireg3, uint32_t ireg4) {
+void cbc_emit_saturating(CbcSegment* segment, CbcSaturatingOp saturating_op, CbcWidth arithmetic_width, uint32_t ireg2,
+                         uint32_t ireg3, uint32_t ireg4) {
     CbcEncoder* encoder = segment->storage->encoder;
     Entity operands[] = {
         cbc_encode_saturating_op(encoder, saturating_op),
@@ -196,7 +197,8 @@ void cbc_emit_saturating(CbcSegment* segment, CbcSaturatingOp saturating_op, Cbc
     append_instruction(segment, instruction);
 }
 
-void cbc_emit_saturatingi(CbcSegment* segment, CbcSaturatingOp saturating_op, CbcWidth arithmetic_width, uint32_t ireg2, uint32_t ireg3, int64_t value4) {
+void cbc_emit_saturatingi(CbcSegment* segment, CbcSaturatingOp saturating_op, CbcWidth arithmetic_width, uint32_t ireg2,
+                          uint32_t ireg3, int64_t value4) {
     CbcEncoder* encoder = segment->storage->encoder;
     Entity operands[] = {
         cbc_encode_saturating_op(encoder, saturating_op),
@@ -209,7 +211,8 @@ void cbc_emit_saturatingi(CbcSegment* segment, CbcSaturatingOp saturating_op, Cb
     append_instruction(segment, instruction);
 }
 
-void cbc_emit_cast_ireg_ireg(CbcSegment* segment, CbcCastType cast_from, CbcCastType cast_to, uint32_t ireg2, uint32_t ireg3) {
+void cbc_emit_cast_ireg_ireg(CbcSegment* segment, CbcCastType cast_from, CbcCastType cast_to, uint32_t ireg2,
+                             uint32_t ireg3) {
     CbcEncoder* encoder = segment->storage->encoder;
     Entity operands[] = {
         cbc_encode_cast_from(encoder, cast_from),
@@ -221,7 +224,8 @@ void cbc_emit_cast_ireg_ireg(CbcSegment* segment, CbcCastType cast_from, CbcCast
     append_instruction(segment, instruction);
 }
 
-void cbc_emit_cast_freg_ireg(CbcSegment* segment, CbcCastType cast_from, CbcCastType cast_to, uint32_t freg2, uint32_t ireg3) {
+void cbc_emit_cast_freg_ireg(CbcSegment* segment, CbcCastType cast_from, CbcCastType cast_to, uint32_t freg2,
+                             uint32_t ireg3) {
     CbcEncoder* encoder = segment->storage->encoder;
     Entity operands[] = {
         cbc_encode_cast_from(encoder, cast_from),
@@ -233,7 +237,8 @@ void cbc_emit_cast_freg_ireg(CbcSegment* segment, CbcCastType cast_from, CbcCast
     append_instruction(segment, instruction);
 }
 
-void cbc_emit_cast_ireg_freg(CbcSegment* segment, CbcCastType cast_from, CbcCastType cast_to, uint32_t ireg2, uint32_t freg3) {
+void cbc_emit_cast_ireg_freg(CbcSegment* segment, CbcCastType cast_from, CbcCastType cast_to, uint32_t ireg2,
+                             uint32_t freg3) {
     CbcEncoder* encoder = segment->storage->encoder;
     Entity operands[] = {
         cbc_encode_cast_from(encoder, cast_from),
@@ -245,7 +250,8 @@ void cbc_emit_cast_ireg_freg(CbcSegment* segment, CbcCastType cast_from, CbcCast
     append_instruction(segment, instruction);
 }
 
-void cbc_emit_cast_freg_freg(CbcSegment* segment, CbcCastType cast_from, CbcCastType cast_to, uint32_t freg2, uint32_t freg3) {
+void cbc_emit_cast_freg_freg(CbcSegment* segment, CbcCastType cast_from, CbcCastType cast_to, uint32_t freg2,
+                             uint32_t freg3) {
     CbcEncoder* encoder = segment->storage->encoder;
     Entity operands[] = {
         cbc_encode_cast_from(encoder, cast_from),
@@ -257,7 +263,8 @@ void cbc_emit_cast_freg_freg(CbcSegment* segment, CbcCastType cast_from, CbcCast
     append_instruction(segment, instruction);
 }
 
-void cbc_emit_checked_cast_ireg_ireg(CbcSegment* segment, CbcCastType cast_from, CbcCastType cast_to, uint32_t ireg2, uint32_t ireg3) {
+void cbc_emit_checked_cast_ireg_ireg(CbcSegment* segment, CbcCastType cast_from, CbcCastType cast_to, uint32_t ireg2,
+                                     uint32_t ireg3) {
     CbcEncoder* encoder = segment->storage->encoder;
     Entity operands[] = {
         cbc_encode_cast_from(encoder, cast_from),
@@ -265,11 +272,13 @@ void cbc_emit_checked_cast_ireg_ireg(CbcSegment* segment, CbcCastType cast_from,
         cbc_encode_ireg(encoder, ireg2),
         cbc_encode_ireg(encoder, ireg3),
     };
-    Entity instruction = cbc_encode_instruction(segment->storage->encoder, CBC_INSTR_CHECKED_CAST_IREG_IREG, operands, 4);
+    Entity instruction =
+        cbc_encode_instruction(segment->storage->encoder, CBC_INSTR_CHECKED_CAST_IREG_IREG, operands, 4);
     append_instruction(segment, instruction);
 }
 
-void cbc_emit_checked_cast_ireg_freg(CbcSegment* segment, CbcCastType cast_from, CbcCastType cast_to, uint32_t ireg2, uint32_t freg3) {
+void cbc_emit_checked_cast_ireg_freg(CbcSegment* segment, CbcCastType cast_from, CbcCastType cast_to, uint32_t ireg2,
+                                     uint32_t freg3) {
     CbcEncoder* encoder = segment->storage->encoder;
     Entity operands[] = {
         cbc_encode_cast_from(encoder, cast_from),
@@ -277,11 +286,13 @@ void cbc_emit_checked_cast_ireg_freg(CbcSegment* segment, CbcCastType cast_from,
         cbc_encode_ireg(encoder, ireg2),
         cbc_encode_freg(encoder, freg3),
     };
-    Entity instruction = cbc_encode_instruction(segment->storage->encoder, CBC_INSTR_CHECKED_CAST_IREG_FREG, operands, 4);
+    Entity instruction =
+        cbc_encode_instruction(segment->storage->encoder, CBC_INSTR_CHECKED_CAST_IREG_FREG, operands, 4);
     append_instruction(segment, instruction);
 }
 
-void cbc_emit_bcc32_ireg(CbcSegment* segment, CbcBranchOp branch_op, uint32_t ireg1, uint32_t ireg2, char const* target3) {
+void cbc_emit_bcc32_ireg(CbcSegment* segment, CbcBranchOp branch_op, uint32_t ireg1, uint32_t ireg2,
+                         char const* target3) {
     CbcEncoder* encoder = segment->storage->encoder;
     Entity operands[] = {
         cbc_encode_branch_op(encoder, branch_op),
@@ -293,7 +304,8 @@ void cbc_emit_bcc32_ireg(CbcSegment* segment, CbcBranchOp branch_op, uint32_t ir
     append_instruction(segment, instruction);
 }
 
-void cbc_emit_bcc32_freg(CbcSegment* segment, CbcBranchOp branch_op, uint32_t freg1, uint32_t freg2, char const* target3) {
+void cbc_emit_bcc32_freg(CbcSegment* segment, CbcBranchOp branch_op, uint32_t freg1, uint32_t freg2,
+                         char const* target3) {
     CbcEncoder* encoder = segment->storage->encoder;
     Entity operands[] = {
         cbc_encode_branch_op(encoder, branch_op),
@@ -353,7 +365,8 @@ void cbc_emit_scc32i(CbcSegment* segment, CbcBranchOp branch_op, uint32_t ireg1,
     append_instruction(segment, instruction);
 }
 
-void cbc_emit_bcc64_ireg(CbcSegment* segment, CbcBranchOp branch_op, uint32_t ireg1, uint32_t ireg2, char const* target3) {
+void cbc_emit_bcc64_ireg(CbcSegment* segment, CbcBranchOp branch_op, uint32_t ireg1, uint32_t ireg2,
+                         char const* target3) {
     CbcEncoder* encoder = segment->storage->encoder;
     Entity operands[] = {
         cbc_encode_branch_op(encoder, branch_op),
@@ -365,7 +378,8 @@ void cbc_emit_bcc64_ireg(CbcSegment* segment, CbcBranchOp branch_op, uint32_t ir
     append_instruction(segment, instruction);
 }
 
-void cbc_emit_bcc64_freg(CbcSegment* segment, CbcBranchOp branch_op, uint32_t freg1, uint32_t freg2, char const* target3) {
+void cbc_emit_bcc64_freg(CbcSegment* segment, CbcBranchOp branch_op, uint32_t freg1, uint32_t freg2,
+                         char const* target3) {
     CbcEncoder* encoder = segment->storage->encoder;
     Entity operands[] = {
         cbc_encode_branch_op(encoder, branch_op),
@@ -449,7 +463,8 @@ void cbc_emit_scc16(CbcSegment* segment, CbcBranchOp branch_op, uint32_t ireg1, 
     append_instruction(segment, instruction);
 }
 
-void cbc_emit_load_array_ireg(CbcSegment* segment, CbcLoadAccessKind load_access_kind, uint32_t ireg1, uint32_t ireg2, uint32_t ireg3) {
+void cbc_emit_load_array_ireg(CbcSegment* segment, CbcLoadAccessKind load_access_kind, uint32_t ireg1, uint32_t ireg2,
+                              uint32_t ireg3) {
     CbcEncoder* encoder = segment->storage->encoder;
     Entity operands[] = {
         cbc_encode_load_access_kind(encoder, load_access_kind),
@@ -461,7 +476,8 @@ void cbc_emit_load_array_ireg(CbcSegment* segment, CbcLoadAccessKind load_access
     append_instruction(segment, instruction);
 }
 
-void cbc_emit_load_array_freg(CbcSegment* segment, CbcLoadAccessKind load_access_kind, uint32_t freg1, uint32_t ireg2, uint32_t ireg3) {
+void cbc_emit_load_array_freg(CbcSegment* segment, CbcLoadAccessKind load_access_kind, uint32_t freg1, uint32_t ireg2,
+                              uint32_t ireg3) {
     CbcEncoder* encoder = segment->storage->encoder;
     Entity operands[] = {
         cbc_encode_load_access_kind(encoder, load_access_kind),
@@ -473,7 +489,8 @@ void cbc_emit_load_array_freg(CbcSegment* segment, CbcLoadAccessKind load_access
     append_instruction(segment, instruction);
 }
 
-void cbc_emit_load_raw_memory_ireg(CbcSegment* segment, CbcLoadAccessKind load_access_kind, uint32_t ireg1, uint32_t ireg2, int64_t value3) {
+void cbc_emit_load_raw_memory_ireg(CbcSegment* segment, CbcLoadAccessKind load_access_kind, uint32_t ireg1,
+                                   uint32_t ireg2, int64_t value3) {
     CbcEncoder* encoder = segment->storage->encoder;
     Entity operands[] = {
         cbc_encode_load_access_kind(encoder, load_access_kind),
@@ -485,7 +502,8 @@ void cbc_emit_load_raw_memory_ireg(CbcSegment* segment, CbcLoadAccessKind load_a
     append_instruction(segment, instruction);
 }
 
-void cbc_emit_load_raw_memory_freg(CbcSegment* segment, CbcLoadAccessKind load_access_kind, uint32_t freg1, uint32_t ireg2, int64_t value3) {
+void cbc_emit_load_raw_memory_freg(CbcSegment* segment, CbcLoadAccessKind load_access_kind, uint32_t freg1,
+                                   uint32_t ireg2, int64_t value3) {
     CbcEncoder* encoder = segment->storage->encoder;
     Entity operands[] = {
         cbc_encode_load_access_kind(encoder, load_access_kind),
@@ -497,7 +515,8 @@ void cbc_emit_load_raw_memory_freg(CbcSegment* segment, CbcLoadAccessKind load_a
     append_instruction(segment, instruction);
 }
 
-void cbc_emit_load_tail_param_ireg(CbcSegment* segment, CbcLoadAccessKind load_access_kind, uint32_t ireg1, uint32_t ireg2, int64_t value3) {
+void cbc_emit_load_tail_param_ireg(CbcSegment* segment, CbcLoadAccessKind load_access_kind, uint32_t ireg1,
+                                   uint32_t ireg2, int64_t value3) {
     CbcEncoder* encoder = segment->storage->encoder;
     Entity operands[] = {
         cbc_encode_load_access_kind(encoder, load_access_kind),
@@ -509,7 +528,8 @@ void cbc_emit_load_tail_param_ireg(CbcSegment* segment, CbcLoadAccessKind load_a
     append_instruction(segment, instruction);
 }
 
-void cbc_emit_load_tail_param_freg(CbcSegment* segment, CbcLoadAccessKind load_access_kind, uint32_t freg1, uint32_t ireg2, int64_t value3) {
+void cbc_emit_load_tail_param_freg(CbcSegment* segment, CbcLoadAccessKind load_access_kind, uint32_t freg1,
+                                   uint32_t ireg2, int64_t value3) {
     CbcEncoder* encoder = segment->storage->encoder;
     Entity operands[] = {
         cbc_encode_load_access_kind(encoder, load_access_kind),
@@ -521,7 +541,8 @@ void cbc_emit_load_tail_param_freg(CbcSegment* segment, CbcLoadAccessKind load_a
     append_instruction(segment, instruction);
 }
 
-void cbc_emit_load_untyped_ireg(CbcSegment* segment, CbcLoadAccessKind load_access_kind, uint32_t ireg1, uint32_t slot2) {
+void cbc_emit_load_untyped_ireg(CbcSegment* segment, CbcLoadAccessKind load_access_kind, uint32_t ireg1,
+                                uint32_t slot2) {
     CbcEncoder* encoder = segment->storage->encoder;
     Entity operands[] = {
         cbc_encode_load_access_kind(encoder, load_access_kind),
@@ -532,7 +553,8 @@ void cbc_emit_load_untyped_ireg(CbcSegment* segment, CbcLoadAccessKind load_acce
     append_instruction(segment, instruction);
 }
 
-void cbc_emit_load_untyped_freg(CbcSegment* segment, CbcLoadAccessKind load_access_kind, uint32_t freg1, uint32_t slot2) {
+void cbc_emit_load_untyped_freg(CbcSegment* segment, CbcLoadAccessKind load_access_kind, uint32_t freg1,
+                                uint32_t slot2) {
     CbcEncoder* encoder = segment->storage->encoder;
     Entity operands[] = {
         cbc_encode_load_access_kind(encoder, load_access_kind),
@@ -543,7 +565,8 @@ void cbc_emit_load_untyped_freg(CbcSegment* segment, CbcLoadAccessKind load_acce
     append_instruction(segment, instruction);
 }
 
-void cbc_emit_store_array_ireg(CbcSegment* segment, CbcStoreAccessKind store_access_kind, uint32_t ireg1, uint32_t ireg2, uint32_t ireg3) {
+void cbc_emit_store_array_ireg(CbcSegment* segment, CbcStoreAccessKind store_access_kind, uint32_t ireg1,
+                               uint32_t ireg2, uint32_t ireg3) {
     CbcEncoder* encoder = segment->storage->encoder;
     Entity operands[] = {
         cbc_encode_store_access_kind(encoder, store_access_kind),
@@ -555,7 +578,8 @@ void cbc_emit_store_array_ireg(CbcSegment* segment, CbcStoreAccessKind store_acc
     append_instruction(segment, instruction);
 }
 
-void cbc_emit_store_array_freg(CbcSegment* segment, CbcStoreAccessKind store_access_kind, uint32_t freg1, uint32_t ireg2, uint32_t ireg3) {
+void cbc_emit_store_array_freg(CbcSegment* segment, CbcStoreAccessKind store_access_kind, uint32_t freg1,
+                               uint32_t ireg2, uint32_t ireg3) {
     CbcEncoder* encoder = segment->storage->encoder;
     Entity operands[] = {
         cbc_encode_store_access_kind(encoder, store_access_kind),
@@ -567,7 +591,8 @@ void cbc_emit_store_array_freg(CbcSegment* segment, CbcStoreAccessKind store_acc
     append_instruction(segment, instruction);
 }
 
-void cbc_emit_store_raw_memory_ireg(CbcSegment* segment, CbcStoreAccessKind store_access_kind, uint32_t ireg1, uint32_t ireg2, int64_t value3) {
+void cbc_emit_store_raw_memory_ireg(CbcSegment* segment, CbcStoreAccessKind store_access_kind, uint32_t ireg1,
+                                    uint32_t ireg2, int64_t value3) {
     CbcEncoder* encoder = segment->storage->encoder;
     Entity operands[] = {
         cbc_encode_store_access_kind(encoder, store_access_kind),
@@ -575,11 +600,13 @@ void cbc_emit_store_raw_memory_ireg(CbcSegment* segment, CbcStoreAccessKind stor
         cbc_encode_ireg(encoder, ireg2),
         cbc_encode_int_immediate(encoder, value3),
     };
-    Entity instruction = cbc_encode_instruction(segment->storage->encoder, CBC_INSTR_STORE_RAW_MEMORY_IREG, operands, 4);
+    Entity instruction =
+        cbc_encode_instruction(segment->storage->encoder, CBC_INSTR_STORE_RAW_MEMORY_IREG, operands, 4);
     append_instruction(segment, instruction);
 }
 
-void cbc_emit_store_raw_memory_freg(CbcSegment* segment, CbcStoreAccessKind store_access_kind, uint32_t freg1, uint32_t ireg2, int64_t value3) {
+void cbc_emit_store_raw_memory_freg(CbcSegment* segment, CbcStoreAccessKind store_access_kind, uint32_t freg1,
+                                    uint32_t ireg2, int64_t value3) {
     CbcEncoder* encoder = segment->storage->encoder;
     Entity operands[] = {
         cbc_encode_store_access_kind(encoder, store_access_kind),
@@ -587,11 +614,13 @@ void cbc_emit_store_raw_memory_freg(CbcSegment* segment, CbcStoreAccessKind stor
         cbc_encode_ireg(encoder, ireg2),
         cbc_encode_int_immediate(encoder, value3),
     };
-    Entity instruction = cbc_encode_instruction(segment->storage->encoder, CBC_INSTR_STORE_RAW_MEMORY_FREG, operands, 4);
+    Entity instruction =
+        cbc_encode_instruction(segment->storage->encoder, CBC_INSTR_STORE_RAW_MEMORY_FREG, operands, 4);
     append_instruction(segment, instruction);
 }
 
-void cbc_emit_store_untyped_ireg(CbcSegment* segment, CbcStoreAccessKind store_access_kind, uint32_t ireg1, uint32_t slot2) {
+void cbc_emit_store_untyped_ireg(CbcSegment* segment, CbcStoreAccessKind store_access_kind, uint32_t ireg1,
+                                 uint32_t slot2) {
     CbcEncoder* encoder = segment->storage->encoder;
     Entity operands[] = {
         cbc_encode_store_access_kind(encoder, store_access_kind),
@@ -602,7 +631,8 @@ void cbc_emit_store_untyped_ireg(CbcSegment* segment, CbcStoreAccessKind store_a
     append_instruction(segment, instruction);
 }
 
-void cbc_emit_store_untyped_freg(CbcSegment* segment, CbcStoreAccessKind store_access_kind, uint32_t freg1, uint32_t slot2) {
+void cbc_emit_store_untyped_freg(CbcSegment* segment, CbcStoreAccessKind store_access_kind, uint32_t freg1,
+                                 uint32_t slot2) {
     CbcEncoder* encoder = segment->storage->encoder;
     Entity operands[] = {
         cbc_encode_store_access_kind(encoder, store_access_kind),
@@ -786,7 +816,8 @@ void cbc_emit_load_type_info_generic(CbcSegment* segment, uint32_t ireg0, Entity
         cbc_encode_ireg(encoder, ireg0),
         cbc_encode_operand(encoder, CBC_OPERAND_SIGNATURE, signature1),
     };
-    Entity instruction = cbc_encode_instruction(segment->storage->encoder, CBC_INSTR_LOAD_TYPE_INFO_GENERIC, operands, 2);
+    Entity instruction =
+        cbc_encode_instruction(segment->storage->encoder, CBC_INSTR_LOAD_TYPE_INFO_GENERIC, operands, 2);
     append_instruction(segment, instruction);
 }
 
@@ -943,7 +974,8 @@ void cbc_emit_tag_generic(CbcSegment* segment, uint32_t ireg0, uint32_t ireg1, u
     append_instruction(segment, instruction);
 }
 
-void cbc_emit_payload_generic(CbcSegment* segment, uint32_t ireg0, uint32_t ireg1, Entity type_infos2, Entity signature3) {
+void cbc_emit_payload_generic(CbcSegment* segment, uint32_t ireg0, uint32_t ireg1, Entity type_infos2,
+                              Entity signature3) {
     CbcEncoder* encoder = segment->storage->encoder;
     Entity operands[] = {
         cbc_encode_ireg(encoder, ireg0),
@@ -967,7 +999,8 @@ void cbc_emit_new_none_generic(CbcSegment* segment, uint32_t ireg0, uint32_t ire
     append_instruction(segment, instruction);
 }
 
-void cbc_emit_new_some_generic(CbcSegment* segment, uint32_t ireg0, uint32_t ireg1, Entity type_infos2, Entity signature3) {
+void cbc_emit_new_some_generic(CbcSegment* segment, uint32_t ireg0, uint32_t ireg1, Entity type_infos2,
+                               Entity signature3) {
     CbcEncoder* encoder = segment->storage->encoder;
     Entity operands[] = {
         cbc_encode_ireg(encoder, ireg0),
@@ -1031,14 +1064,13 @@ void cbc_emit_call_interf(CbcSegment* segment, Entity method0, Entity arguments1
     append_instruction(segment, instruction);
 }
 
-void cbc_emit_call_interf_generic(CbcSegment* segment, Entity outer_ti0, Entity method1, Entity arguments2) {
+void cbc_emit_call_interf_generic(CbcSegment* segment, Entity method0, Entity arguments1) {
     CbcEncoder* encoder = segment->storage->encoder;
     Entity operands[] = {
-        outer_ti0,
-        cbc_encode_operand(encoder, CBC_OPERAND_METHOD, method1),
-        cbc_encode_operand(encoder, CBC_OPERAND_ARGUMENTS, arguments2),
+        cbc_encode_operand(encoder, CBC_OPERAND_METHOD, method0),
+        cbc_encode_operand(encoder, CBC_OPERAND_ARGUMENTS, arguments1),
     };
-    Entity instruction = cbc_encode_instruction(segment->storage->encoder, CBC_INSTR_CALL_INTERF_GENERIC, operands, 3);
+    Entity instruction = cbc_encode_instruction(segment->storage->encoder, CBC_INSTR_CALL_INTERF_GENERIC, operands, 2);
     append_instruction(segment, instruction);
 }
 
@@ -1729,7 +1761,8 @@ void cbc_emit_copy_from_local_generic(CbcSegment* segment, Entity location0, uin
         cbc_encode_ireg(encoder, ireg1),
         cbc_encode_ireg(encoder, ireg2),
     };
-    Entity instruction = cbc_encode_instruction(segment->storage->encoder, CBC_INSTR_COPY_FROM_LOCAL_GENERIC, operands, 3);
+    Entity instruction =
+        cbc_encode_instruction(segment->storage->encoder, CBC_INSTR_COPY_FROM_LOCAL_GENERIC, operands, 3);
     append_instruction(segment, instruction);
 }
 
@@ -1751,7 +1784,8 @@ void cbc_emit_copy_to_local_generic(CbcSegment* segment, uint32_t ireg0, Entity 
         cbc_encode_operand(encoder, CBC_OPERAND_LOCATION, location1),
         cbc_encode_ireg(encoder, ireg2),
     };
-    Entity instruction = cbc_encode_instruction(segment->storage->encoder, CBC_INSTR_COPY_TO_LOCAL_GENERIC, operands, 3);
+    Entity instruction =
+        cbc_encode_instruction(segment->storage->encoder, CBC_INSTR_COPY_TO_LOCAL_GENERIC, operands, 3);
     append_instruction(segment, instruction);
 }
 
@@ -1772,7 +1806,8 @@ void cbc_emit_copy_type_slot_generic(CbcSegment* segment, uint32_t slot0, uint32
         cbc_encode_operand(encoder, CBC_OPERAND_TYPED_SLOT, cbc_encode_intern_inum(encoder, slot1)),
         cbc_encode_ireg(encoder, ireg2),
     };
-    Entity instruction = cbc_encode_instruction(segment->storage->encoder, CBC_INSTR_COPY_TYPE_SLOT_GENERIC, operands, 3);
+    Entity instruction =
+        cbc_encode_instruction(segment->storage->encoder, CBC_INSTR_COPY_TYPE_SLOT_GENERIC, operands, 3);
     append_instruction(segment, instruction);
 }
 
@@ -1793,7 +1828,8 @@ void cbc_emit_copy_from_type_slot_generic(CbcSegment* segment, Entity location0,
         cbc_encode_operand(encoder, CBC_OPERAND_TYPED_SLOT, cbc_encode_intern_inum(encoder, slot1)),
         cbc_encode_ireg(encoder, ireg2),
     };
-    Entity instruction = cbc_encode_instruction(segment->storage->encoder, CBC_INSTR_COPY_FROM_TYPE_SLOT_GENERIC, operands, 3);
+    Entity instruction =
+        cbc_encode_instruction(segment->storage->encoder, CBC_INSTR_COPY_FROM_TYPE_SLOT_GENERIC, operands, 3);
     append_instruction(segment, instruction);
 }
 
@@ -1814,7 +1850,8 @@ void cbc_emit_copy_to_type_slot_generic(CbcSegment* segment, uint32_t slot0, Ent
         cbc_encode_operand(encoder, CBC_OPERAND_LOCATION, location1),
         cbc_encode_ireg(encoder, ireg2),
     };
-    Entity instruction = cbc_encode_instruction(segment->storage->encoder, CBC_INSTR_COPY_TO_TYPE_SLOT_GENERIC, operands, 3);
+    Entity instruction =
+        cbc_encode_instruction(segment->storage->encoder, CBC_INSTR_COPY_TO_TYPE_SLOT_GENERIC, operands, 3);
     append_instruction(segment, instruction);
 }
 

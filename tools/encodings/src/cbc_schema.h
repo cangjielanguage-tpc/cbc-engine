@@ -22,6 +22,7 @@ typedef struct {
     Tag property;
     CbcValueKind kind;
     int allows_none;
+    int optional;
 } CbcFieldSchema;
 
 typedef struct {
@@ -42,8 +43,7 @@ extern CbcRecordSchema const* cbc_schemas;
 extern const size_t cbc_schemas_count;
 
 int cbc_entity_is_tag(ExprUniverse const* universe, Entity entity, Tag tag);
-CbcRecordSchema const* cbc_schema_find(ExprUniverse const* universe,
-                                      CbcProperty const* properties, size_t count);
+CbcRecordSchema const* cbc_schema_find(ExprUniverse const* universe, CbcProperty const* properties, size_t count);
 
 #ifdef __cplusplus
 }

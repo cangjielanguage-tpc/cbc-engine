@@ -1,24 +1,31 @@
-#include <gtest/gtest.h>
-#include <cstdint>
-#include <vector>
-#include <type_traits>
 #include "cbc_segment.h"
 #include "cbc_validate.h"
 #include "expr_validate.h"
+#include <cstdint>
+#include <gtest/gtest.h>
+#include <type_traits>
+#include <vector>
 
 class SegmentTest : public testing::Test {
 protected:
-    Arena arena{};
-    CbcEncoder encoder{};
-    CbcSegment segment{};
-    void SetUp() override {
+    Arena arena {};
+    CbcEncoder encoder {};
+    CbcSegment segment {};
+
+    void SetUp() override
+    {
         cbc_encoder_init(&encoder, &arena);
         cbc_segment_init(&segment, &encoder);
     }
-    void TearDown() override { arena_free(&arena); }
+
+    void TearDown() override
+    {
+        arena_free(&arena);
+    }
 };
 
-TEST_F(SegmentTest, EveryEmitterMatchesTheInstructionCatalog) {
+TEST_F(SegmentTest, EveryEmitterMatchesTheInstructionCatalog)
+{
     Entity payload = cbc_encode_list(&encoder, nullptr, 0);
     uint32_t index = 0;
     std::vector<Entity> expected;
@@ -938,12 +945,11 @@ TEST_F(SegmentTest, EveryEmitterMatchesTheInstructionCatalog) {
     }
     {
         Entity operands[] = {
-            payload,
             cbc_encode_operand(&encoder, CBC_OPERAND_METHOD, payload),
             cbc_encode_operand(&encoder, CBC_OPERAND_ARGUMENTS, payload),
         };
-        cbc_emit_call_interf_generic(&segment, payload, payload, payload);
-        expected.push_back(cbc_encode_instruction(&encoder, CBC_INSTR_CALL_INTERF_GENERIC, operands, 3));
+        cbc_emit_call_interf_generic(&segment, payload, payload);
+        expected.push_back(cbc_encode_instruction(&encoder, CBC_INSTR_CALL_INTERF_GENERIC, operands, 2));
         index++;
     }
     {
@@ -1659,11 +1665,14 @@ TEST_F(SegmentTest, EveryEmitterMatchesTheInstructionCatalog) {
     }
     EXPECT_EQ(static_cast<uint32_t>(CBC_INSTR_COUNT), index);
     EXPECT_EQ(index, cbc_segment_instruction_count(&segment));
-    EXPECT_EQ(cbc_encode_cons_segment(&encoder, cbc_encode_list(&encoder, expected.data(), expected.size())),
-              cbc_segment_finish(&segment));
+    EXPECT_EQ(
+        cbc_encode_cons_segment(&encoder, cbc_encode_list(&encoder, expected.data(), expected.size())),
+        cbc_segment_finish(&segment)
+    );
 }
 
-TEST_F(SegmentTest, EmptyAndRepeatedSnapshotsAreStable) {
+TEST_F(SegmentTest, EmptyAndRepeatedSnapshotsAreStable)
+{
     Entity empty = cbc_segment_finish(&segment);
     EXPECT_EQ(0u, cbc_segment_instruction_count(&segment));
     EXPECT_EQ(cbc_encode_cons_segment(&encoder, cbc_encode_list(&encoder, nullptr, 0)), empty);
@@ -1679,29 +1688,31 @@ TEST_F(SegmentTest, EmptyAndRepeatedSnapshotsAreStable) {
     EXPECT_EQ(cbc_encode_cons_segment(&encoder, cbc_encode_list(&encoder, &nop, 1)), first);
 }
 
-TEST_F(SegmentTest, GrowthPreservesOrderDuplicatesAndIndependentBuilders) {
-    CbcSegment other{};
+TEST_F(SegmentTest, GrowthPreservesOrderDuplicatesAndIndependentBuilders)
+{
+    CbcSegment other {};
     cbc_segment_init(&other, &encoder);
     Entity expected[257];
     for (uint32_t index = 0; index < 257; index++) {
         cbc_emit_movi(&segment, CBC_WIDTH_64, 1, index % 3);
-        Entity operands[] = {cbc_encode_integer_width(&encoder, CBC_WIDTH_64),
-                             cbc_encode_ireg(&encoder, 1),
-                             cbc_encode_int_immediate(&encoder, index % 3)};
-        expected[index] = cbc_encode_instruction(&encoder, CBC_INSTR_MOVI, operands, 3);
+        Entity operands[] = { cbc_encode_integer_width(&encoder, CBC_WIDTH_64),
+                              cbc_encode_ireg(&encoder, 1),
+                              cbc_encode_int_immediate(&encoder, index % 3) };
+        expected[index]   = cbc_encode_instruction(&encoder, CBC_INSTR_MOVI, operands, 3);
         EXPECT_EQ(0u, cbc_segment_instruction_count(&other));
     }
     EXPECT_EQ(expected[0], expected[3]);
-    EXPECT_EQ(cbc_encode_cons_segment(&encoder, cbc_encode_list(&encoder, expected, 257)),
-              cbc_segment_finish(&segment));
+    EXPECT_EQ(
+        cbc_encode_cons_segment(&encoder, cbc_encode_list(&encoder, expected, 257)), cbc_segment_finish(&segment)
+    );
     cbc_emit_movi(&other, CBC_WIDTH_64, 1, 0);
-    EXPECT_EQ(cbc_encode_cons_segment(&encoder, cbc_encode_list(&encoder, expected, 1)),
-              cbc_segment_finish(&other));
+    EXPECT_EQ(cbc_encode_cons_segment(&encoder, cbc_encode_list(&encoder, expected, 1)), cbc_segment_finish(&other));
     EXPECT_EQ(257u, cbc_segment_instruction_count(&segment));
     EXPECT_EQ(1u, cbc_segment_instruction_count(&other));
 }
 
-TEST_F(SegmentTest, EmittedSegmentValidatesWithIndependentPasses) {
+TEST_F(SegmentTest, EmittedSegmentValidatesWithIndependentPasses)
+{
     cbc_emit_movi(&segment, CBC_WIDTH_64, 1, INT64_MIN);
     cbc_emit_commoni(&segment, CBC_COMMON_ADD, CBC_WIDTH_64, 2, 1, INT64_MAX);
     cbc_emit_funary(&segment, CBC_FUNARY_SQRT, CBC_WIDTH_32, 0, 1);
@@ -1715,26 +1726,26 @@ TEST_F(SegmentTest, EmittedSegmentValidatesWithIndependentPasses) {
     EXPECT_EQ(CBC_VALID, cbc_validate(&encoder.exprs_universe, result, nullptr, nullptr));
 }
 
-TEST_F(SegmentTest, CompoundPayloadsAreWrappedAndAlternativesRemainConcrete) {
-    Entity values[] = {cbc_encode_ireg(&encoder, 1), cbc_encode_freg(&encoder, 2)};
+TEST_F(SegmentTest, CompoundPayloadsAreWrapped)
+{
+    Entity values[]  = { cbc_encode_ireg(&encoder, 1), cbc_encode_freg(&encoder, 2) };
     Entity arguments = cbc_encode_list(&encoder, values, 2);
-    Entity empty = cbc_encode_list(&encoder, nullptr, 0);
+    Entity empty     = cbc_encode_list(&encoder, nullptr, 0);
     Entity signature = cbc_encode_cons_typesig(&encoder, CBC_TYPE_I32, empty);
     cbc_emit_call_closure(&segment, signature, arguments);
-    Entity operands[] = {cbc_encode_operand(&encoder, CBC_OPERAND_SIGNATURE, signature),
-                         cbc_encode_operand(&encoder, CBC_OPERAND_ARGUMENTS, arguments)};
-    Entity expected[] = {cbc_encode_instruction(&encoder, CBC_INSTR_CALL_CLOSURE, operands, 2), 0};
-    EXPECT_EQ(cbc_encode_cons_segment(&encoder, cbc_encode_list(&encoder, expected, 1)),
-              cbc_segment_finish(&segment));
-    cbc_emit_call_interf_generic(&segment, values[0], signature, arguments);
-    Entity generic[] = {values[0], cbc_encode_operand(&encoder, CBC_OPERAND_METHOD, signature),
-                        cbc_encode_operand(&encoder, CBC_OPERAND_ARGUMENTS, arguments)};
-    expected[1] = cbc_encode_instruction(&encoder, CBC_INSTR_CALL_INTERF_GENERIC, generic, 3);
-    EXPECT_EQ(cbc_encode_cons_segment(&encoder, cbc_encode_list(&encoder, expected, 2)),
-              cbc_segment_finish(&segment));
+    Entity operands[] = { cbc_encode_operand(&encoder, CBC_OPERAND_SIGNATURE, signature),
+                          cbc_encode_operand(&encoder, CBC_OPERAND_ARGUMENTS, arguments) };
+    Entity expected[] = { cbc_encode_instruction(&encoder, CBC_INSTR_CALL_CLOSURE, operands, 2), 0 };
+    EXPECT_EQ(cbc_encode_cons_segment(&encoder, cbc_encode_list(&encoder, expected, 1)), cbc_segment_finish(&segment));
+    cbc_emit_call_interf_generic(&segment, signature, arguments);
+    Entity generic[] = { cbc_encode_operand(&encoder, CBC_OPERAND_METHOD, signature),
+                         cbc_encode_operand(&encoder, CBC_OPERAND_ARGUMENTS, arguments) };
+    expected[1]      = cbc_encode_instruction(&encoder, CBC_INSTR_CALL_INTERF_GENERIC, generic, 2);
+    EXPECT_EQ(cbc_encode_cons_segment(&encoder, cbc_encode_list(&encoder, expected, 2)), cbc_segment_finish(&segment));
 }
 
-TEST_F(SegmentTest, LabelsPermitForwardBackwardAndRepeatedReferences) {
+TEST_F(SegmentTest, LabelsPermitForwardBackwardAndRepeatedReferences)
+{
     cbc_emit_jump(&segment, "end");
     cbc_emit_bind(&segment, "start");
     cbc_emit_bcc32i(&segment, CBC_BRANCH_EQ, 1, 0, "end");
@@ -1746,12 +1757,18 @@ TEST_F(SegmentTest, LabelsPermitForwardBackwardAndRepeatedReferences) {
     EXPECT_EQ(CBC_VALID, cbc_validate(&encoder.exprs_universe, root, nullptr, nullptr));
 }
 
-TEST_F(SegmentTest, DuplicateBindingsAndMissingTargetsReportLabelLocations) {
+TEST_F(SegmentTest, DuplicateBindingsAndMissingTargetsReportLabelLocations)
+{
     cbc_emit_bind(&segment, "same");
     cbc_emit_bind(&segment, "same");
     cbc_emit_jump(&segment, "missing");
-    struct State { unsigned duplicates = 0; unsigned missing = 0; } state;
-    CbcValidationVisitor visitor{};
+
+    struct State {
+        unsigned duplicates = 0;
+        unsigned missing    = 0;
+    } state;
+
+    CbcValidationVisitor visitor {};
     visitor.error = [](void* context, CbcValidationLocation const* location, CbcValidationStatus status) {
         auto* state = static_cast<State*>(context);
         EXPECT_NE(ILLEGAL_ENTITY, location->entity);
@@ -1771,28 +1788,51 @@ TEST_F(SegmentTest, DuplicateBindingsAndMissingTargetsReportLabelLocations) {
     EXPECT_EQ(1u, state.missing);
 }
 
-TEST_F(SegmentTest, LabelNamesAreScopedToEachMethod) {
+TEST_F(SegmentTest, LabelNamesAreScopedToEachMethod)
+{
     auto makeMethod = [&](char const* name, bool bind, bool jump) {
-        CbcSegment body{};
+        CbcSegment body {};
         cbc_segment_init(&body, &encoder);
-        if (bind) cbc_emit_bind(&body, "local");
-        if (jump) cbc_emit_jump(&body, "local");
+        if (bind) {
+            cbc_emit_bind(&body, "local");
+        }
+        if (jump) {
+            cbc_emit_jump(&body, "local");
+        }
         Entity empty = cbc_encode_list(&encoder, nullptr, 0);
-        Entity zero = cbc_encode_intern_inum(&encoder, 0);
-        Entity code = cbc_encode_cons_method_code(&encoder, cbc_segment_finish(&body), zero, zero, zero,
-                                                  zero, zero, empty, empty);
+        Entity zero  = cbc_encode_intern_inum(&encoder, 0);
+        Entity code  = cbc_encode_cons_method_code(
+            &encoder, cbc_segment_finish(&body), zero, zero, zero, zero, zero, empty, empty
+        );
         Entity signature = cbc_encode_cons_typesig(&encoder, CBC_TYPE_I32, empty);
-        return cbc_encode_cons_method_def(&encoder,
+        return cbc_encode_cons_method_def(
+            &encoder,
             cbc_encode_intern_string(&encoder, name, 1),
-            cbc_encode_intern_string(&encoder, "T", 1), signature, code, empty,
-            cbc_none(&encoder), cbc_none(&encoder), cbc_none(&encoder), zero);
+            cbc_encode_intern_string(&encoder, "T", 1),
+            signature,
+            code,
+            empty,
+            cbc_none(&encoder),
+            cbc_none(&encoder),
+            cbc_none(&encoder),
+            zero
+        );
     };
     auto makeType = [&](Entity first, Entity second) {
-        Entity methods[] = {first, second};
-        Entity empty = cbc_encode_list(&encoder, nullptr, 0);
-        return cbc_encode_cons_type_def(&encoder, cbc_encode_intern_string(&encoder, "T", 1),
-            cbc_none(&encoder), cbc_encode_list(&encoder, methods, 2), empty, empty, empty,
-            cbc_encode_tag(&encoder, CBC_ENUM_NOT_ENUM), empty, empty);
+        Entity methods[] = { first, second };
+        Entity empty     = cbc_encode_list(&encoder, nullptr, 0);
+        return cbc_encode_cons_type_def(
+            &encoder,
+            cbc_encode_intern_string(&encoder, "T", 1),
+            cbc_none(&encoder),
+            cbc_encode_list(&encoder, methods, 2),
+            empty,
+            empty,
+            cbc_encode_intern_inum(&encoder, 0),
+            cbc_encode_tag(&encoder, CBC_ENUM_NOT_ENUM),
+            empty,
+            empty
+        );
     };
     Entity valid = makeType(makeMethod("a", true, true), makeMethod("b", true, true));
     EXPECT_EQ(EXPR_VALID, expr_validate(&encoder.exprs_universe, valid, nullptr, nullptr, nullptr));
@@ -1801,7 +1841,8 @@ TEST_F(SegmentTest, LabelNamesAreScopedToEachMethod) {
     EXPECT_EQ(CBC_UNBOUND_LABEL, cbc_validate(&encoder.exprs_universe, invalid, nullptr, nullptr));
 }
 
-TEST_F(SegmentTest, LabelOperandsRejectNumbersEmptyNamesAndWrongBindArity) {
+TEST_F(SegmentTest, LabelOperandsRejectNumbersEmptyNamesAndWrongBindArity)
+{
     Entity numeric = cbc_encode_operand(&encoder, CBC_OPERAND_LABEL, cbc_encode_intern_inum(&encoder, 3));
     EXPECT_EQ(CBC_INVALID_VALUE, cbc_validate(&encoder.exprs_universe, numeric, nullptr, nullptr));
     Entity empty = cbc_encode_label(&encoder, "");
@@ -1809,18 +1850,20 @@ TEST_F(SegmentTest, LabelOperandsRejectNumbersEmptyNamesAndWrongBindArity) {
     Entity malformed = cbc_encode_instruction(&encoder, CBC_INSTR_BIND, nullptr, 0);
     EXPECT_EQ(CBC_INVALID_ARITY, cbc_validate(&encoder.exprs_universe, malformed, nullptr, nullptr));
     Entity integer = cbc_encode_ireg(&encoder, 1);
-    malformed = cbc_encode_instruction(&encoder, CBC_INSTR_BIND, &integer, 1);
+    malformed      = cbc_encode_instruction(&encoder, CBC_INSTR_BIND, &integer, 1);
     EXPECT_EQ(CBC_INVALID_OPERAND, cbc_validate(&encoder.exprs_universe, malformed, nullptr, nullptr));
 }
 
-TEST_F(SegmentTest, EmissionDoesNotPerformSemanticValidation) {
+TEST_F(SegmentTest, EmissionDoesNotPerformSemanticValidation)
+{
     cbc_emit_movi(&segment, CBC_WIDTH_32, 99, 0);
     Entity result = cbc_segment_finish(&segment);
     EXPECT_EQ(EXPR_VALID, expr_validate(&encoder.exprs_universe, result, nullptr, nullptr, nullptr));
     EXPECT_NE(CBC_VALID, cbc_validate(&encoder.exprs_universe, result, nullptr, nullptr));
 }
 
-TEST_F(SegmentTest, PublicEmittersReturnVoidAndCountIncludesBindings) {
+TEST_F(SegmentTest, PublicEmittersReturnVoidAndCountIncludesBindings)
+{
     static_assert(std::is_void_v<decltype(cbc_emit_nop(&segment))>);
     static_assert(std::is_void_v<decltype(cbc_emit_bind(&segment, "entry"))>);
     static_assert(std::is_void_v<decltype(cbc_emit_movi(&segment, CBC_WIDTH_64, 1, 0))>);

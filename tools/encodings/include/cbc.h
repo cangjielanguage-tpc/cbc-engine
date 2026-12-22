@@ -11,13 +11,7 @@ typedef uint32_t CbcValue;
 
 #define CBC_INVALID_VALUE_HANDLE UINT32_MAX
 
-typedef enum {
-    CBC_WIDTH_8,
-    CBC_WIDTH_16,
-    CBC_WIDTH_32,
-    CBC_WIDTH_64,
-    CBC_WIDTH_COUNT
-} CbcWidth;
+typedef enum { CBC_WIDTH_8, CBC_WIDTH_16, CBC_WIDTH_32, CBC_WIDTH_64, CBC_WIDTH_COUNT } CbcWidth;
 
 typedef enum {
     CBC_CAST_I8,
@@ -51,14 +45,7 @@ typedef enum {
     CBC_FUNARY_COUNT
 } CbcFunaryOp;
 
-typedef enum {
-    CBC_FBIN_ADD,
-    CBC_FBIN_SUB,
-    CBC_FBIN_MUL,
-    CBC_FBIN_DIV,
-    CBC_FBIN_POW,
-    CBC_FBIN_COUNT
-} CbcFbinOp;
+typedef enum { CBC_FBIN_ADD, CBC_FBIN_SUB, CBC_FBIN_MUL, CBC_FBIN_DIV, CBC_FBIN_POW, CBC_FBIN_COUNT } CbcFbinOp;
 
 typedef enum {
     CBC_COMMON_ADD,
@@ -225,6 +212,9 @@ typedef enum {
     CBC_SYMBOL_ENUM_PRIMITIVE,
     CBC_SYMBOL_TYPE_NAMED,
     CBC_SYMBOL_TYPE_AOT_NAMED,
+    CBC_SYMBOL_TYPE_RECORD,
+    CBC_SYMBOL_TYPE_AOT_RECORD,
+    CBC_SYMBOL_TYPE_NULLABLE,
     CBC_SYMBOL_TYPE_OPTION,
     CBC_SYMBOL_TYPE_PRIMITIVE_ENUM,
     CBC_SYMBOL_TYPE_UNION_ENUM,
@@ -273,13 +263,7 @@ typedef enum {
     CBC_SYMBOL_COUNT
 } CbcSymbol;
 
-typedef enum {
-    CBC_SUCCESS,
-    CBC_BAD_ARGUMENT,
-    CBC_EXPRESSION_ERROR,
-    CBC_SEMANTIC_ERROR,
-    CBC_SIZE_LIMIT
-} CbcStatus;
+typedef enum { CBC_SUCCESS, CBC_BAD_ARGUMENT, CBC_EXPRESSION_ERROR, CBC_SEMANTIC_ERROR, CBC_SIZE_LIMIT } CbcStatus;
 
 typedef struct {
     CbcStatus status;
@@ -326,13 +310,13 @@ void cbc_file_set_aot_deps(CbcFile* file, char const* name);
 void cbc_file_set_foreign_libs(CbcFile* file, char const* name);
 
 /* Construct and register a type definition in the file. */
-void cbc_file_add_type_def(
-    CbcFile* file, CbcValue name, CbcValue super, CbcValue methods, CbcValue fields, CbcValue interfaces,
-    CbcValue constraints, CbcValue enum_kind, CbcValue union_fields, CbcValue flags);
+void cbc_file_add_type_def(CbcFile* file, CbcValue name, CbcValue super, CbcValue methods, CbcValue fields,
+                           CbcValue interfaces, CbcValue arity, CbcValue enum_kind, CbcValue union_fields,
+                           CbcValue flags);
 
 /* Construct and register an extension in the file. */
-void cbc_file_add_extension(
-    CbcFile* file, CbcValue extended_type, CbcValue methods, CbcValue interfaces, CbcValue constraints);
+void cbc_file_add_extension(CbcFile* file, CbcValue extended_type, CbcValue methods, CbcValue interfaces,
+                            CbcValue arity, CbcValue constraints);
 
 /* Primitive values. */
 
@@ -377,43 +361,39 @@ CbcValue cbc_make_type_variable(CbcFile* file, CbcSymbol kind, CbcValue id);
 /* Definitions and method bodies. */
 
 /* Construct a detached type definition without registering it. */
-CbcValue cbc_make_type_def(
-    CbcFile* file, CbcValue name, CbcValue super, CbcValue methods, CbcValue fields, CbcValue interfaces,
-    CbcValue constraints, CbcValue enum_kind, CbcValue union_fields, CbcValue flags);
+CbcValue cbc_make_type_def(CbcFile* file, CbcValue name, CbcValue super, CbcValue methods, CbcValue fields,
+                           CbcValue interfaces, CbcValue arity, CbcValue enum_kind, CbcValue union_fields,
+                           CbcValue flags);
 
 /* Construct a method definition with signature, code, and source metadata. */
-CbcValue cbc_make_method_def(
-    CbcFile* file, CbcValue name, CbcValue type_name, CbcValue signature, CbcValue code, CbcValue flags,
-    CbcValue source_full_name, CbcValue source_file_name, CbcValue linkage_name,
-    CbcValue generic_parameters);
+CbcValue cbc_make_method_def(CbcFile* file, CbcValue name, CbcValue type_name, CbcValue signature, CbcValue code,
+                             CbcValue flags, CbcValue source_full_name, CbcValue source_file_name,
+                             CbcValue linkage_name, CbcValue generic_parameters);
 
 /* Construct a field definition with flags and an optional constant. */
-CbcValue cbc_make_field_def(
-    CbcFile* file, CbcValue name, CbcValue field_type, CbcValue flags, CbcValue constant);
+CbcValue cbc_make_field_def(CbcFile* file, CbcValue name, CbcValue field_type, CbcValue flags, CbcValue constant);
 
-/* Construct a method body with empty exception, GC, and stack maps. */
-CbcValue cbc_make_method_code(
-    CbcFile* file, CbcValue segment, CbcValue untyped_stack_slots, CbcValue nonvol_i_regs,
-    CbcValue nonvol_f_regs, CbcValue max_callee_stack_args, CbcValue native_calls,
-    CbcValue stack_allocated_types, CbcValue variable_size_types);
+/* Construct a method body with empty exceptions and code metadata. */
+CbcValue cbc_make_method_code(CbcFile* file, CbcValue segment, CbcValue untyped_stack_slots, CbcValue nonvol_i_regs,
+                              CbcValue nonvol_f_regs, CbcValue max_callee_stack_args, CbcValue native_calls,
+                              CbcValue stack_allocated_types, CbcValue variable_size_types);
 
-/* Construct a method body with explicit exception, GC, and stack maps. */
-CbcValue cbc_make_method_code_with_maps(
-    CbcFile* file, CbcValue segment, CbcValue untyped_stack_slots, CbcValue nonvol_i_regs,
-    CbcValue nonvol_f_regs, CbcValue max_callee_stack_args, CbcValue native_calls,
-    CbcValue stack_allocated_types, CbcValue variable_size_types, CbcValue exceptions, CbcValue gc_maps,
-    CbcValue stack_maps);
+/* Construct a method body with explicit exceptions and code metadata. */
+CbcValue cbc_make_method_code_with_metadata(CbcFile* file, CbcValue segment, CbcValue untyped_stack_slots,
+                                            CbcValue nonvol_i_regs, CbcValue nonvol_f_regs,
+                                            CbcValue max_callee_stack_args, CbcValue native_calls,
+                                            CbcValue stack_allocated_types, CbcValue variable_size_types,
+                                            CbcValue exceptions, CbcValue metadata);
 
 /* Method and field references. */
 
 /* Construct a method reference with optional AOT and type-variable data. */
-CbcValue cbc_make_method_ref(
-    CbcFile* file, CbcValue refType, CbcValue name, CbcValue signature, CbcValue flags,
-    CbcValue aot_data, CbcValue typevars);
+CbcValue cbc_make_method_ref(CbcFile* file, CbcValue refType, CbcValue name, CbcValue signature, CbcValue flags,
+                             CbcValue aot_data, CbcValue typevars);
 
 /* Construct a named field reference within a declaring type. */
-CbcValue cbc_make_field_ref_single(
-    CbcFile* file, CbcValue refType, CbcValue name, CbcValue fieldType, CbcValue aot_data);
+CbcValue cbc_make_field_ref_single(CbcFile* file, CbcValue refType, CbcValue name, CbcValue fieldType,
+                                   CbcValue aot_data);
 
 /* Construct a field reference using a constant index value. */
 CbcValue cbc_make_field_ref_const_index(CbcFile* file, CbcValue refType, CbcValue idx, CbcValue fieldType);
@@ -478,16 +458,12 @@ void cbc_code_bind_label(CbcCode* code, CbcLabel const* label);
 /* Exception and runtime maps. */
 
 /* Describe a protected interval and handler using owned labels. */
-CbcValue cbc_code_exception_region(
-    CbcCode* code, CbcLabel const* start, CbcLabel const* end, CbcLabel const* target);
+CbcValue cbc_code_exception_region(CbcCode* code, CbcLabel const* start, CbcLabel const* end, CbcLabel const* target);
 
-/* Describe reference roots and derived pointers at an owned label. */
-CbcValue cbc_code_gc_map(
-    CbcCode* code, CbcLabel const* position, uint16_t register_mask, CbcValue reference_slots,
-    CbcValue derived_pointers);
-
-/* Describe live stack resources at an owned label. */
-CbcValue cbc_code_stack_map(CbcCode* code, CbcLabel const* position, CbcValue resources);
+/* Describe optional position metadata; CBC_INVALID_VALUE_HANDLE omits a field. */
+CbcValue cbc_code_metadata(CbcCode* code, CbcLabel const* position, CbcValue live_refs_mask, CbcValue live_refs_slots,
+                           CbcValue live_stack_mask, CbcValue live_stack_slots, CbcValue derived_pointers,
+                           CbcValue source_line);
 
 /* Describe derived-pointer resources; slots use resource IDs 14+n. */
 CbcValue cbc_make_derived_pointer(CbcFile* file, uint32_t base, uint32_t derived);
@@ -530,49 +506,80 @@ void cbc_code_emit_i2f(CbcCode* code, CbcWidth float_width, uint32_t freg1, uint
 void cbc_code_emit_f2i(CbcCode* code, CbcWidth float_width, uint32_t ireg1, uint32_t freg2);
 void cbc_code_emit_movi(CbcCode* code, CbcWidth integer_width, uint32_t ireg1, int64_t value2);
 void cbc_code_emit_fmovi(CbcCode* code, CbcWidth float_width, uint32_t freg1, double value2);
-void cbc_code_emit_fbin(CbcCode* code, CbcFbinOp fbin_op, CbcWidth float_width, uint32_t freg2, uint32_t freg3, uint32_t freg4);
+void cbc_code_emit_fbin(CbcCode* code, CbcFbinOp fbin_op, CbcWidth float_width, uint32_t freg2, uint32_t freg3,
+                        uint32_t freg4);
 void cbc_code_emit_funary(CbcCode* code, CbcFunaryOp funary_op, CbcWidth float_width, uint32_t freg2, uint32_t freg3);
 void cbc_code_emit_fpowi(CbcCode* code, CbcWidth float_width, uint32_t freg1, uint32_t freg2, uint32_t ireg3);
-void cbc_code_emit_common(CbcCode* code, CbcCommonOp common_op, CbcWidth integer_width, uint32_t ireg2, uint32_t ireg3, uint32_t ireg4);
-void cbc_code_emit_commoni(CbcCode* code, CbcCommonOp common_op, CbcWidth integer_width, uint32_t ireg2, uint32_t ireg3, int64_t value4);
-void cbc_code_emit_checked(CbcCode* code, CbcCheckedOp checked_op, CbcWidth arithmetic_width, uint32_t ireg2, uint32_t ireg3, uint32_t ireg4);
-void cbc_code_emit_checkedi(CbcCode* code, CbcCheckedOp checked_op, CbcWidth arithmetic_width, uint32_t ireg2, uint32_t ireg3, int64_t value4);
-void cbc_code_emit_saturating(CbcCode* code, CbcSaturatingOp saturating_op, CbcWidth arithmetic_width, uint32_t ireg2, uint32_t ireg3, uint32_t ireg4);
-void cbc_code_emit_saturatingi(CbcCode* code, CbcSaturatingOp saturating_op, CbcWidth arithmetic_width, uint32_t ireg2, uint32_t ireg3, int64_t value4);
-void cbc_code_emit_cast_ireg_ireg(CbcCode* code, CbcCastType cast_from, CbcCastType cast_to, uint32_t ireg2, uint32_t ireg3);
-void cbc_code_emit_cast_freg_ireg(CbcCode* code, CbcCastType cast_from, CbcCastType cast_to, uint32_t freg2, uint32_t ireg3);
-void cbc_code_emit_cast_ireg_freg(CbcCode* code, CbcCastType cast_from, CbcCastType cast_to, uint32_t ireg2, uint32_t freg3);
-void cbc_code_emit_cast_freg_freg(CbcCode* code, CbcCastType cast_from, CbcCastType cast_to, uint32_t freg2, uint32_t freg3);
-void cbc_code_emit_checked_cast_ireg_ireg(CbcCode* code, CbcCastType cast_from, CbcCastType cast_to, uint32_t ireg2, uint32_t ireg3);
-void cbc_code_emit_checked_cast_ireg_freg(CbcCode* code, CbcCastType cast_from, CbcCastType cast_to, uint32_t ireg2, uint32_t freg3);
-void cbc_code_emit_bcc32_ireg(CbcCode* code, CbcBranchOp branch_op, uint32_t ireg1, uint32_t ireg2, CbcLabel const* target3);
-void cbc_code_emit_bcc32_freg(CbcCode* code, CbcBranchOp branch_op, uint32_t freg1, uint32_t freg2, CbcLabel const* target3);
+void cbc_code_emit_common(CbcCode* code, CbcCommonOp common_op, CbcWidth integer_width, uint32_t ireg2, uint32_t ireg3,
+                          uint32_t ireg4);
+void cbc_code_emit_commoni(CbcCode* code, CbcCommonOp common_op, CbcWidth integer_width, uint32_t ireg2, uint32_t ireg3,
+                           int64_t value4);
+void cbc_code_emit_checked(CbcCode* code, CbcCheckedOp checked_op, CbcWidth arithmetic_width, uint32_t ireg2,
+                           uint32_t ireg3, uint32_t ireg4);
+void cbc_code_emit_checkedi(CbcCode* code, CbcCheckedOp checked_op, CbcWidth arithmetic_width, uint32_t ireg2,
+                            uint32_t ireg3, int64_t value4);
+void cbc_code_emit_saturating(CbcCode* code, CbcSaturatingOp saturating_op, CbcWidth arithmetic_width, uint32_t ireg2,
+                              uint32_t ireg3, uint32_t ireg4);
+void cbc_code_emit_saturatingi(CbcCode* code, CbcSaturatingOp saturating_op, CbcWidth arithmetic_width, uint32_t ireg2,
+                               uint32_t ireg3, int64_t value4);
+void cbc_code_emit_cast_ireg_ireg(CbcCode* code, CbcCastType cast_from, CbcCastType cast_to, uint32_t ireg2,
+                                  uint32_t ireg3);
+void cbc_code_emit_cast_freg_ireg(CbcCode* code, CbcCastType cast_from, CbcCastType cast_to, uint32_t freg2,
+                                  uint32_t ireg3);
+void cbc_code_emit_cast_ireg_freg(CbcCode* code, CbcCastType cast_from, CbcCastType cast_to, uint32_t ireg2,
+                                  uint32_t freg3);
+void cbc_code_emit_cast_freg_freg(CbcCode* code, CbcCastType cast_from, CbcCastType cast_to, uint32_t freg2,
+                                  uint32_t freg3);
+void cbc_code_emit_checked_cast_ireg_ireg(CbcCode* code, CbcCastType cast_from, CbcCastType cast_to, uint32_t ireg2,
+                                          uint32_t ireg3);
+void cbc_code_emit_checked_cast_ireg_freg(CbcCode* code, CbcCastType cast_from, CbcCastType cast_to, uint32_t ireg2,
+                                          uint32_t freg3);
+void cbc_code_emit_bcc32_ireg(CbcCode* code, CbcBranchOp branch_op, uint32_t ireg1, uint32_t ireg2,
+                              CbcLabel const* target3);
+void cbc_code_emit_bcc32_freg(CbcCode* code, CbcBranchOp branch_op, uint32_t freg1, uint32_t freg2,
+                              CbcLabel const* target3);
 void cbc_code_emit_scc32_ireg(CbcCode* code, CbcBranchOp branch_op, uint32_t ireg1, uint32_t ireg2, uint32_t ireg3);
 void cbc_code_emit_scc32_freg(CbcCode* code, CbcBranchOp branch_op, uint32_t ireg1, uint32_t freg2, uint32_t freg3);
-void cbc_code_emit_bcc32i(CbcCode* code, CbcBranchOp branch_op, uint32_t ireg1, int64_t value2, CbcLabel const* target3);
+void cbc_code_emit_bcc32i(CbcCode* code, CbcBranchOp branch_op, uint32_t ireg1, int64_t value2,
+                          CbcLabel const* target3);
 void cbc_code_emit_scc32i(CbcCode* code, CbcBranchOp branch_op, uint32_t ireg1, uint32_t ireg2, int64_t value3);
-void cbc_code_emit_bcc64_ireg(CbcCode* code, CbcBranchOp branch_op, uint32_t ireg1, uint32_t ireg2, CbcLabel const* target3);
-void cbc_code_emit_bcc64_freg(CbcCode* code, CbcBranchOp branch_op, uint32_t freg1, uint32_t freg2, CbcLabel const* target3);
+void cbc_code_emit_bcc64_ireg(CbcCode* code, CbcBranchOp branch_op, uint32_t ireg1, uint32_t ireg2,
+                              CbcLabel const* target3);
+void cbc_code_emit_bcc64_freg(CbcCode* code, CbcBranchOp branch_op, uint32_t freg1, uint32_t freg2,
+                              CbcLabel const* target3);
 void cbc_code_emit_scc64_ireg(CbcCode* code, CbcBranchOp branch_op, uint32_t ireg1, uint32_t ireg2, uint32_t ireg3);
 void cbc_code_emit_scc64_freg(CbcCode* code, CbcBranchOp branch_op, uint32_t ireg1, uint32_t freg2, uint32_t freg3);
-void cbc_code_emit_bcc64i(CbcCode* code, CbcBranchOp branch_op, uint32_t ireg1, int64_t value2, CbcLabel const* target3);
+void cbc_code_emit_bcc64i(CbcCode* code, CbcBranchOp branch_op, uint32_t ireg1, int64_t value2,
+                          CbcLabel const* target3);
 void cbc_code_emit_scc64i(CbcCode* code, CbcBranchOp branch_op, uint32_t ireg1, uint32_t ireg2, int64_t value3);
 void cbc_code_emit_bcc16(CbcCode* code, CbcBranchOp branch_op, uint32_t freg1, uint32_t freg2, CbcLabel const* target3);
 void cbc_code_emit_scc16(CbcCode* code, CbcBranchOp branch_op, uint32_t ireg1, uint32_t freg2, uint32_t freg3);
-void cbc_code_emit_load_array_ireg(CbcCode* code, CbcLoadAccessKind load_access_kind, uint32_t ireg1, uint32_t ireg2, uint32_t ireg3);
-void cbc_code_emit_load_array_freg(CbcCode* code, CbcLoadAccessKind load_access_kind, uint32_t freg1, uint32_t ireg2, uint32_t ireg3);
-void cbc_code_emit_load_raw_memory_ireg(CbcCode* code, CbcLoadAccessKind load_access_kind, uint32_t ireg1, uint32_t ireg2, int64_t value3);
-void cbc_code_emit_load_raw_memory_freg(CbcCode* code, CbcLoadAccessKind load_access_kind, uint32_t freg1, uint32_t ireg2, int64_t value3);
-void cbc_code_emit_load_tail_param_ireg(CbcCode* code, CbcLoadAccessKind load_access_kind, uint32_t ireg1, uint32_t ireg2, int64_t value3);
-void cbc_code_emit_load_tail_param_freg(CbcCode* code, CbcLoadAccessKind load_access_kind, uint32_t freg1, uint32_t ireg2, int64_t value3);
+void cbc_code_emit_load_array_ireg(CbcCode* code, CbcLoadAccessKind load_access_kind, uint32_t ireg1, uint32_t ireg2,
+                                   uint32_t ireg3);
+void cbc_code_emit_load_array_freg(CbcCode* code, CbcLoadAccessKind load_access_kind, uint32_t freg1, uint32_t ireg2,
+                                   uint32_t ireg3);
+void cbc_code_emit_load_raw_memory_ireg(CbcCode* code, CbcLoadAccessKind load_access_kind, uint32_t ireg1,
+                                        uint32_t ireg2, int64_t value3);
+void cbc_code_emit_load_raw_memory_freg(CbcCode* code, CbcLoadAccessKind load_access_kind, uint32_t freg1,
+                                        uint32_t ireg2, int64_t value3);
+void cbc_code_emit_load_tail_param_ireg(CbcCode* code, CbcLoadAccessKind load_access_kind, uint32_t ireg1,
+                                        uint32_t ireg2, int64_t value3);
+void cbc_code_emit_load_tail_param_freg(CbcCode* code, CbcLoadAccessKind load_access_kind, uint32_t freg1,
+                                        uint32_t ireg2, int64_t value3);
 void cbc_code_emit_load_untyped_ireg(CbcCode* code, CbcLoadAccessKind load_access_kind, uint32_t ireg1, uint32_t slot2);
 void cbc_code_emit_load_untyped_freg(CbcCode* code, CbcLoadAccessKind load_access_kind, uint32_t freg1, uint32_t slot2);
-void cbc_code_emit_store_array_ireg(CbcCode* code, CbcStoreAccessKind store_access_kind, uint32_t ireg1, uint32_t ireg2, uint32_t ireg3);
-void cbc_code_emit_store_array_freg(CbcCode* code, CbcStoreAccessKind store_access_kind, uint32_t freg1, uint32_t ireg2, uint32_t ireg3);
-void cbc_code_emit_store_raw_memory_ireg(CbcCode* code, CbcStoreAccessKind store_access_kind, uint32_t ireg1, uint32_t ireg2, int64_t value3);
-void cbc_code_emit_store_raw_memory_freg(CbcCode* code, CbcStoreAccessKind store_access_kind, uint32_t freg1, uint32_t ireg2, int64_t value3);
-void cbc_code_emit_store_untyped_ireg(CbcCode* code, CbcStoreAccessKind store_access_kind, uint32_t ireg1, uint32_t slot2);
-void cbc_code_emit_store_untyped_freg(CbcCode* code, CbcStoreAccessKind store_access_kind, uint32_t freg1, uint32_t slot2);
+void cbc_code_emit_store_array_ireg(CbcCode* code, CbcStoreAccessKind store_access_kind, uint32_t ireg1, uint32_t ireg2,
+                                    uint32_t ireg3);
+void cbc_code_emit_store_array_freg(CbcCode* code, CbcStoreAccessKind store_access_kind, uint32_t freg1, uint32_t ireg2,
+                                    uint32_t ireg3);
+void cbc_code_emit_store_raw_memory_ireg(CbcCode* code, CbcStoreAccessKind store_access_kind, uint32_t ireg1,
+                                         uint32_t ireg2, int64_t value3);
+void cbc_code_emit_store_raw_memory_freg(CbcCode* code, CbcStoreAccessKind store_access_kind, uint32_t freg1,
+                                         uint32_t ireg2, int64_t value3);
+void cbc_code_emit_store_untyped_ireg(CbcCode* code, CbcStoreAccessKind store_access_kind, uint32_t ireg1,
+                                      uint32_t slot2);
+void cbc_code_emit_store_untyped_freg(CbcCode* code, CbcStoreAccessKind store_access_kind, uint32_t freg1,
+                                      uint32_t slot2);
 void cbc_code_emit_return_ireg(CbcCode* code, CbcReturnOp return_op, uint32_t ireg1);
 void cbc_code_emit_return_freg(CbcCode* code, CbcReturnOp return_op, uint32_t freg1);
 void cbc_code_emit_nop(CbcCode* code);
@@ -606,15 +613,17 @@ void cbc_code_emit_unbox_typed(CbcCode* code, uint32_t slot0, uint32_t ireg1);
 void cbc_code_emit_offset(CbcCode* code, uint32_t ireg0, CbcValue field1, uint32_t ireg2);
 void cbc_code_emit_add_offset(CbcCode* code, uint32_t ireg0, CbcValue field1, uint32_t ireg2);
 void cbc_code_emit_tag_generic(CbcCode* code, uint32_t ireg0, uint32_t ireg1, uint32_t ireg2, CbcValue signature3);
-void cbc_code_emit_payload_generic(CbcCode* code, uint32_t ireg0, uint32_t ireg1, CbcValue type_infos2, CbcValue signature3);
+void cbc_code_emit_payload_generic(CbcCode* code, uint32_t ireg0, uint32_t ireg1, CbcValue type_infos2,
+                                   CbcValue signature3);
 void cbc_code_emit_new_none_generic(CbcCode* code, uint32_t ireg0, uint32_t ireg1, uint32_t ireg2, CbcValue signature3);
-void cbc_code_emit_new_some_generic(CbcCode* code, uint32_t ireg0, uint32_t ireg1, CbcValue type_infos2, CbcValue signature3);
+void cbc_code_emit_new_some_generic(CbcCode* code, uint32_t ireg0, uint32_t ireg1, CbcValue type_infos2,
+                                    CbcValue signature3);
 void cbc_code_emit_assign_generic(CbcCode* code, uint32_t ireg0, uint32_t ireg1, uint32_t ireg2);
 void cbc_code_emit_instance_of_generic(CbcCode* code, uint32_t ireg0, uint32_t ireg1, uint32_t ireg2);
 void cbc_code_emit_call_direct(CbcCode* code, CbcValue method0, CbcValue arguments1);
 void cbc_code_emit_call_virt(CbcCode* code, CbcValue method0, CbcValue arguments1);
 void cbc_code_emit_call_interf(CbcCode* code, CbcValue method0, CbcValue arguments1);
-void cbc_code_emit_call_interf_generic(CbcCode* code, CbcValue outer_ti0, CbcValue method1, CbcValue arguments2);
+void cbc_code_emit_call_interf_generic(CbcCode* code, CbcValue method0, CbcValue arguments1);
 void cbc_code_emit_call_closure(CbcCode* code, CbcValue signature0, CbcValue arguments1);
 void cbc_code_emit_call_closure_generic(CbcCode* code, CbcValue signature0, CbcValue arguments1);
 void cbc_code_emit_prepare_record(CbcCode* code, uint32_t slot0);

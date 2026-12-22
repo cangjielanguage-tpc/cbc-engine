@@ -208,12 +208,11 @@ enum {
     CBC_LOAD_ACCESS_KIND,
     CBC_STORE_ACCESS_KIND,
     CBC_RETURN_OP,
-    CBC_OPERAND_OUTER_TI,
 
     CBC_OPERAND_COUNT
 };
 
-static_assert(CBC_INSTR_COUNT < 256,   "too many instructions");
+static_assert(CBC_INSTR_COUNT < 256, "too many instructions");
 static_assert(CBC_OPERAND_COUNT < 256, "too many operand kinds");
 typedef uint8_t CbcInstruction;
 typedef uint8_t CbcOperandKind;
