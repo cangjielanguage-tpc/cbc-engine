@@ -17,6 +17,11 @@ include(GoogleTest)
 
 file(GLOB_RECURSE TEST_SOURCES CONFIGURE_DEPENDS "*.cpp")
 list(FILTER TEST_SOURCES EXCLUDE REGEX "/klee/") # intentionally ignore klee folder
+if(NOT CBC_ENGINE_ENABLE_INLINER)
+  list(FILTER TEST_SOURCES EXCLUDE REGEX "/inline_test[.]cpp$")
+else()
+  list(APPEND TEST_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/../src/runtimesupport/impl/reg_table.cpp")
+endif()
 
 set(TEST_RESOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/resources")
 set(TEST_AUTOGEN_DIR "${CMAKE_CURRENT_SOURCE_DIR}/auto-generated")

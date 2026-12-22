@@ -15,7 +15,7 @@ FiberDestroy
 └─ DestroyFiberProfile
 ```
 
-`RecordCall` записывает хэндл caller и адрес инструкции вызова. `TryPublish` передаёт заполненный буфер фоновому потоку, если удаётся взять mutex. После завершения fiber фоновый поток также считывает остаток буфера. [Инициализация fiber](../../runtimesupport/impl/entrypoint.cpp#L204) · [Запись вызова](../../interpreter/interpretation_loop.cpp#L1401) · [Буфер](../../profiler/fiber_profile.h#L26) · [Публикация буфера](../../profiler/fiber_profile.cpp#L5)
+`RecordCall` записывает хэндл caller и адрес инструкции вызова. `TryPublish` передаёт заполненный буфер фоновому потоку, если удаётся взять mutex. После завершения fiber фоновый поток также считывает остаток буфера.
 
 ## Фоновый поток профилировщика
 
@@ -28,41 +28,42 @@ FiberProfileManager::Run
    │  └─ ProcessBuffer                         остаток после завершения fiber
    └─ ProcessCollectedCalls
       ├─ ResolveCall                           для каждого места вызова
-      │  └─ InstructionOffsetsIndex::FindContainingCbcOffset
+      │  └─ FunctionHandleManager::FindInlineCallOffset
+      │     └─ InlineContext::FindContainingCbcOffset
       ├─ ParseProfiledCall                      данные для лога
       ├─ LogProfilerPass
       ├─ BuildInlinePlans                      только горячие места
       │  └─ CheckInlineEligibility
+      │     ├─ WouldInlineRecursively
       │     ├─ DecodeRuntimeBytecode
-      │     ├─ IsSupportedBody
-      │     │  └─ IsSupportedInstruction
-      │     └─ HasSupportedInlineGC
+      │     └─ IsSupportedBody
       └─ ApplyInlinePlans
          └─ FunctionHandleManager::RebuildAndPublish
 ```
 
-`ResolveCall` проверяет, что записанный адрес принадлежит текущей версии caller, и находит callee по литералу `DIRECT_CALL_2I`. Интерпретатор читает тот же литерал перед записью вызова. `BuildInlinePlans` группирует разрешённые места по версии caller и сортирует их по runtime-смещению. [Запись вызова](../../interpreter/interpretation_loop.cpp#L1400) · [Разбор вызова](../../profiler/profiler.cpp#L135) · [Построение плана](../../profiler/profiler.cpp#L169) · [Фильтр callee](../inline_eligibility.cpp#L10)
+`ResolveCall` проверяет, что записанный адрес принадлежит текущей версии caller, и находит callee по хэндлу из операнда `DIRECT_CALL_2I`. `InlineContext` восстанавливает CBC-смещение по карте фрейма, которому принадлежит вызов: физического caller или уже существующей вставки. `BuildInlinePlans` группирует разрешённые места по версии caller и сортирует их по runtime-смещению.
 
 ## Перестроение runtime-байткода
 
 ```text
 FunctionHandleManager::RebuildAndPublish
-├─ Cbc::Rebuild
+├─ RuntimeInliner::Rebuild
 │  ├─ PrepareInlining
 │  │  ├─ PlanInlineFrames
 │  │  │  ├─ ExpandFrame
-│  │  │  └─ PlaceInlineFrame                     смещения слотов и сохранений для каждого места
+│  │  │  ├─ PlaceInlineFrame                     смещения слотов и сохранений для каждого места
+│  │  │  └─ PlanArguments                        размещение стековых аргументов
 │  │  ├─ DecodeRuntimeBytecode                   caller
 │  │  ├─ PrepareSites
-│  │  │  ├─ AppendLiteralTable                   таблица caller и уникальные таблицы callee
 │  │  │  └─ PrepareSite
-│  │  │     ├─ InstructionOffsetsIndex::FindContainingCbcOffset
+│  │  │     ├─ InlineContext::FindContainingCbcOffset
+│  │  │     ├─ WouldInlineRecursively
 │  │  │     ├─ DecodeRuntimeBytecode             callee
-│  │  │     ├─ IsSupportedBody и HasSupportedInlineGC
-│  │  │     ├─ RelocateInlineBody                тело callee без RET
+│  │  │     ├─ RelocateInlineBody                перенос тела callee
+│  │  │     │  ├─ IsSupportedBody
 │  │  │     │  ├─ EmitRelocatedInstruction
 │  │  │     │  ├─ PrepareBranchPatches
-│  │  │     │  └─ ApplyBranchPatches
+│  │     │  └─ ApplyBranchPatches
 │  │  │     └─ MakeInlineFrameCode               сохранение, восстановление и обнуление
 │  │  ├─ EmitBytecode                            байты, карта правок и новые позиции вставок
 │  │  │  ├─ EmitRelocatedInstruction
@@ -72,14 +73,18 @@ FunctionHandleManager::RebuildAndPublish
 │  │  └─ RelocateMetadata
 │  │     ├─ AppendInlineStatePoints             GC-карты и карты стековых указателей
 │  │     │  └─ RelocateRewrittenPosition         позиции внутри тела callee
-│  │     ├─ RelocateMetadataPosition
-│  │     │  └─ RelocateRewrittenPosition         позиции caller
-│  │     ├─ InstructionOffsetsIndex::RelocateRewrittenOffsets
+│  │     ├─ RelocateMetadataPosition             в том числе позиции StackCallSite
 │  │     │  └─ RelocateRewrittenPosition
-│  │     └─ RelocateInlineFrames
-│  └─ CloneLiterals                              объединённая таблица с пересчитанными дельтами
+│  │     ├─ BuildInlineContext                  дерево логических фреймов
+│  │     │  └─ RelocateRegions                   таблицы исключений вставок
+│  │     ├─ RelocateRegions                      таблица исключений физического caller
+│  │     └─ InstructionOffsetsIndex::RelocateRewrittenOffsets
+│  │        └─ RelocateRewrittenPosition
 └─ Публикация ExecBytecodeInfo
    ├─ Повторная проверка версии caller под mutex
    ├─ Добавление в bytecodeVersions
+   ├─ RuntimeInliner::PublishContext
    └─ fuh->bytecode.store(published)
 ```
+
+При переносе тела callee финальный `RET` удаляется, ранние `RET` заменяются переходами к выходу из вставки, а финальный `THROW` сохраняется. Таблицы исключений физического caller и каждой вставки переводятся в координаты нового RT-байткода, но не сливаются.
