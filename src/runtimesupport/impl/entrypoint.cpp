@@ -20,6 +20,7 @@
 #include "cbc_engine.h"
 #include "cbc_loader.h"
 #include "cjnative.h"
+#include "engine/cfunc_wrappers.h"
 #include "engine/decode/reader.h"
 #include "engine/engine.h"
 #include "engine/image/io/filesystem.h"
@@ -519,6 +520,11 @@ CBC_EXPORT CbcStatus engine_set_symbol_resolver(CbcDlsym dlsym)
 }
 
 CBC_EXPORT CbcStatus engine_load() { return LoadEngine(); }
+
+CBC_EXPORT CbcStatus engine_register_cfunc_wrappers(CbcCFuncWrapper const* wrappers, size_t count)
+{
+    return Engine::RegisterCFuncWrappers(wrappers, count);
+}
 
 CBC_EXPORT void engine_invoke_function(FunctionHandle* handle, void* result, ...)
 {
