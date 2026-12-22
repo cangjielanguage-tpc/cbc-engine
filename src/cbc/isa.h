@@ -4,7 +4,7 @@
 #include <string_view>
 
 #include "cbc/decoder.h"
-#include "isa_opcodes.h"
+#include "opcode_values.h"
 #include "utils/assertion.h"
 #include "utils/float16.h"
 #include "utils/ostream.h"
@@ -37,7 +37,7 @@ inline bool IsFloat(CbcTypeKind kind)
 
 class Opcode {
 public:
-#define DECLARE_OPCODE(opc, func) opc,
+#define DECLARE_OPCODE(opc, func) opc = CBC_OPCODE_##opc,
 #define OPCODE_STR(opc, func)                                                                                          \
     case opc: return #opc;
 
@@ -45,11 +45,18 @@ public:
         ISA_OPCODES(DECLARE_OPCODE)
     };
 
-    constexpr Opcode(const Value raw) : _value(raw) {}
+    constexpr Opcode(const Value raw) : _value(raw)
+    {}
 
-    constexpr operator Value() const { return _value; }
+    constexpr operator Value() const
+    {
+        return _value;
+    }
 
-    constexpr uint32_t Raw() const { return _value; }
+    constexpr uint32_t Raw() const
+    {
+        return _value;
+    }
 
     constexpr const char* CStr()
     {
@@ -59,7 +66,10 @@ public:
         return "<invalid>";
     }
 
-    constexpr std::string_view ToStr() { return std::string_view(CStr()); }
+    constexpr std::string_view ToStr()
+    {
+        return std::string_view(CStr());
+    }
 
 #undef OPCODE_STR
 #undef DECLARE_OPCODE
@@ -69,7 +79,7 @@ private:
 
 class RegSymGroup {
 public:
-#define DECLARE_OPCODE(opc) opc,
+#define DECLARE_OPCODE(opc) opc = CBC_REG_SYM_OPCODE_##opc,
 #define OPCODE_STR(opc)                                                                                                \
     case opc: return #opc;
 
@@ -77,11 +87,18 @@ public:
         ISA_REG_SYM_GROUP_OPCODES(DECLARE_OPCODE)
     };
 
-    constexpr RegSymGroup(const Value raw) : _value(raw) {}
+    constexpr RegSymGroup(const Value raw) : _value(raw)
+    {}
 
-    constexpr operator Value() const { return _value; }
+    constexpr operator Value() const
+    {
+        return _value;
+    }
 
-    constexpr uint32_t Raw() const { return _value; }
+    constexpr uint32_t Raw() const
+    {
+        return _value;
+    }
 
     constexpr static RegSymGroup From(uint8_t value)
     {
@@ -97,7 +114,10 @@ public:
         return "<invalid>";
     }
 
-    constexpr std::string_view ToStr() { return std::string_view(CStr()); }
+    constexpr std::string_view ToStr()
+    {
+        return std::string_view(CStr());
+    }
 
 #undef OPCODE_STR
 #undef DECLARE_OPCODE
@@ -107,7 +127,7 @@ private:
 
 class RegGroup {
 public:
-#define DECLARE_OPCODE(opc) opc,
+#define DECLARE_OPCODE(opc) opc = CBC_REG_OPCODE_##opc,
 #define OPCODE_STR(opc)                                                                                                \
     case opc: return #opc;
 
@@ -115,11 +135,18 @@ public:
         ISA_REG_GROUP_OPCODES(DECLARE_OPCODE)
     };
 
-    constexpr RegGroup(const Value raw) : _value(raw) {}
+    constexpr RegGroup(const Value raw) : _value(raw)
+    {}
 
-    constexpr operator Value() const { return _value; }
+    constexpr operator Value() const
+    {
+        return _value;
+    }
 
-    constexpr uint32_t Raw() const { return _value; }
+    constexpr uint32_t Raw() const
+    {
+        return _value;
+    }
 
     constexpr static RegGroup From(uint8_t value)
     {
@@ -135,7 +162,10 @@ public:
         return "<invalid>";
     }
 
-    constexpr std::string_view ToStr() { return std::string_view(CStr()); }
+    constexpr std::string_view ToStr()
+    {
+        return std::string_view(CStr());
+    }
 
 #undef OPCODE_STR
 #undef DECLARE_OPCODE
@@ -182,11 +212,18 @@ public:
 
     static constexpr int COUNT_ISA_ONLY = 14;
 
-    constexpr IReg(const Value raw) : _value(raw) {}
+    constexpr IReg(const Value raw) : _value(raw)
+    {}
 
-    constexpr operator Value() const { return _value; }
+    constexpr operator Value() const
+    {
+        return _value;
+    }
 
-    constexpr uint32_t Raw() const { return _value; }
+    constexpr uint32_t Raw() const
+    {
+        return _value;
+    }
 
 #define IREG_TO_STR(opc)                                                                                               \
     case opc: return #opc;
@@ -199,7 +236,10 @@ public:
         return "<invalid>";
     }
 
-    constexpr std::string_view ToStr() const { return std::string_view(CStr()); }
+    constexpr std::string_view ToStr() const
+    {
+        return std::string_view(CStr());
+    }
 
     inline static IReg From(const uint32_t raw)
     {
@@ -242,11 +282,18 @@ public:
 
     static constexpr int COUNT = 16;
 
-    constexpr FReg(const Value raw) : _value(raw) {}
+    constexpr FReg(const Value raw) : _value(raw)
+    {}
 
-    constexpr operator Value() const { return _value; }
+    constexpr operator Value() const
+    {
+        return _value;
+    }
 
-    constexpr uint32_t Raw() const { return _value; }
+    constexpr uint32_t Raw() const
+    {
+        return _value;
+    }
 
 #define FREG_TO_STR(opc)                                                                                               \
     case opc: return #opc;
@@ -259,7 +306,10 @@ public:
         return "<invalid>";
     }
 
-    constexpr std::string_view ToStr() const { return std::string_view(CStr()); }
+    constexpr std::string_view ToStr() const
+    {
+        return std::string_view(CStr());
+    }
 
     inline static FReg From(const uint32_t raw)
     {
@@ -283,9 +333,13 @@ public:
         UNSIGNED = 0b1,
     };
 
-    constexpr Sign(const Value raw) : _value(raw) {}
+    constexpr Sign(const Value raw) : _value(raw)
+    {}
 
-    constexpr operator Value() const { return _value; }
+    constexpr operator Value() const
+    {
+        return _value;
+    }
 
 private:
     Value _value;
@@ -326,9 +380,13 @@ public:
         ADD, SUB, MUL, AND, OR, XOR, SDIV, SREM, UDIV, UREM, LSR, ASR, LSL, POW,
     };
 
-    constexpr Common(const Value raw) : _value(raw) {}
+    constexpr Common(const Value raw) : _value(raw)
+    {}
 
-    constexpr operator Value() const { return _value; }
+    constexpr operator Value() const
+    {
+        return _value;
+    }
 
     constexpr static Common From(uint8_t value)
     {
@@ -347,7 +405,10 @@ public:
 #undef CommonStr
     }
 
-    constexpr std::string_view ToStr() const { return std::string_view(CStr()); }
+    constexpr std::string_view ToStr() const
+    {
+        return std::string_view(CStr());
+    }
 
 private:
     Value _value;
@@ -379,9 +440,13 @@ public:
 
     static constexpr Value values[] = { CADD, CSUB, CMUL, CDIV, CUADD, CUSUB, CUMUL, CPOW, CLSL, CLSR, CASR, CNEG };
 
-    constexpr Checked(const Value raw) : _value(raw) {}
+    constexpr Checked(const Value raw) : _value(raw)
+    {}
 
-    constexpr operator Value() const { return _value; }
+    constexpr operator Value() const
+    {
+        return _value;
+    }
 
     constexpr static Checked From(uint8_t value)
     {
@@ -389,7 +454,10 @@ public:
         return Value(value);
     }
 
-    constexpr operator uint8_t() const { return static_cast<uint8_t>(_value); }
+    constexpr operator uint8_t() const
+    {
+        return static_cast<uint8_t>(_value);
+    }
 
     constexpr const char* CStr()
     {
@@ -402,7 +470,10 @@ public:
 #undef CheckedStr
     }
 
-    constexpr std::string_view ToStr() { return std::string_view(CStr()); }
+    constexpr std::string_view ToStr()
+    {
+        return std::string_view(CStr());
+    }
 
 private:
     Value _value;
@@ -438,9 +509,13 @@ public:
     static constexpr Value values[] = { SADD,  SSUB,  SMUL,  SDIV,  SMOD,  SPOW,  SLSL, SASR,
                                         SUADD, SUSUB, SUMUL, SUDIV, SUMOD, SULSL, SULSR };
 
-    constexpr Saturating(const Value raw) : _value(raw) {}
+    constexpr Saturating(const Value raw) : _value(raw)
+    {}
 
-    constexpr operator Value() const { return _value; }
+    constexpr operator Value() const
+    {
+        return _value;
+    }
 
     constexpr static Saturating From(uint8_t value)
     {
@@ -448,7 +523,10 @@ public:
         return Value(value);
     }
 
-    constexpr operator uint8_t() const { return static_cast<uint8_t>(_value); }
+    constexpr operator uint8_t() const
+    {
+        return static_cast<uint8_t>(_value);
+    }
 
     constexpr const char* CStr() const
     {
@@ -461,7 +539,10 @@ public:
 #undef SaturatingStr
     }
 
-    constexpr std::string_view ToStr() const { return std::string_view(CStr()); }
+    constexpr std::string_view ToStr() const
+    {
+        return std::string_view(CStr());
+    }
 
 private:
     Value _value;
@@ -470,15 +551,15 @@ private:
 class FloatMathOp {
 public:
 #define FloatMathOpValue(X)                                                                                            \
-    X(SIN,   0b000, "sin")                                                                                             \
-    X(COS,   0b001, "cos")                                                                                             \
-    X(LOG,   0b010, "log")                                                                                             \
-    X(CEIL,  0b011, "ceil")                                                                                            \
+    X(SIN, 0b000, "sin")                                                                                               \
+    X(COS, 0b001, "cos")                                                                                               \
+    X(LOG, 0b010, "log")                                                                                               \
+    X(CEIL, 0b011, "ceil")                                                                                             \
     X(FLOOR, 0b100, "floor")                                                                                           \
     X(LOG10, 0b101, "log10")                                                                                           \
-    X(LOG2,  0b110, "log2")                                                                                            \
-    X(EXP,   0b111, "exp")                                                                                             \
-    X(EXP2,  0b1000, "exp2")                                                                                           \
+    X(LOG2, 0b110, "log2")                                                                                             \
+    X(EXP, 0b111, "exp")                                                                                               \
+    X(EXP2, 0b1000, "exp2")                                                                                            \
     X(TRUNC, 0b1001, "trunc")
 
 #define FloatMathOpEnum(opc, value, str) opc = value,
@@ -491,9 +572,13 @@ public:
 
     static constexpr Value values[] = { SIN, COS, LOG, CEIL, FLOOR, LOG10, LOG2, EXP, EXP2, TRUNC };
 
-    constexpr FloatMathOp(const Value raw) : _value(raw) {}
+    constexpr FloatMathOp(const Value raw) : _value(raw)
+    {}
 
-    constexpr operator Value() const { return _value; }
+    constexpr operator Value() const
+    {
+        return _value;
+    }
 
     constexpr static FloatMathOp From(uint8_t value)
     {
@@ -512,7 +597,10 @@ public:
 #undef FloatMathOpStr
     }
 
-    constexpr std::string_view ToStr() const { return std::string_view(CStr()); }
+    constexpr std::string_view ToStr() const
+    {
+        return std::string_view(CStr());
+    }
 
 private:
     Value _value;
@@ -558,7 +646,10 @@ struct CastType {
 #undef CastTypeStr
     }
 
-    static constexpr bool IsFloatingPoint(Code code) { return code >= F16 && code <= F64; }
+    static constexpr bool IsFloatingPoint(Code code)
+    {
+        return code >= F16 && code <= F64;
+    }
 
     // `IsFloatingPoint` relies on F16..F64 being one contiguous block of codes.
     static_assert(F32 == F16 + 1 && F64 == F32 + 1, "float cast codes must stay contiguous");
@@ -589,9 +680,13 @@ public:
 
     static constexpr Value values[] = { FADD, FSUB, FMUL, FDIV, FMOV, FNEG, FABS, FSQRT, I2F, F2I, FPOW };
 
-    constexpr FloatOperations(const Value raw) : _value(raw) {}
+    constexpr FloatOperations(const Value raw) : _value(raw)
+    {}
 
-    constexpr operator Value() const { return _value; }
+    constexpr operator Value() const
+    {
+        return _value;
+    }
 
     constexpr static FloatOperations From(uint8_t value)
     {
@@ -610,7 +705,10 @@ public:
 #undef FloatOperationsStr
     }
 
-    constexpr std::string_view ToStr() const { return std::string_view(CStr()); }
+    constexpr std::string_view ToStr() const
+    {
+        return std::string_view(CStr());
+    }
 
 private:
     Value _value;
@@ -627,13 +725,23 @@ public:
         LAST = W64
     };
 
-    constexpr Width(const Value raw) : _value(raw) {}
+    constexpr Width(const Value raw) : _value(raw)
+    {}
 
-    constexpr operator Value() const { return _value; }
+    constexpr operator Value() const
+    {
+        return _value;
+    }
 
-    constexpr uint32_t NBytes() const { return 1 << _value; }
+    constexpr uint32_t NBytes() const
+    {
+        return 1 << _value;
+    }
 
-    constexpr uint32_t NBits() const { return NBytes() * 8; }
+    constexpr uint32_t NBits() const
+    {
+        return NBytes() * 8;
+    }
 
     constexpr static Width From(uint8_t value)
     {
@@ -684,21 +792,41 @@ public:
 
 #undef CCEnum
 
-    constexpr CC(const uint32_t raw) : _value((Value)raw) {}
+    constexpr CC(const uint32_t raw) : _value((Value)raw)
+    {}
 
-    constexpr CC(const Value raw) : _value(raw) {}
+    constexpr CC(const Value raw) : _value(raw)
+    {}
 
-    constexpr operator Value() const { return _value; }
+    constexpr operator Value() const
+    {
+        return _value;
+    }
 
-    constexpr static CC From(uint8_t value) { return Value(value); }
+    constexpr static CC From(uint8_t value)
+    {
+        return Value(value);
+    }
 
-    constexpr bool IsRef() const { return _value == REQ || _value == RNE; }
+    constexpr bool IsRef() const
+    {
+        return _value == REQ || _value == RNE;
+    }
 
-    constexpr bool IsFloatingPoint() const { return _value >= FEQ && _value <= FNGE; }
+    constexpr bool IsFloatingPoint() const
+    {
+        return _value >= FEQ && _value <= FNGE;
+    }
 
-    constexpr bool IsSigned() const { return _value < ULT || _value > RNE; }
+    constexpr bool IsSigned() const
+    {
+        return _value < ULT || _value > RNE;
+    }
 
-    constexpr CC Negated(const uint32_t negated) const { return _value ^ negated; }
+    constexpr CC Negated(const uint32_t negated) const
+    {
+        return _value ^ negated;
+    }
 
     constexpr const char* CStr()
     {
@@ -711,7 +839,10 @@ public:
 #undef CCStr
     }
 
-    constexpr std::string_view ToStr() { return std::string_view(CStr()); }
+    constexpr std::string_view ToStr()
+    {
+        return std::string_view(CStr());
+    }
 
 private:
     Value _value;
@@ -738,7 +869,8 @@ public:
 
 #undef StoreAccessKindEnum
 
-    constexpr StoreAccessKind(const Value raw) : _value(raw) {}
+    constexpr StoreAccessKind(const Value raw) : _value(raw)
+    {}
 
     constexpr static StoreAccessKind From(uint8_t value)
     {
@@ -746,9 +878,15 @@ public:
         return Value(value);
     }
 
-    constexpr operator Value() const { return _value; }
+    constexpr operator Value() const
+    {
+        return _value;
+    }
 
-    constexpr bool IsFloat() const { return _value == ST_F16 || _value == ST_F32 || _value == ST_F64; }
+    constexpr bool IsFloat() const
+    {
+        return _value == ST_F16 || _value == ST_F32 || _value == ST_F64;
+    }
 
     constexpr const char* CStr() const
     {
@@ -761,7 +899,10 @@ public:
 #undef StoreAccessKindStr
     }
 
-    constexpr std::string_view ToStr() const { return std::string_view(CStr()); }
+    constexpr std::string_view ToStr() const
+    {
+        return std::string_view(CStr());
+    }
 
 private:
     Value _value;
@@ -795,7 +936,8 @@ public:
 
 #undef LoadAccessKindEnum
 
-    constexpr LoadAccessKind(const Value raw) : _value(raw) {}
+    constexpr LoadAccessKind(const Value raw) : _value(raw)
+    {}
 
     constexpr static LoadAccessKind From(uint8_t value)
     {
@@ -803,9 +945,15 @@ public:
         return Value(value);
     }
 
-    constexpr operator Value() const { return _value; }
+    constexpr operator Value() const
+    {
+        return _value;
+    }
 
-    constexpr bool IsFloat() const { return _value == LD_F16 || _value == LD_F32 || _value == LD_F64; }
+    constexpr bool IsFloat() const
+    {
+        return _value == LD_F16 || _value == LD_F32 || _value == LD_F64;
+    }
 
     constexpr const char* CStr() const
     {
@@ -818,7 +966,10 @@ public:
 #undef LoadAccessKindStr
     }
 
-    constexpr std::string_view ToStr() const { return std::string_view(CStr()); }
+    constexpr std::string_view ToStr() const
+    {
+        return std::string_view(CStr());
+    }
 
 private:
     Value _value;
@@ -827,19 +978,34 @@ private:
 /// 4 bit; register
 class Reg {
 public:
-    constexpr Reg() : _value(0) {}
+    constexpr Reg() : _value(0)
+    {}
 
-    constexpr Reg(IReg r) : _value(r.Raw()) {}
+    constexpr Reg(IReg r) : _value(r.Raw())
+    {}
 
-    constexpr Reg(FReg r) : _value(r.Raw()) {}
+    constexpr Reg(FReg r) : _value(r.Raw())
+    {}
 
-    constexpr Reg(uint8_t value) : _value(value) { ASSERT((_value & 0xff) == _value); }
+    constexpr Reg(uint8_t value) : _value(value)
+    {
+        ASSERT((_value & 0xff) == _value);
+    }
 
-    inline operator uint8_t() const { return static_cast<uint8_t>(_value); }
+    inline operator uint8_t() const
+    {
+        return static_cast<uint8_t>(_value);
+    }
 
-    inline IReg IR() const { return IReg::From(*this); }
+    inline IReg IR() const
+    {
+        return IReg::From(*this);
+    }
 
-    inline FReg FR() const { return FReg::From(*this); }
+    inline FReg FR() const
+    {
+        return FReg::From(*this);
+    }
 
 private:
     uint32_t _value;
@@ -863,39 +1029,76 @@ struct RR {
 /// 4 bit; immediate or enumerations
 class Imm4 {
 public:
-    constexpr inline Imm4(uint8_t _imm) : imm(_imm) { ASSERT((_imm & 0xf) == _imm); }
+    constexpr inline Imm4(uint8_t _imm) : imm(_imm)
+    {
+        ASSERT((_imm & 0xf) == _imm);
+    }
 
-    inline Imm4() : imm(0) {}
+    inline Imm4() : imm(0)
+    {}
 
-    constexpr Imm4(Format::CC cc) : Imm4(static_cast<uint8_t>(cc)) {}
+    constexpr Imm4(Format::CC cc) : Imm4(static_cast<uint8_t>(cc))
+    {}
 
-    constexpr Imm4(Format::Common common) : Imm4(static_cast<uint8_t>(common)) {}
+    constexpr Imm4(Format::Common common) : Imm4(static_cast<uint8_t>(common))
+    {}
 
-    constexpr Imm4(Format::Checked checked) : Imm4(static_cast<uint8_t>(checked)) {}
+    constexpr Imm4(Format::Checked checked) : Imm4(static_cast<uint8_t>(checked))
+    {}
 
-    constexpr Imm4(Format::Saturating saturating) : Imm4(static_cast<uint8_t>(saturating)) {}
+    constexpr Imm4(Format::Saturating saturating) : Imm4(static_cast<uint8_t>(saturating))
+    {}
 
-    constexpr Imm4(Format::FloatOperations fpOps) : imm(static_cast<uint8_t>(fpOps)) {}
+    constexpr Imm4(Format::FloatOperations fpOps) : imm(static_cast<uint8_t>(fpOps))
+    {}
 
-    constexpr Imm4(Format::FloatMathOp fpMathOp) : imm(static_cast<uint8_t>(fpMathOp)) {}
+    constexpr Imm4(Format::FloatMathOp fpMathOp) : imm(static_cast<uint8_t>(fpMathOp))
+    {}
 
-    inline operator uint8_t() const { return imm; }
+    inline operator uint8_t() const
+    {
+        return imm;
+    }
 
-    inline Format::CC CC() const { return Format::CC::From(imm); }
+    inline Format::CC CC() const
+    {
+        return Format::CC::From(imm);
+    }
 
-    inline Format::Common Common() const { return Format::Common::From(imm); }
+    inline Format::Common Common() const
+    {
+        return Format::Common::From(imm);
+    }
 
-    inline Format::Checked Checked() const { return Format::Checked::From(imm); }
+    inline Format::Checked Checked() const
+    {
+        return Format::Checked::From(imm);
+    }
 
-    inline Format::Saturating Saturating() const { return Format::Saturating::From(imm); }
+    inline Format::Saturating Saturating() const
+    {
+        return Format::Saturating::From(imm);
+    }
 
-    inline Format::FloatOperations FloatOperations() const { return Format::FloatOperations::From(imm); }
+    inline Format::FloatOperations FloatOperations() const
+    {
+        return Format::FloatOperations::From(imm);
+    }
 
-    inline Format::FloatMathOp FloatMathOp() const { return Format::FloatMathOp::From(imm); }
+    inline Format::FloatMathOp FloatMathOp() const
+    {
+        return Format::FloatMathOp::From(imm);
+    }
 
-    inline Format::StoreAccessKind STK() const { return Format::StoreAccessKind::From(imm); }
+    inline Format::StoreAccessKind STK() const
+    {
+        return Format::StoreAccessKind::From(imm);
+    }
 
-    inline Format::LoadAccessKind LDK() const { return Format::LoadAccessKind::From(imm); }
+    inline Format::LoadAccessKind LDK() const
+    {
+        return Format::LoadAccessKind::From(imm);
+    }
 
 private:
     uint8_t imm;
@@ -905,29 +1108,51 @@ private:
 struct Imm8 {
     uint8_t imm;
 
-    constexpr inline Imm8(uint8_t _imm) : imm(_imm) {}
+    constexpr inline Imm8(uint8_t _imm) : imm(_imm)
+    {}
 
-    constexpr Imm8(Format::Checked checked) : Imm8(static_cast<uint8_t>(checked)) {}
+    constexpr Imm8(Format::Checked checked) : Imm8(static_cast<uint8_t>(checked))
+    {}
 
-    constexpr Imm8(Format::Saturating saturating) : Imm8(static_cast<uint8_t>(saturating)) {}
+    constexpr Imm8(Format::Saturating saturating) : Imm8(static_cast<uint8_t>(saturating))
+    {}
 
-    inline Format::Checked Checked() const { return Format::Checked::From(imm); }
+    inline Format::Checked Checked() const
+    {
+        return Format::Checked::From(imm);
+    }
 
-    inline Format::Saturating Saturating() const { return Format::Saturating::From(imm); }
+    inline Format::Saturating Saturating() const
+    {
+        return Format::Saturating::From(imm);
+    }
 
-    inline static Imm8 Decode(Decoder::ByteReader& reader) { return Imm8 { reader.Read8() }; }
+    inline static Imm8 Decode(Decoder::ByteReader& reader)
+    {
+        return Imm8 { reader.Read8() };
+    }
 
-    inline operator uint8_t() const { return imm; }
+    inline operator uint8_t() const
+    {
+        return imm;
+    }
 };
 
 /// 12-bit immediate
 class Imm12 {
 public:
-    inline Imm12(uint16_t _imm) : imm(_imm) { ASSERT((_imm & 0xF000) == 0 || (_imm & 0xF000) == 0xF000); }
+    inline Imm12(uint16_t _imm) : imm(_imm)
+    {
+        ASSERT((_imm & 0xF000) == 0 || (_imm & 0xF000) == 0xF000);
+    }
 
-    inline Imm12() : imm(0) {}
+    inline Imm12() : imm(0)
+    {}
 
-    inline operator uint16_t() const { return imm; }
+    inline operator uint16_t() const
+    {
+        return imm;
+    }
 
 private:
     uint16_t imm;
@@ -968,9 +1193,15 @@ union Imm16 {
     uint16_t imm;
     Utils::Float16 fimm;
 
-    inline static Imm16 Decode(Decoder::ByteReader& reader) { return Imm16 { reader.Read16() }; }
+    inline static Imm16 Decode(Decoder::ByteReader& reader)
+    {
+        return Imm16 { reader.Read16() };
+    }
 
-    inline operator uint16_t() const { return imm; }
+    inline operator uint16_t() const
+    {
+        return imm;
+    }
 };
 
 /// 32 bit; immediate
@@ -978,7 +1209,10 @@ union Imm32 {
     uint32_t imm;
     float fimm;
 
-    inline static Imm32 Decode(Decoder::ByteReader& reader) { return Imm32 { reader.Read32() }; }
+    inline static Imm32 Decode(Decoder::ByteReader& reader)
+    {
+        return Imm32 { reader.Read32() };
+    }
 };
 
 /// 48 bit; immediate
@@ -999,7 +1233,10 @@ union Imm64 {
     uint64_t imm;
     double dimm;
 
-    inline static Imm64 Decode(Decoder::ByteReader& reader) { return Imm64 { .imm = reader.Read64() }; }
+    inline static Imm64 Decode(Decoder::ByteReader& reader)
+    {
+        return Imm64 { .imm = reader.Read64() };
+    }
 };
 
 /// 16 bit; Imm4 and 12-bit immediate
@@ -1016,7 +1253,10 @@ struct XImm12 {
         };
     }
 
-    inline static uint16_t Raw(XImm12 xi12) { return static_cast<uint16_t>(xi12.imm4 | (xi12.imm12 << 4)); }
+    inline static uint16_t Raw(XImm12 xi12)
+    {
+        return static_cast<uint16_t>(xi12.imm4 | (xi12.imm12 << 4));
+    }
 };
 
 /// 8 bit; Reg and 4-bit immediate
@@ -1114,16 +1354,25 @@ inline Format::StoreAccessKind StkOfLdk(Format::LoadAccessKind ldk)
 } // namespace Cbc
 
 namespace Stream {
-inline Stream::Output& operator<<(Stream::Output& stream, Cbc::IReg const ireg) { return stream << ireg.ToStr(); }
+inline Stream::Output& operator<<(Stream::Output& stream, Cbc::IReg const ireg)
+{
+    return stream << ireg.ToStr();
+}
 
-inline Stream::Output& operator<<(Stream::Output& stream, Cbc::FReg const freg) { return stream << freg.ToStr(); }
+inline Stream::Output& operator<<(Stream::Output& stream, Cbc::FReg const freg)
+{
+    return stream << freg.ToStr();
+}
 
 inline Stream::Output& operator<<(Stream::Output& stream, Cbc::Format::Width const width)
 {
     return stream << width.CStr();
 }
 
-inline Stream::Output& operator<<(Stream::Output& stream, Cbc::Format::Common const op) { return stream << op.ToStr(); }
+inline Stream::Output& operator<<(Stream::Output& stream, Cbc::Format::Common const op)
+{
+    return stream << op.ToStr();
+}
 
 inline Stream::Output& operator<<(Stream::Output& stream, Cbc::Format::FloatOperations const op)
 {
