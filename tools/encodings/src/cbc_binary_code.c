@@ -2,6 +2,7 @@
 #include "cbc_binary_internal.h"
 #include "cbc_selectors.h"
 #include <assert.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -163,7 +164,9 @@ static uint16_t binary_half(double value) {
 }
 
 static int64_t binary_shift_four(uint64_t value) {
-    return value <= INT64_MAX ? (int64_t)(value >> 4) : -1 - (int64_t)((~value) >> 4);
+    // expected arithmetic shift
+    // formally, right shift for signed numbers is implementation-defined
+    return ((int64_t)value) >> 4;
 }
 
 static void put_pair(CbcBinaryCursor* output, uint64_t high, uint64_t low) {

@@ -31,29 +31,84 @@ typedef union {
     };
 } FatExpression;
 
-static uint32_t string_hash(FatExpression expr) {
-    uint32_t hash = 0xf1;
-    for (uint32_t index = 0; index < expr.string_size; index++) {
-        hash = 31 * hash + (unsigned char)expr.string[index];
+#include <stddef.h>
+#include <stdint.h>
+
+static inline uint64_t read_u64(const uint8_t *p) {
+    uint64_t v;
+    memcpy(&v, p, sizeof(v));
+    return v;
+}
+
+static inline uint64_t read_u32(const uint8_t *p) {
+    uint32_t v;
+    memcpy(&v, p, sizeof(v));
+    return v;
+}
+
+static inline uint64_t mum_mix(uint64_t a, uint64_t b) {
+    __uint128_t r = (__uint128_t)a * b;
+    return (uint64_t)r ^ (uint64_t)(r >> 64);
+}
+
+static uint64_t mem_hash(const void *ptr, size_t len, uint64_t seed) {
+    const uint8_t *p = (const uint8_t *)ptr;
+    const uint64_t s0 = 0x2d358dccaa6c78a5ULL;
+    const uint64_t s1 = 0x8bb84b93962eacc9ULL;
+    const uint64_t s2 = 0x4b33a62ed433d4a3ULL;
+
+    seed ^= mum_mix(seed ^ s0, s1) ^ len;
+
+    uint64_t a = 0, b = 0;
+
+    if (__builtin_expect(len <= 16, 1)) {
+        if (len >= 4) {
+            a = (read_u32(p) << 32) | read_u32(p + ((len >> 3) << 2));
+            const uint8_t *end = p + len - 4;
+            b = (read_u32(end) << 32) | read_u32(end - ((len >> 3) << 2));
+        } else if (len > 0) {
+            // Branchless 1..3 byte read
+            a = ((uint64_t)p[0] << 45) | ((uint64_t)p[len >> 1] << 24) | p[len - 1];
+        }
+    } else {
+        size_t i = len;
+        if (i > 48) {
+            uint64_t see1 = seed, see2 = seed;
+            do {
+                seed = mum_mix(read_u64(p)      ^ s0, read_u64(p + 8)  ^ seed);
+                see1 = mum_mix(read_u64(p + 16) ^ s1, read_u64(p + 24) ^ see1);
+                see2 = mum_mix(read_u64(p + 32) ^ s2, read_u64(p + 40) ^ see2);
+                p += 48;
+                i -= 48;
+            } while (i > 48);
+            seed ^= see1 ^ see2;
+        }
+        if (i > 16) {
+            seed = mum_mix(read_u64(p) ^ s2, read_u64(p + 8) ^ seed);
+            if (i > 32) {
+                seed = mum_mix(read_u64(p + 16) ^ s2, read_u64(p + 24) ^ seed);
+            }
+        }
+        a = read_u64(p + i - 16);
+        b = read_u64(p + i - 8);
     }
-    return hash;
+
+    a ^= s1;
+    b ^= seed;
+    __uint128_t r = (__uint128_t)a * b;
+    return mum_mix((uint64_t)r ^ s0 ^ len, (uint64_t)(r >> 64) ^ s1);
+}
+
+static uint32_t string_hash(FatExpression expr) {
+    return mem_hash(expr.string, expr.string_size, (uint64_t) &string_hash);
 }
 
 static uint32_t value_hash(uint64_t value) {
-    value ^= value << 17u;
-    value ^= value >> 5u;
-    value ^= value << 13u;
-    return value >> 32;
+    return mem_hash(&value, sizeof(value), (uint64_t) &value_hash);
 }
 
 static uint32_t list_hash(FatExpression expr) {
-    uint32_t hash = 2166136261u;
-    Entity const* items = expr.items;
-    uint32_t count = expr.count;
-    for (uint32_t index = 0; index < count; index++) {
-        hash = (hash ^ items[index]) * 16777619u;
-    }
-    return hash ^ (hash >> 16);
+    return mem_hash(expr.items, sizeof(*expr.items) * expr.count, (uint64_t) &list_hash);
 }
 
 static uint32_t fnum_hash(FatExpression expr) {
