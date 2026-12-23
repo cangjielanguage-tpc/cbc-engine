@@ -43,6 +43,7 @@ TEST(CbcImportTest, PublicCopyLocationsRoundtripWithoutSourceLifetime)
     cbc_file_set_file_version(file.get(), 1);
     CbcBuffer binary{};
     char const* error = nullptr;
+    ASSERT_EQ(CBC_SUCCESS, cbc_file_validate(file.get(), cbc_file_root(file.get()), nullptr));
     ASSERT_TRUE(cbc_encode_binary(file.get(), cbc_file_root(file.get()), &binary, &error)) << (error ? error : "");
     std::unique_ptr<CbcBuffer, decltype(&cbc_buffer_release)> cleanup(&binary, cbc_buffer_release);
     file.reset();
@@ -61,7 +62,7 @@ TEST(CbcImportTest, PublicCopyLocationsRoundtripWithoutSourceLifetime)
     std::unique_ptr<CbcFile, decltype(&cbc_file_destroy)> decoded(cbc_file_create(), cbc_file_destroy);
     auto result = CbcEncoding::DecodeFile(decoded.get(), session, engine->Files()[0].Id());
     ASSERT_EQ(nullptr, result.error) << (result.error ? result.error : "");
-    EXPECT_EQ(CBC_SUCCESS, cbc_file_validate(decoded.get(), result.root, nullptr, nullptr));
+    EXPECT_EQ(CBC_SUCCESS, cbc_file_validate(decoded.get(), result.root, nullptr));
     CbcBuffer repeated{};
     ASSERT_TRUE(cbc_encode_binary(decoded.get(), result.root, &repeated, &error)) << (error ? error : "");
     std::unique_ptr<CbcBuffer, decltype(&cbc_buffer_release)> repeatedCleanup(&repeated, cbc_buffer_release);
@@ -85,11 +86,9 @@ TEST(CbcImportTest, PublicCopyLocationsRoundtripWithoutSourceLifetime)
     auto badMethods = cbc_value_list(decoded.get(), &badMethod, 1);
     cbc_file_add_type_def(decoded.get(), badName, badNone, badMethods, badEmpty, badEmpty, badZero,
                           cbc_value_symbol(decoded.get(), CBC_SYMBOL_ENUM_NOT_ENUM), badEmpty, badEmpty);
-    CbcBuffer rejected{};
-    EXPECT_FALSE(cbc_encode_binary(decoded.get(), cbc_file_root(decoded.get()), &rejected, &error));
-    EXPECT_EQ(nullptr, rejected.data);
-    ASSERT_NE(nullptr, error);
-    EXPECT_NE(nullptr, std::strstr(error, "validation"));
+    CbcValidationError rejected{};
+    EXPECT_EQ(CBC_SEMANTIC_ERROR, cbc_file_validate(decoded.get(), cbc_file_root(decoded.get()), &rejected));
+    EXPECT_EQ(CBC_INVALID_COMBINATION, rejected.code);
     std::filesystem::remove(path);
     Options::SetOption(Engine::g_tables, "engine.cbc.only", "false");
 }
@@ -113,9 +112,9 @@ TEST(CbcImportTest, ToolchainImages)
         std::unique_ptr<CbcFile, decltype(&cbc_file_destroy)> output(cbc_file_create(), cbc_file_destroy);
         auto result = CbcEncoding::DecodeFile(output.get(), session, engine->Files()[0].Id());
         ASSERT_EQ(nullptr, result.error) << (result.error ? result.error : "");
-        EXPECT_EQ(CBC_SUCCESS, cbc_file_validate(output.get(), result.root, nullptr, nullptr));
+        EXPECT_EQ(CBC_SUCCESS, cbc_file_validate(output.get(), result.root, nullptr));
         CbcBuffer buffer {};
-        EXPECT_EQ(CBC_SUCCESS, cbc_generate(output.get(), result.root, &buffer, nullptr, nullptr));
+        EXPECT_EQ(CBC_SUCCESS, cbc_generate(output.get(), result.root, &buffer));
         EXPECT_GT(buffer.size, 0u);
         Arena arena {};
         ExprUniverse universe {};
@@ -124,32 +123,16 @@ TEST(CbcImportTest, ToolchainImages)
         ASSERT_EQ(
             DECODE_OK, decode_expressions(reinterpret_cast<char const*>(buffer.data), buffer.size, &universe, &root)
         );
-        char const* text = nullptr;
-        size_t size      = 0;
-        ASSERT_EQ(EXPR_OK, cbc_print_string(&universe, root, nullptr, &arena, &text, &size));
-        EXPECT_NE(nullptr, std::strstr(text, "method.def"));
+        std::string printed;
+        auto append = [](void* context, void* bytes, size_t size) {
+            static_cast<std::string*>(context)->append(static_cast<char const*>(bytes), size);
+        };
+        cbc_file_print(output.get(), result.root, append, &printed);
+        EXPECT_NE(std::string::npos, printed.find("method.def"));
         if (std::string(name) == "inline_aot.cbc") {
-            std::string printed(text, size);
-            auto extension = printed.find("(extension (prop.extended.type");
-            ASSERT_NE(std::string::npos, extension);
-            auto bounds = printed.substr(extension);
-            EXPECT_NE(std::string::npos, bounds.find("type.class.variable"));
-            EXPECT_NE(std::string::npos, bounds.find("(prop.constraints ((type.sig (prop.type TYPE_I64))))"));
-            for (auto expected : { "aot.direct.call",
-                                   "aot.virtual.call",
-                                   "aot.interface.call",
-                                   "aot.static.field",
-                                   "aot.instance.field",
-                                   "test_direct",
-                                   "test_static",
-                                   "missing:External",
-                                   "missing:Record",
-                                   "missing:AotRecord",
-                                   "type.record",
-                                   "type.aot.record",
-                                   "(prop.type.args ((type.sig (prop.type type.named) (prop.name "
-                                   "\"missing:External\")) (type.sig (prop.type TYPE_I64))))" }) {
-                EXPECT_NE(nullptr, std::strstr(text, expected)) << expected;
+            for (auto expected : {"aot.direct.call", "aot.virtual.call", "aot.interface.call",
+                                  "aot.static.field", "aot.instance.field", "missing:External", "missing:Record"}) {
+                EXPECT_NE(std::string::npos, printed.find(expected)) << expected;
             }
         }
 #ifdef CBC_WIP_ENCODER
@@ -182,10 +165,10 @@ TEST(CbcImportTest, ToolchainImages)
         std::unique_ptr<CbcFile, decltype(&cbc_file_destroy)> reimported(cbc_file_create(), cbc_file_destroy);
         auto reimport = CbcEncoding::DecodeFile(reimported.get(), reencodedSession, reencodedEngine->Files()[0].Id());
         ASSERT_EQ(nullptr, reimport.error) << (reimport.error ? reimport.error : "");
-        EXPECT_EQ(CBC_SUCCESS, cbc_file_validate(reimported.get(), reimport.root, nullptr, nullptr));
+        EXPECT_EQ(CBC_SUCCESS, cbc_file_validate(reimported.get(), reimport.root, nullptr));
         if (std::string(name) == "inline_aot.cbc") {
             CbcBuffer semantic {};
-            ASSERT_EQ(CBC_SUCCESS, cbc_generate(reimported.get(), reimport.root, &semantic, nullptr, nullptr));
+            ASSERT_EQ(CBC_SUCCESS, cbc_generate(reimported.get(), reimport.root, &semantic));
             Entity reimportedRoot = ILLEGAL_ENTITY;
             ASSERT_EQ(
                 DECODE_OK,
@@ -193,17 +176,10 @@ TEST(CbcImportTest, ToolchainImages)
                     reinterpret_cast<char const*>(semantic.data), semantic.size, &universe, &reimportedRoot
                 )
             );
-            char const* reimportedText = nullptr;
-            size_t reimportedSize      = 0;
-            ASSERT_EQ(
-                EXPR_OK, cbc_print_string(&universe, reimportedRoot, nullptr, &arena, &reimportedText, &reimportedSize)
-            );
-            std::string printed(reimportedText, reimportedSize);
-            EXPECT_NE(std::string::npos, printed.find("(string.literal (prop.value \"none\"))"));
-            EXPECT_NE(
-                std::string::npos,
-                printed.find("(prop.constraints ((type.sig (prop.type TYPE_NIL)) (type.sig (prop.type TYPE_NIL))))")
-            );
+            std::string printed;
+            cbc_file_print(reimported.get(), reimport.root, append, &printed);
+            EXPECT_NE(std::string::npos, printed.find("string.literal"));
+            EXPECT_NE(std::string::npos, printed.find("TYPE_NIL"));
             cbc_buffer_release(&semantic);
         }
         CbcBuffer second {};

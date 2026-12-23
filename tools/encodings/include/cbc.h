@@ -265,14 +265,32 @@ typedef enum {
 
 typedef enum { CBC_SUCCESS, CBC_BAD_ARGUMENT, CBC_EXPRESSION_ERROR, CBC_SEMANTIC_ERROR, CBC_SIZE_LIMIT } CbcStatus;
 
-typedef struct {
-    CbcStatus status;
-    uint32_t code;
-    CbcValue value;
-    uint32_t index;
-} CbcDiagnostic;
+typedef enum {
+    CBC_VALID,
+    CBC_INVALID_ARGUMENT,
+    CBC_INVALID_RECORD,
+    CBC_INVALID_PAIR,
+    CBC_UNKNOWN_PROPERTY,
+    CBC_DUPLICATE_PROPERTY,
+    CBC_MISSING_PROPERTY,
+    CBC_INVALID_VALUE,
+    CBC_INVALID_INSTRUCTION,
+    CBC_INVALID_OPERAND,
+    CBC_INVALID_ARITY,
+    CBC_INVALID_SELECTOR,
+    CBC_INVALID_COMBINATION,
+    CBC_DUPLICATE_LABEL,
+    CBC_UNBOUND_LABEL,
+    CBC_VALIDATION_DEPTH
+} CbcValidationStatus;
 
-typedef void (*CbcReport)(void* context, CbcDiagnostic const* diagnostic);
+typedef struct {
+    CbcValidationStatus code;
+    CbcValue entity;
+    CbcValue property;
+} CbcValidationError;
+
+typedef void (*CbcWrite)(void* context, void* bytes, size_t size);
 
 typedef struct {
     unsigned char* data;
@@ -487,14 +505,9 @@ CbcValue cbc_make_int_immediate(CbcFile* file, int64_t value);
 
 /* Validation and generation. */
 
-/* Validate structure and semantics, requiring a complete file root. */
-CbcStatus cbc_file_validate(CbcFile const* file, CbcValue root, CbcReport report, void* context);
-
-/* Validate a semantic fragment; enclosing context enables additional checks. */
-CbcStatus cbc_value_validate(CbcFile const* file, CbcValue value, CbcReport report, void* context);
-
-/* Validate a file and encode its universe into an initially empty output buffer. */
-CbcStatus cbc_generate(CbcFile* file, CbcValue root, CbcBuffer* result, CbcReport report, void* context);
+CbcStatus cbc_file_validate(CbcFile const* file, CbcValue root, CbcValidationError* error);
+void cbc_file_print(CbcFile const* file, CbcValue root, CbcWrite write, void* context);
+CbcStatus cbc_generate(CbcFile* file, CbcValue root, CbcBuffer* result);
 
 /* Free and zero generated output; NULL and repeated release are accepted. */
 void cbc_buffer_release(CbcBuffer* buffer);

@@ -14,11 +14,10 @@ int cbc_public_c_smoke(void) {
     CbcValue absent = CBC_INVALID_VALUE_HANDLE;
     CbcValue metadata =
         cbc_code_metadata(code, label, absent, absent, absent, absent, absent, cbc_value_integer(file, 42));
-    int failed = cbc_code_instruction_count(code) != 3 ||
-                 cbc_value_validate(file, metadata, NULL, NULL) != CBC_SUCCESS ||
-                 cbc_value_validate(file, cbc_code_finish(code), NULL, NULL) != CBC_SUCCESS;
+    int failed = cbc_code_instruction_count(code) != 3 || metadata == CBC_INVALID_VALUE_HANDLE;
+    failed |= cbc_file_validate(file, cbc_file_root(file), NULL) != CBC_SUCCESS;
     CbcBuffer output = {0};
-    failed |= cbc_generate(file, cbc_file_root(file), &output, NULL, NULL) != CBC_SUCCESS;
+    failed |= cbc_generate(file, cbc_file_root(file), &output) != CBC_SUCCESS;
     failed |= !output.data || output.size < 16;
     if (output.data) {
         failed |= memcmp(output.data, "EFMT:CBC", 8) != 0;

@@ -3,8 +3,6 @@
 
 #include "cbc_instructions.h"
 #include "cbc_selectors.h"
-#include "cbc_print_state.h"
-#include "expr_print.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -61,9 +59,6 @@ typedef struct {
 } CbcOperandSchema;
 
 CbcOperandSchema const* cbc_operand_schema(CbcOperandKind kind);
-int cbc_instruction_present(ExprPrinter* printer, CbcPrintState const* state,
-                             Entity entity, Tag tag, Expression const* value);
-
 #ifdef __cplusplus
 }
 #endif

@@ -451,10 +451,6 @@ int cbc_encode_binary(CbcFile* file, CbcValue root, CbcBuffer* result, char cons
         return 0;
     }
     *result = (CbcBuffer){0};
-    if (!file || cbc_file_validate(file, root, NULL, NULL) != CBC_SUCCESS) {
-        cbc_binary_fail(&layout, root, "semantic CBC validation failed");
-        goto cleanup;
-    }
     if (!binary_prepare(&layout, cbc_file_universe(file), root)) {
         goto cleanup;
     }

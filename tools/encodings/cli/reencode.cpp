@@ -43,6 +43,9 @@ int main(int argc, char** argv)
     CbcBuffer buffer {};
     std::unique_ptr<CbcBuffer, decltype(&cbc_buffer_release)> owner(&buffer, cbc_buffer_release);
     char const* error = imported.error;
+    if (!error && cbc_file_validate(file.get(), imported.root, nullptr) != CBC_SUCCESS) {
+        error = "imported representation failed validation";
+    }
     if (error || !cbc_encode_binary(file.get(), imported.root, &buffer, &error)) {
         std::fprintf(
             stderr,

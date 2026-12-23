@@ -1,11 +1,7 @@
 #include "cbc_decode.h"
-#include "cbc_print.h"
 #include "engine/engine.h"
 #include "engine/image/io/filesystem.h"
 #include "engine/options.h"
-extern "C" {
-#include "expr_encodings.h"
-}
 #include <cstdio>
 #include <memory>
 #include <string>
@@ -31,24 +27,14 @@ int main(int argc, char** argv)
         std::fprintf(stderr, "%s: %s\n", argv[1], imported.error);
         return 1;
     }
-    CbcBuffer buffer {};
-    std::unique_ptr<CbcBuffer, decltype(&cbc_buffer_release)> bufferOwner(&buffer, cbc_buffer_release);
-    if (cbc_generate(file.get(), imported.root, &buffer, nullptr, nullptr) != CBC_SUCCESS) {
-        std::fprintf(stderr, "%s: imported representation failed validation\n", argv[1]);
+    CbcValidationError error {};
+    if (cbc_file_validate(file.get(), imported.root, &error) != CBC_SUCCESS) {
+        std::fprintf(stderr, "%s: invalid CBC entity %u (error %u)\n", argv[1], error.entity, error.code);
         return 1;
     }
-    Arena arena {};
-    std::unique_ptr<Arena, decltype(&arena_free)> arenaOwner(&arena, arena_free);
-    ExprUniverse universe {};
-    expr_universe_init(&universe, &arena);
-    Entity root = ILLEGAL_ENTITY;
-    if (decode_expressions(reinterpret_cast<char const*>(buffer.data), buffer.size, &universe, &root) != DECODE_OK) {
-        return 1;
-    }
-    char const* text = nullptr;
-    size_t size      = 0;
-    if (cbc_print_string(&universe, root, nullptr, &arena, &text, &size) != EXPR_OK) {
-        return 1;
-    }
-    return std::fwrite(text, 1, size, stdout) == size && std::fflush(stdout) == 0 ? 0 : 1;
+    auto write = [](void* context, void* bytes, size_t size) {
+        std::fwrite(bytes, 1, size, static_cast<FILE*>(context));
+    };
+    cbc_file_print(file.get(), imported.root, write, stdout);
+    return std::ferror(stdout) || std::fflush(stdout) ? 1 : 0;
 }
