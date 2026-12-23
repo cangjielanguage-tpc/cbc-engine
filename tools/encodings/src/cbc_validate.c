@@ -40,6 +40,7 @@ typedef struct {
     CbcSelector selector;
 } Operand;
 
+// Retains the first validation failure and its entity/property location.
 static void report(Validation* validation, CbcValidationLocation location, CbcValidationStatus status) {
     if (validation->status != CBC_VALID) {
         return;
@@ -50,6 +51,7 @@ static void report(Validation* validation, CbcValidationLocation location, CbcVa
     }
 }
 
+// Checks handle bounds, recognized expression kind and nonnull string storage; not allocation provenance.
 static int valid_entity(Validation const* validation, Entity entity) {
     ExprUniverse const* universe = validation->universe;
     return entity < universe->expr_count && universe->tags && universe->expressions &&
@@ -57,6 +59,7 @@ static int valid_entity(Validation const* validation, Entity entity) {
            (universe->tags[entity] != EXPR_STRING || universe->expressions[entity].string);
 }
 
+// Checks depth, entity and immediate child handles, collection storage and strict map-key ordering before access.
 static int enter(Validation* validation, CbcValidationLocation location, uint32_t depth) {
     if (validation->status != CBC_VALID) {
         return 0;
@@ -91,14 +94,17 @@ static int enter(Validation* validation, CbcValidationLocation location, uint32_
     return 1;
 }
 
+// Tests whether an entity denotes the requested prepared CBC symbol; does not report errors.
 static int is_tag(Validation const* validation, Entity entity, Tag tag) {
     return cbc_vocabulary_symbol(&validation->vocabulary, entity) == tag;
 }
 
+// Preserves the containing property when attributing a failure to a child entity.
 static CbcValidationLocation child_location(CbcValidationLocation parent, Entity entity) {
     return (CbcValidationLocation){entity, parent.property};
 }
 
+// Checks a structurally readable two-element list with a string name, then extracts its name and payload.
 static int pair(Validation* validation, Entity entity, Entity* name, Entity* value) {
     ExprUniverse const* universe = validation->universe;
     if (!enter(validation, (CbcValidationLocation){.entity = entity, .property = ILLEGAL_ENTITY}, 0) ||
@@ -114,6 +120,7 @@ static int pair(Validation* validation, Entity entity, Entity* name, Entity* val
     return 1;
 }
 
+// Checks that an entity is a valid string with exactly the requested bytes.
 static int named(Validation const* validation, Entity entity, char const* name) {
     if (!valid_entity(validation, entity) || validation->universe->tags[entity] != EXPR_STRING) {
         return 0;
@@ -127,6 +134,7 @@ static void visit_record(Validation*, CbcValidationLocation, int, uint32_t);
 static void visit_instruction(Validation*, CbcValidationLocation, uint32_t);
 static int visit_operand(Validation*, CbcValidationLocation, CbcOperandKind, uint32_t, Operand*);
 
+// Selects the required nested record kind for a property; returns -1 when no kind is prescribed.
 static int nested_kind(Tag record, Tag property) {
     switch (property) {
     case CBC_PROP_EXCEPTIONS: return CBC_ETAG_EXCEPTION_REGION;
@@ -158,6 +166,7 @@ static int nested_kind(Tag record, Tag property) {
     }
 }
 
+// Tests whether a flag belongs to the permitted set for this record kind.
 static int flag_allowed(Tag record, Tag flag) {
     switch (record) {
     case CBC_ETAG_TYPE_DEF:
@@ -187,6 +196,7 @@ static int flag_allowed(Tag record, Tag flag) {
     }
 }
 
+// Validates field kind, optional none, scalar bounds, reserved bits, sequence members and nested record kinds.
 static void visit_field(Validation* validation, CbcValidationLocation location, CbcRecordSchema const* record,
                         CbcFieldSchema const* field, uint32_t depth) {
     if (!enter(validation, location, depth)) {
@@ -288,10 +298,12 @@ static void visit_field(Validation* validation, CbcValidationLocation location, 
     enter(validation, location, depth);
 }
 
+// Looks up a property in an already structurally validated record; missing properties remain ILLEGAL_ENTITY.
 static Entity metadata_field(Validation const* validation, Entity record, Tag property) {
     return cbc_record_property(&validation->vocabulary, record, property);
 }
 
+// Tests flag membership in an already validated record; does not validate the flag list itself.
 static int record_has_flag(Validation const* validation, Entity record, Tag flag) {
     Entity flags = metadata_field(validation, record, CBC_PROP_FLAGS);
     if (flags == ILLEGAL_ENTITY) {
@@ -306,6 +318,7 @@ static int record_has_flag(Validation const* validation, Entity record, Tag flag
     return 0;
 }
 
+// Rejects conflicting visibility flags and multiple mutually exclusive method ABI flags.
 static void validate_record_flags(Validation* validation, CbcValidationLocation location, Tag tag) {
     Entity record = location.entity;
     unsigned access = record_has_flag(validation, record, CBC_FLAG_PUBLIC) +
@@ -326,6 +339,7 @@ static void validate_record_flags(Validation* validation, CbcValidationLocation 
     }
 }
 
+// Checks AOT presence/kind and method type-variable flags agree with the reference convention.
 static void validate_reference_metadata(Validation* validation, CbcValidationLocation location, Tag tag) {
     Entity record = location.entity;
     if (tag != CBC_ETAG_METHOD_REF && tag != CBC_ETAG_FIELD_REF) {
@@ -356,6 +370,7 @@ static void validate_reference_metadata(Validation* validation, CbcValidationLoc
     }
 }
 
+// Validates record flag combinations before reference-specific consistency checks.
 static void verify_record_metadata(Validation* validation, CbcValidationLocation location, Tag tag) {
     validate_record_flags(validation, location, tag);
     if (validation->status != CBC_VALID) {
@@ -364,6 +379,7 @@ static void verify_record_metadata(Validation* validation, CbcValidationLocation
     validate_reference_metadata(validation, location, tag);
 }
 
+// Requires a bound method-local label and returns its logical position; reports unbound labels.
 static uint64_t label_position(Validation* validation, CbcLabels const* labels, Entity name,
                                CbcValidationLocation location) {
     CbcLabelEntry const* found = cbc_labels_find(labels, name);
@@ -375,6 +391,7 @@ static uint64_t label_position(Validation* validation, CbcLabels const* labels, 
     return UINT64_MAX;
 }
 
+// Tests numeric membership in an already validated slot list; missing lists contain no numbers.
 static int contains_number(Validation const* validation, Entity list, uint64_t number) {
     if (list == ILLEGAL_ENTITY) {
         return 0;
@@ -395,6 +412,7 @@ typedef struct {
     unsigned char* seen_positions;
 } MethodMetadata;
 
+// Borrows validated metadata and label indexes, reads slot limits and allocates the position bytemap.
 static MethodMetadata prepare_method_metadata(Validation* validation, Entity code, Arena* arena) {
     Entity maps = metadata_field(validation, code, CBC_PROP_CODE_METADATA);
     EntityArray const* entries = validation->universe->expressions[maps].entities;
@@ -406,6 +424,7 @@ static MethodMetadata prepare_method_metadata(Validation* validation, Entity cod
         .seen_positions = entries->count ? arena_zalloc(arena, (size_t)scope->position + 1) : NULL};
 }
 
+// Checks bound endpoints/handlers, ordered bounds, handler/start restrictions and crossing-region compatibility.
 static void validate_exception_regions(Validation* validation, CbcValidationLocation location,
                                        CbcLabels const* labels) {
     ExprUniverse const* universe = validation->universe;
@@ -448,6 +467,7 @@ static void validate_exception_regions(Validation* validation, CbcValidationLoca
     }
 }
 
+// Requires a bound position and rejects repeated logical positions, including terminal-label aliases.
 static void validate_metadata_position(Validation* validation, CbcValidationLocation entry,
                                        MethodMetadata const* metadata) {
     Entity name = metadata_field(validation, entry.entity, CBC_PROP_POSITION);
@@ -462,6 +482,7 @@ static void validate_metadata_position(Validation* validation, CbcValidationLoca
     metadata->seen_positions[position] = 1;
 }
 
+// Checks live-reference and live-stack slot indices against the enclosing method slot count.
 static void validate_metadata_slots(Validation* validation, CbcValidationLocation entry, uint64_t slots) {
     ExprUniverse const* universe = validation->universe;
     Tag slot_fields[] = {CBC_PROP_LIVE_REFS_SLOTS, CBC_PROP_LIVE_STACK_SLOTS};
@@ -480,6 +501,7 @@ static void validate_metadata_slots(Validation* validation, CbcValidationLocatio
     }
 }
 
+// Checks resource bounds, distinct base/derived values, root membership and unique derived resources.
 static void validate_derived_pointers(Validation* validation, CbcValidationLocation entry, uint64_t slots) {
     ExprUniverse const* universe = validation->universe;
     Entity mask_value = metadata_field(validation, entry.entity, CBC_PROP_LIVE_REFS_MASK);
@@ -517,6 +539,7 @@ static void validate_derived_pointers(Validation* validation, CbcValidationLocat
     }
 }
 
+// Validates position, slots and derived pointers in that order, retaining the earliest entry failure.
 static void validate_metadata_entry(Validation* validation, CbcValidationLocation entry,
                                     MethodMetadata const* metadata) {
     validate_metadata_position(validation, entry, metadata);
@@ -530,6 +553,7 @@ static void validate_metadata_entry(Validation* validation, CbcValidationLocatio
     validate_derived_pointers(validation, entry, metadata->slots);
 }
 
+// Prepares method metadata, validates exception regions, then validates metadata entries in source order.
 static void verify_method_metadata(Validation* validation, CbcValidationLocation location, Arena* arena) {
     MethodMetadata metadata = prepare_method_metadata(validation, location.entity, arena);
     validate_exception_regions(validation, location, metadata.labels);
@@ -538,6 +562,7 @@ static void verify_method_metadata(Validation* validation, CbcValidationLocation
     }
 }
 
+// Checks record structure, expected etag and schema discriminator before typed property access.
 static CbcRecordSchema const* prepare_record(Validation* validation, CbcValidationLocation location, int expected,
                                              uint32_t depth) {
     if (!enter(validation, location, depth)) {
@@ -559,6 +584,7 @@ static CbcRecordSchema const* prepare_record(Validation* validation, CbcValidati
     return schema;
 }
 
+// Checks required fields in schema order, including the nonfunctional typesig type-argument exception.
 static void validate_required_properties(Validation* validation, CbcValidationLocation location,
                                          CbcRecordSchema const* schema) {
     for (size_t field = 0; validation->status == CBC_VALID && (field < schema->field_count); field++) {
@@ -574,6 +600,7 @@ static void validate_required_properties(Validation* validation, CbcValidationLo
     }
 }
 
+// Rejects unknown properties and recursively validates present fields in sorted map-key order.
 static void validate_record_properties(Validation* validation, CbcValidationLocation location,
                                        CbcRecordSchema const* schema, uint32_t depth) {
     EntityArray const* list = cbc_record_entries(&validation->vocabulary, location.entity);
@@ -595,6 +622,7 @@ static void validate_record_properties(Validation* validation, CbcValidationLoca
     }
 }
 
+// Traverses already validated instructions to collect logical bindings/references and sort the label index.
 static void prepare_segment_labels(Validation* validation, CbcValidationLocation location) {
     LabelScope* scope = validation->labels;
     Entity instructions = metadata_field(validation, location.entity, CBC_PROP_INSTRUCTIONS);
@@ -626,6 +654,7 @@ static void prepare_segment_labels(Validation* validation, CbcValidationLocation
     cbc_labels_sort(&scope->bindings);
 }
 
+// Rejects duplicate bindings, then checks references resolve within the current method/segment scope.
 static void validate_segment_labels(Validation* validation, CbcValidationLocation location) {
     LabelScope* scope = validation->labels;
     Entity duplicate = cbc_labels_find_duplicate(&scope->bindings);
@@ -640,6 +669,7 @@ static void validate_segment_labels(Validation* validation, CbcValidationLocatio
     }
 }
 
+// Validates fields before label preparation/resolution and record/method metadata consistency.
 static void validate_record_contents(Validation* validation, CbcValidationLocation location,
                                      CbcRecordSchema const* schema, uint32_t depth, Arena* arena) {
     validate_record_properties(validation, location, schema, depth);
@@ -659,6 +689,7 @@ static void validate_record_contents(Validation* validation, CbcValidationLocati
     }
 }
 
+// Validates a record within its expected kind/depth and owns temporary method-local label scope storage.
 static void visit_record(Validation* validation, CbcValidationLocation location, int expected, uint32_t depth) {
     CbcRecordSchema const* schema = prepare_record(validation, location, expected, depth);
     if (!schema) {
@@ -680,10 +711,12 @@ static void visit_record(Validation* validation, CbcValidationLocation location,
     arena_free(&arena);
 }
 
+// Classifies an operand name through the prepared vocabulary; unknown names return CBC_OPERAND_COUNT.
 static CbcOperandKind operand_kind(Validation const* validation, Entity name) {
     return cbc_vocabulary_operand(&validation->vocabulary, name);
 }
 
+// Checks named-pair shape, allowed operand alternatives, payload type/range, selectors and group members.
 static int visit_operand(Validation* validation, CbcValidationLocation location, CbcOperandKind expected,
                          uint32_t depth, Operand* result) {
     if (!enter(validation, location, depth)) {
@@ -812,6 +845,7 @@ static int visit_operand(Validation* validation, CbcValidationLocation location,
     return validation->status == CBC_VALID;
 }
 
+// Checks operand-bank/selector agreement, supported casts/branches, location restrictions and FPOWI widths.
 static int instruction_semantics(Validation* validation, CbcInstruction kind, Operand const* operands, uint32_t count) {
     if (!count) {
         return 1;
@@ -881,6 +915,7 @@ static int instruction_semantics(Validation* validation, CbcInstruction kind, Op
     }
 }
 
+// Checks instruction list structure, known name and exact arity before operand access.
 static CbcInstruction prepare_instruction(Validation* validation, CbcValidationLocation location, uint32_t depth) {
     if (!enter(validation, location, depth)) {
         return CBC_INSTR_COUNT;
@@ -905,6 +940,7 @@ static CbcInstruction prepare_instruction(Validation* validation, CbcValidationL
     return kind;
 }
 
+// Validates each operand against the instruction schema in operand order.
 static void validate_instruction_operands(Validation* validation, CbcValidationLocation location, CbcInstruction kind,
                                           uint32_t depth, Operand* operands) {
     EntityArray const* head = validation->universe->expressions[location.entity].entities;
@@ -915,6 +951,7 @@ static void validate_instruction_operands(Validation* validation, CbcValidationL
     }
 }
 
+// Validates instruction structure, operands and cross-operand semantic combinations in sequence.
 static void visit_instruction(Validation* validation, CbcValidationLocation location, uint32_t depth) {
     CbcInstruction kind = prepare_instruction(validation, location, depth);
     if (validation->status != CBC_VALID) {
@@ -931,6 +968,7 @@ static void visit_instruction(Validation* validation, CbcValidationLocation loca
     }
 }
 
+// Recursively checks generic expression structure and depth without imposing a CBC record schema.
 static void visit_generic(Validation* validation, CbcValidationLocation location, uint32_t depth) {
     if (!enter(validation, location, depth)) {
         return;
@@ -944,6 +982,7 @@ static void visit_generic(Validation* validation, CbcValidationLocation location
     }
 }
 
+// Validates a whole CBC file with prepared vocabulary and a reset optional first-error diagnostic.
 CbcValidationStatus cbc_validate_file(ExprUniverse const* universe, Entity root, CbcValidationError* error) {
     if (error) {
         *error = (CbcValidationError){CBC_VALID, ILLEGAL_ENTITY, ILLEGAL_ENTITY};
