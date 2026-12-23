@@ -118,7 +118,7 @@ void cbc_encode_foreign_libs(CbcEncoder* encoder, char const* name) {
 }
 
 static Entity collected_list(CbcEncoder* encoder, EntityLink* links) {
-    Arena scratch = ARENA_INITIALIZER;
+    ARENA_LOCAL(scratch, 4096);
     EntityBuffer values;
     entity_buffer_init(&values, &scratch);
     for (; links; links = links->next) {

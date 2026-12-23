@@ -72,7 +72,7 @@ static int symbol_safe(struct ExprString const* text) {
 static void node(Printer*, Entity, Style);
 
 static void map(Printer* printer, EntityArray const* entries, Style style) {
-    Arena arena = ARENA_INITIALIZER;
+    ARENA_LOCAL(arena, 512);
     size_t count = entries->count / 2;
     CbcProperty* properties = arena_zalloc(&arena, count * sizeof(*properties));
     for (size_t index = 0; index < count; index++) {

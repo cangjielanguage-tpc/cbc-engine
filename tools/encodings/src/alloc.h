@@ -3,8 +3,15 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#ifndef __cplusplus
+#include <stdalign.h>
+#endif
 
+#define ARENA_ALIGNMENT 16
 #define ARENA_INITIALIZER {0}
+#define ARENA_LOCAL(name, size)                                                                                       \
+    alignas(ARENA_ALIGNMENT) unsigned char name##_buffer[(size)];                                                      \
+    Arena name = {NULL, (uintptr_t)name##_buffer, (uintptr_t)(name##_buffer + sizeof(name##_buffer))}
 
 #ifdef __cplusplus
 extern "C" {

@@ -9,6 +9,61 @@ extern "C" {
 #include "cbc_binary_internal.h"
 #endif
 
+TEST(ArenaTest, LocalStorageIsAlignedAndOnlyZeroAllocationClearsBytes) {
+    ARENA_LOCAL(arena, 128);
+    auto start = arena.cursor;
+    auto end = arena.end;
+    std::memset(reinterpret_cast<void*>(start), 0x5a, end - start);
+    auto first = static_cast<unsigned char*>(arena_alloc(&arena, 17));
+    EXPECT_EQ(start, reinterpret_cast<uintptr_t>(first));
+    EXPECT_EQ(0u, reinterpret_cast<uintptr_t>(first) % ARENA_ALIGNMENT);
+    EXPECT_EQ(nullptr, arena.chunks);
+    for (unsigned index = 0; index < 17; index++) {
+        EXPECT_EQ(0x5a, first[index]);
+    }
+    auto zeroed = static_cast<unsigned char*>(arena_zalloc(&arena, 19));
+    EXPECT_EQ(start + 32, reinterpret_cast<uintptr_t>(zeroed));
+    for (unsigned index = 0; index < 19; index++) {
+        EXPECT_EQ(0, zeroed[index]);
+    }
+    EXPECT_EQ(0x5a, *reinterpret_cast<unsigned char*>(end - 1));
+    auto empty = arena_alloc(&arena, 0);
+    EXPECT_NE(nullptr, empty);
+    EXPECT_EQ(0u, reinterpret_cast<uintptr_t>(empty) % ARENA_ALIGNMENT);
+    arena_free(&arena);
+    EXPECT_EQ(nullptr, arena.chunks);
+    EXPECT_EQ(0u, arena.cursor);
+    EXPECT_EQ(0u, arena.end);
+    EXPECT_EQ(0x5a, first[0]);
+    arena_free(&arena);
+}
+
+TEST(ArenaTest, LocalStorageFallsBackToHeapWithoutInvalidatingEarlierAllocations) {
+    ARENA_LOCAL(arena, 64);
+    ARENA_LOCAL(other, 64);
+    auto first = static_cast<unsigned char*>(arena_alloc(&arena, 64));
+    std::memset(first, 0x5a, 64);
+    EXPECT_EQ(nullptr, arena.chunks);
+    auto second = static_cast<unsigned char*>(arena_alloc(&arena, 32));
+    ASSERT_NE(nullptr, arena.chunks);
+    std::memset(second, 0x6b, 32);
+    auto large = static_cast<unsigned char*>(arena_alloc(&arena, 3 * 1024 * 1024));
+    large[0] = 0x7c;
+    large[3 * 1024 * 1024 - 1] = 0x7d;
+    EXPECT_EQ(0x5a, first[63]);
+    EXPECT_EQ(0x6b, second[31]);
+    EXPECT_EQ(0x7c, large[0]);
+    EXPECT_EQ(0x7d, large[3 * 1024 * 1024 - 1]);
+    EXPECT_NE(first, arena_alloc(&other, 64));
+    EXPECT_EQ(nullptr, other.chunks);
+    arena_free(&arena);
+    EXPECT_EQ(0x5a, first[0]);
+    EXPECT_NE(nullptr, arena_alloc(&arena, 16));
+    EXPECT_NE(nullptr, arena.chunks);
+    arena_free(&arena);
+    arena_free(&other);
+}
+
 TEST(CbcRecordsTest, VocabularyClassifiesCompleteCatalogsWithoutFixedEntityNumbers) {
     Arena arena = ARENA_INITIALIZER;
     ExprUniverse universe{};

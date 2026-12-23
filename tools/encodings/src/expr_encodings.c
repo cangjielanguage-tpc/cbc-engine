@@ -50,7 +50,7 @@ void encode_expressions(ExprUniverse* universe, Entity root, char** result, uint
     if (root >= universe->expr_count) {
         xdie("root entity is out of range");
     }
-    Arena scratch_arena = ARENA_INITIALIZER;
+    ARENA_LOCAL(scratch_arena, 4096);
 
     Expression* expressions = universe->expressions;
     Tag* tags = universe->tags;
@@ -200,7 +200,7 @@ int decode_expressions(char const* data, uint32_t size, ExprUniverse* universe, 
     }
 
     int error = DECODE_OK;
-    Arena scratch_arena = ARENA_INITIALIZER;
+    ARENA_LOCAL(scratch_arena, 4096);
 
     uint32_t* offsets = arena_alloc(&scratch_arena, sizeof(*offsets) * expr_count);
     for (uint32_t i = 0; i < expr_count; i++) {

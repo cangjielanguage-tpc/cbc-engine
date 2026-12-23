@@ -699,7 +699,7 @@ static void visit_record(Validation* validation, CbcValidationLocation location,
     if (validation->status != CBC_VALID) {
         return;
     }
-    Arena arena = ARENA_INITIALIZER;
+    ARENA_LOCAL(arena, 1024);
     LabelScope labels = {.arena = &arena};
     labels.reference_tail = &labels.references;
     LabelScope* previous_labels = validation->labels;
@@ -993,7 +993,7 @@ CbcValidationStatus cbc_validate_file(ExprUniverse const* universe, Entity root,
         }
         return CBC_INVALID_ARGUMENT;
     }
-    Arena arena = ARENA_INITIALIZER;
+    ARENA_LOCAL(arena, 4096);
     Validation validation = {.universe = universe, .error = error};
     cbc_vocabulary_init(&validation.vocabulary, universe, &arena);
     CbcValidationLocation location = {root, ILLEGAL_ENTITY};

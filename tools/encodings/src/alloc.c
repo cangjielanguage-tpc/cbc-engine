@@ -7,7 +7,7 @@
 #include <stdlib.h>
 
 // 8 for 32 bit platforms and 16 bit for 64 bit platforms is enough for any standard C type.
-#define ALIGNMENT 16
+#define ALIGNMENT ARENA_ALIGNMENT
 #define ARENA_CHUNK_SIZE (2 * 1024 * 1024)
 
 struct Chunk {
@@ -19,15 +19,8 @@ struct Chunk {
 #define CHUNK_HEADER_SIZE offsetof(struct Chunk, memory)
 #define MANUAL_ALLOC_SIZE (1024 - CHUNK_HEADER_SIZE)
 
-static struct Chunk* chunk_free_list;
-
 static struct Chunk* new_chunk(struct Chunk** link, size_t chunk_size) {
     assert(sizeof(struct Chunk) <= chunk_size);
-    if (chunk_size == ARENA_CHUNK_SIZE && chunk_free_list) {
-        struct Chunk* chunk = chunk_free_list;
-        chunk_free_list = chunk->next;
-        return chunk;
-    }
     struct Chunk* mem = malloc(chunk_size);
     if (!mem) xdie("out of memory");
     mem->chunk_size = chunk_size;
@@ -67,12 +60,7 @@ void arena_free(Arena* arena) {
     struct Chunk* chunk = arena->chunks;
     while (chunk) {
         struct Chunk* next = chunk->next;
-        if (chunk->chunk_size == ARENA_CHUNK_SIZE) {
-            chunk->next = chunk_free_list;
-            chunk_free_list = chunk;
-        } else {
-            free(chunk);
-        }
+        free(chunk);
         chunk = next;
     }
     *arena = (Arena) {0};
