@@ -53,6 +53,25 @@ TEST_F(CbcApiTest, LabelBindingsCannotResolveReferencesInAnotherMethod) {
     Reject(File(List({Method(Body(first)), Method(Body(second))})), CBC_UNBOUND_LABEL);
 }
 
+TEST_F(CbcApiTest, MalformedInstructionsFailBeforeLabelPreparation) {
+    auto malformed = List({Text("instr.bind")});
+    auto segment = Map({Text("prop.etag"), Text("segment"),
+                        Text("prop.instructions"), List({malformed})});
+    auto body = cbc_make_method_code_with_metadata(file, segment, zero, zero, zero, zero, zero,
+                                                   empty, empty, empty, empty);
+    Reject(File(List({Method(body)})), CBC_INVALID_ARITY);
+}
+
+TEST_F(CbcApiTest, InstructionErrorsPrecedeUnboundLabelChecks) {
+    auto code = cbc_code_create(file);
+    cbc_code_emit_jump(code, cbc_code_new_label(code));
+    cbc_code_emit_mov(code, CBC_WIDTH_32, 15, 16);
+    CbcValidationError error{};
+    ASSERT_EQ(CBC_SEMANTIC_ERROR, cbc_file_validate(file, Program(code), &error));
+    EXPECT_EQ(CBC_INVALID_VALUE, error.code);
+    EXPECT_EQ(Number(15), error.entity);
+}
+
 TEST_F(CbcApiTest, ForwardBackwardAndRepeatedLabelReferencesValidate) {
     auto code = cbc_code_create(file);
     auto start = cbc_code_new_label(code);
