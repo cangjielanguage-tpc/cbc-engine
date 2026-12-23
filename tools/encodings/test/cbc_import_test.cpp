@@ -2,6 +2,7 @@
     #include "cbc_binary.h"
 #endif
 #include "cbc_decode.h"
+#include "cbc_test_support.h"
 #include "cbc_print.h"
 #include "engine/engine.h"
 #include "engine/image/io/filesystem.h"
@@ -18,6 +19,59 @@ extern "C" {
 #include <string>
 
 #ifdef CBC_WIP_ENCODER
+TEST_F(CbcApiTest, ImportPreservesBranchTargetsAndTerminalMetadata)
+{
+    auto code = cbc_code_create(file);
+    auto start = cbc_code_new_label(code);
+    auto forward = cbc_code_new_label(code);
+    auto end = cbc_code_new_label(code);
+    cbc_code_bind_label(code, start);
+    cbc_code_emit_movi(code, CBC_WIDTH_64, 3, 16384);
+    cbc_code_emit_bcc32i(code, CBC_BRANCH_EQ, 3, 128, forward);
+    cbc_code_emit_bcc32_ireg(code, CBC_BRANCH_NE, 3, 5, forward);
+    cbc_code_emit_jump(code, start);
+    cbc_code_bind_label(code, forward);
+    cbc_code_emit_return_ireg(code, CBC_RETURN_RET32, 3);
+    cbc_code_bind_label(code, end);
+    auto absent = CBC_INVALID_VALUE_HANDLE;
+    auto metadata = cbc_code_metadata(code, end, absent, absent, absent, absent, absent, Number(42));
+    auto root = File(List({Method(Body(code, empty, List({metadata})))}));
+    ASSERT_EQ(CBC_SUCCESS, cbc_file_validate(file, root, nullptr));
+    CbcBuffer binary{};
+    char const* error = nullptr;
+    ASSERT_TRUE(cbc_encode_binary(file, root, &binary, &error)) << (error ? error : "");
+    std::unique_ptr<CbcBuffer, decltype(&cbc_buffer_release)> cleanup(&binary, cbc_buffer_release);
+    auto path = std::filesystem::temp_directory_path() / "cbc-import-branch-boundaries.cbc";
+    {
+        std::ofstream stream(path, std::ios::binary);
+        stream.write(reinterpret_cast<char const*>(binary.data), binary.size);
+        ASSERT_TRUE(stream.good());
+    }
+    Options::SetOption(Engine::g_tables, "engine.cbc.only", "true");
+    auto source = IO::OpenFile(path.string());
+    ASSERT_TRUE(source);
+    Engine::Loader loader;
+    ASSERT_TRUE(loader.Load(std::move(*source), path.string()));
+    std::unique_ptr<Engine::Engine> engine(&loader.Build());
+    Engine::Session session(*engine);
+    std::unique_ptr<CbcFile, decltype(&cbc_file_destroy)> decoded(cbc_file_create(), cbc_file_destroy);
+    auto result = CbcEncoding::DecodeFile(decoded.get(), session, engine->Files()[0].Id());
+    ASSERT_EQ(nullptr, result.error) << (result.error ? result.error : "");
+    ASSERT_EQ(CBC_SUCCESS, cbc_file_validate(decoded.get(), result.root, nullptr));
+    std::string text;
+    cbc_file_print(decoded.get(), result.root, Append, &text);
+    for (auto expected : {"16384", "128", "prop.source.line 42", "bcc32i", "bcc32", "jump"}) {
+        EXPECT_NE(std::string::npos, text.find(expected)) << expected;
+    }
+    CbcBuffer repeated{};
+    ASSERT_TRUE(cbc_encode_binary(decoded.get(), result.root, &repeated, &error)) << (error ? error : "");
+    std::unique_ptr<CbcBuffer, decltype(&cbc_buffer_release)> repeatedCleanup(&repeated, cbc_buffer_release);
+    ASSERT_EQ(binary.size, repeated.size);
+    EXPECT_EQ(0, std::memcmp(binary.data, repeated.data, binary.size));
+    std::filesystem::remove(path);
+    Options::SetOption(Engine::g_tables, "engine.cbc.only", "false");
+}
+
 TEST(CbcImportTest, PublicCopyLocationsRoundtripWithoutSourceLifetime)
 {
     Options::SetOption(Engine::g_tables, "engine.cbc.only", "true");

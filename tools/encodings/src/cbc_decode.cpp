@@ -470,21 +470,16 @@ struct Importer {
     }
 };
 
-struct Instructions : Cbc::IsaParser {
+struct InstructionState {
     Importer& importer;
     CbcCode* code;
     std::map<uint32_t, CbcLabel const*> labels;
     std::set<uint32_t> boundaries;
-    bool collecting = true;
 
-    /* Reuse the engine parser while retaining semantic boundary identities. */
-    Instructions(Importer& importer, Image::Code& source)
-        : IsaParser(source),
-          importer(importer),
-          code(cbc_code_create(importer.output))
+    explicit InstructionState(Importer& importer)
+        : importer(importer), code(cbc_code_create(importer.output))
     {}
 
-    /* Find or allocate a label for a physical byte boundary. */
     CbcLabel const* Label(uint32_t position)
     {
         auto& label = labels[position];
@@ -493,27 +488,202 @@ struct Instructions : Cbc::IsaParser {
         }
         return label;
     }
+};
 
-    /* Branch displacements are relative to the engine parser's end cursor. */
+struct InstructionParser : Cbc::IsaParser {
+    InstructionState& state;
+    Importer& importer;
+    CbcCode* code;
+
+    InstructionParser(InstructionState& state, Image::Code& source)
+        : IsaParser(source), state(state), importer(state.importer), code(state.code)
+    {}
+
     CbcLabel const* Target(int64_t delta)
     {
         int64_t position = reader.Cursor() - reader.Start() + delta;
         if (position < 0 || position > reader.End() - reader.Start()) {
             importer.Fail("branch target outside method");
-            return Label(0);
+            return state.Label(0);
         }
-        return Label(static_cast<uint32_t>(position));
+        return state.Label(static_cast<uint32_t>(position));
+    }
+};
+
+struct InstructionCollector : InstructionParser {
+    using InstructionParser::InstructionParser;
+
+    void ParseOne() override
+    {
+        state.boundaries.insert(static_cast<uint32_t>(reader.Cursor() - reader.Start()));
+        IsaParser::ParseOne();
     }
 
-    /* Capture boundaries in pass one and bind only requested labels in pass two. */
+    void End() override
+    {
+        state.boundaries.insert(static_cast<uint32_t>(reader.End() - reader.Start()));
+    }
+
+    void Bcc(Format::Width, Format::CC, AnyReg, AnyReg, int64_t delta) override { Target(delta); }
+    void BccImm(Format::Width, Format::CC, IReg, uint64_t, int64_t delta) override { Target(delta); }
+    void Jump(int64_t delta) override { Target(delta); }
+    void Nop() override {}
+    void Mov(Format::Width, IReg, IReg) override {}
+    void FMov(Format::Width, FReg, FReg) override {}
+    void FloatToInt(Format::Width, IReg, FReg) override {}
+    void IntToFloat(Format::Width, FReg, IReg) override {}
+    void MovRef(IReg, IReg) override {}
+    void MovImm(Format::Width, IReg, uint64_t) override {}
+    void Binary(Format::Common, Format::Width, IReg, IReg, IReg) override {}
+    void BinaryImm(Format::Common, Format::Width, IReg, IReg, uint64_t) override {}
+    void CBinary(Format::Checked, Format::Width, IReg, IReg, IReg) override {}
+    void CBinaryImm(Format::Checked, Format::Width, IReg, IReg, uint64_t) override {}
+    void SBinary(Format::Saturating, Format::Width, IReg, IReg, IReg) override {}
+    void SBinaryImm(Format::Saturating, Format::Width, IReg, IReg, uint64_t) override {}
+    void FMovImm(FReg, Utils::Float16) override {}
+    void FMovImm(Format::Width, FReg, double) override {}
+    void FBinary(Format::FloatOperations, Format::Width, FReg, FReg, FReg) override {}
+    void FUnary(Format::FloatOperations, Format::Width, FReg, FReg) override {}
+    void Cast(Format::CastType::Pair, AnyReg, AnyReg) override {}
+    void CheckedCast(Format::CastType::Pair, AnyReg, AnyReg) override {}
+    void MovBasePtr(IReg, bool) override {}
+    void BFX(IReg, IReg, Format::Width, Format::Width, bool, uint8_t, uint8_t) override {}
+    void PrepareRecord(uint16_t) override {}
+    void NewArr(IReg, IReg, uint32_t) override {}
+    void NewArrGeneric(IReg, IReg, IReg) override {}
+    void GcPoint() override {}
+    void LoadTailParam(AnyReg, IReg, int64_t, Format::LoadAccessKind) override {}
+    void LoadRawMemory(AnyReg, IReg, int64_t, Format::LoadAccessKind) override {}
+    void StoreRawMemory(AnyReg, IReg, int64_t, Format::StoreAccessKind) override {}
+    void TypeSize(IReg, IReg) override {}
+    void TypeAlign(IReg, IReg) override {}
+    void TypeSizeSig(IReg, uint32_t) override {}
+    void TypeAlignSig(IReg, uint32_t) override {}
+    void LoadStackRec(IReg, uint16_t) override {}
+    void LoadStatic(AnyReg, uint32_t) override {}
+    void StoreStatic(AnyReg, uint32_t) override {}
+    void LoadField(IReg, AnyReg, uint32_t) override {}
+    void StoreField(IReg, AnyReg, uint32_t) override {}
+    void AssignGeneric(IReg, IReg, IReg) override {}
+    void InstanceOfGeneric(IReg, IReg, IReg) override {}
+    void LoadTypeInfoGeneric(IReg, uint32_t) override {}
+    void LoadTypeInfoSig(IReg, uint32_t) override {}
+    void NewObj(IReg, uint32_t) override {}
+    void CallDirect(uint32_t, Utils::Span<const Location>) override {}
+    void CallVirtual(uint32_t, Utils::Span<const Location>) override {}
+    void CallInterf(uint32_t, Utils::Span<const Location>) override {}
+    void CallInterfGeneric(uint16_t, uint32_t, Utils::Span<const Location>) override {}
+    void Spawn(IReg, uint32_t) override {}
+    void SpawnFuture(IReg, uint32_t) override {}
+    void CallClosure(uint32_t, bool, Utils::Span<const Location>) override {}
+    void NewClosure(IReg, uint32_t) override {}
+    void NewClosureGeneric(IReg, uint32_t) override {}
+    void NewObjGeneric(IReg, uint32_t) override {}
+    void Scc(Format::Width, Format::CC, IReg, AnyReg, AnyReg) override {}
+    void SccImm(Format::Width, Format::CC, IReg, IReg, uint64_t) override {}
+    void Ret(Format::Width, IReg) override {}
+    void FRet(Format::Width, FReg) override {}
+    void RetRef(IReg) override {}
+    void DivCheck(IReg) override {}
+    void NullCheck(IReg) override {}
+    void Catch(IReg) override {}
+    void Throw(IReg) override {}
+    void InstanceOf(IReg, IReg, uint32_t) override {}
+    void LoadTypeInfoObj(IReg, IReg) override {}
+    void InitObj(uint16_t) override {}
+    void InitString(uint16_t, uint32_t) override {}
+    void ArrayLength(IReg, IReg) override {}
+    void ArrayIndexCheck(IReg, IReg) override {}
+    void LoadUntyped(AnyReg, Format::LoadAccessKind, uint16_t) override {}
+    void StoreUntyped(AnyReg, Format::StoreAccessKind, uint16_t) override {}
+    void StoreUntypedImm(uint64_t, uint16_t) override {}
+    void LoadTyped(AnyReg, uint16_t, uint16_t) override {}
+    void StoreTyped(AnyReg, uint16_t, uint16_t) override {}
+    void StoreTypedImm(uint64_t, uint16_t, uint16_t) override {}
+    void LoadArray(AnyReg, Format::LoadAccessKind, IReg, IReg) override {}
+    void StoreArray(AnyReg, Format::StoreAccessKind, IReg, IReg) override {}
+    void TypeArg(IReg, int, IReg) override {}
+    void Box(AnyReg, IReg, uint32_t) override {}
+    void BoxGeneric(IReg, IReg, IReg) override {}
+    void BoxT(uint16_t, IReg) override {}
+    void BoxTGeneric(uint16_t, IReg, IReg) override {}
+    void Unbox(AnyReg, IReg, uint32_t) override {}
+    void UnboxT(uint16_t, IReg) override {}
+    void Offset(IReg, IReg, uint32_t, bool) override {}
+    void TagGeneric(IReg, IReg, IReg, uint32_t) override {}
+    void PayloadGeneric(IReg, IReg, IReg, IReg, uint32_t) override {}
+    void NewNoneGeneric(IReg, IReg, IReg, uint32_t) override {}
+    void NewSomeGeneric(IReg, IReg, IReg, IReg, uint32_t) override {}
+    void AtomicLoad(IReg, IReg, uint32_t) override {}
+    void AtomicStore(IReg, IReg, uint32_t) override {}
+    void CAS(IReg, IReg, IReg, IReg, uint32_t) override {}
+    void AtomicSwap(IReg, IReg, IReg, uint32_t) override {}
+    void AtomicFetchAdd(IReg, IReg, IReg, uint32_t) override {}
+    void AtomicFetchSub(IReg, IReg, IReg, uint32_t) override {}
+    void AtomicFetchAnd(IReg, IReg, IReg, uint32_t) override {}
+    void AtomicFetchOr(IReg, IReg, IReg, uint32_t) override {}
+    void AtomicFetchXor(IReg, IReg, IReg, uint32_t) override {}
+    void Ld(AnyReg, IReg, uint32_t) override {}
+    void LdStatic(AnyReg, uint32_t) override {}
+    void LdTyped(AnyReg, uint16_t, uint32_t) override {}
+    void LdDerived(AnyReg, IReg, IReg, uint32_t) override {}
+    void LdGeneric(IReg, IReg, IReg, IReg, uint32_t) override {}
+    void Lea(IReg, IReg, uint32_t) override {}
+    void LeaStatic(IReg, IReg, uint32_t) override {}
+    void LeaGeneric(IReg, IReg, IReg, uint32_t) override {}
+    void LeaBox(IReg, IReg) override {}
+    void LeaCForeign(IReg, uint32_t) override {}
+    void CallCFunc(IReg, uint32_t, Utils::Span<const Location>) override {}
+    void St(AnyReg, IReg, uint32_t) override {}
+    void StStatic(AnyReg, uint32_t) override {}
+    void StTyped(AnyReg, uint16_t, uint32_t) override {}
+    void StDerived(AnyReg, IReg, IReg, uint32_t) override {}
+    void StGeneric(IReg, IReg, IReg, IReg, uint32_t) override {}
+    void Copy(IReg, IReg, IReg, IReg, uint32_t) override {}
+    void CopyGeneric(IReg, IReg, IReg, IReg, IReg) override {}
+    void CopyLocal(IReg, IReg, uint32_t) override {}
+    void CopyToLocal(IReg, IReg, IReg, uint32_t) override {}
+    void CopyFromLocal(IReg, IReg, IReg, uint32_t) override {}
+    void CopyLocalGeneric(IReg, IReg, IReg) override {}
+    void CopyToLocalGeneric(IReg, IReg, IReg, IReg) override {}
+    void CopyFromLocalGeneric(IReg, IReg, IReg, IReg) override {}
+    void CopyTypeSlot(uint16_t, uint16_t) override {}
+    void CopyToTypeSlot(uint16_t, IReg, IReg) override {}
+    void CopyFromTypeSlot(IReg, IReg, uint16_t) override {}
+    void CopyTypeSlotGeneric(uint16_t, uint16_t, IReg) override {}
+    void CopyToTypeSlotGeneric(uint16_t, IReg, IReg, IReg) override {}
+    void CopyFromTypeSlotGeneric(IReg, IReg, uint16_t, IReg) override {}
+    void LeaIndex(IReg, IReg, IReg, uint32_t) override {}
+    void LeaIndexGeneric(IReg, IReg, IReg, IReg) override {}
+    void LeaConstIndexGeneric(IReg, IReg, int64_t, IReg) override {}
+    void ZeroVal(AnyReg, IReg) override {}
+    void FMathUnary16(Format::FloatMathOp, FReg, FReg) override {}
+    void FMathUnary32(Format::FloatMathOp, FReg, FReg) override {}
+    void FMathUnary64(Format::FloatMathOp, FReg, FReg) override {}
+    void FPowi32(FReg, FReg, IReg) override {}
+    void FPowi64(FReg, FReg, IReg) override {}
+};
+
+struct InstructionEmitter : InstructionParser {
+    using InstructionParser::InstructionParser;
+
     void ParseOne() override
     {
         auto position = static_cast<uint32_t>(reader.Cursor() - reader.Start());
-        boundaries.insert(position);
-        if (!collecting && labels.count(position)) {
-            cbc_code_bind_label(code, Label(position));
+        auto label = state.labels.find(position);
+        if (label != state.labels.end()) {
+            cbc_code_bind_label(code, label->second);
         }
         IsaParser::ParseOne();
+    }
+
+    void End() override
+    {
+        auto position = static_cast<uint32_t>(reader.End() - reader.Start());
+        auto label = state.labels.find(position);
+        if (label != state.labels.end()) {
+            cbc_code_bind_label(code, label->second);
+        }
     }
 
     /* Convert a physical condition selector without relying on enum ordering. */
@@ -566,22 +736,9 @@ struct Instructions : Cbc::IsaParser {
         return Importer::IsFloat(importer.Reference(type));
     }
 
-    void Emit(Image::Code& source)
-    {
-        reader     = Decoder::FatByteReader(source.codePtr, source.codePtr, source.codePtr + source.codeSize);
-        collecting = false;
-        ParseAll();
-        if (labels.count(source.codeSize)) {
-            cbc_code_bind_label(code, Label(source.codeSize));
-        }
-    }
-
     void Bcc(Format::Width width, Format::CC cc, AnyReg left, AnyReg right, int64_t delta) override
     {
         auto target = Target(delta);
-        if (collecting) {
-            return;
-        }
         if (cc.IsFloatingPoint()) {
             if (width == Format::Width::W16) {
                 cbc_code_emit_bcc16(code, Condition(cc), left, right, target);
@@ -600,44 +757,30 @@ struct Instructions : Cbc::IsaParser {
     void BccImm(Format::Width width, Format::CC cc, IReg l, uint64_t imm, int64_t delta) override
     {
         auto target = Target(delta);
-        if (!collecting) {
-            if (width == Cbc::Format::Width::W32) {
-                cbc_code_emit_bcc32i(code, Condition(cc), l.Raw(), imm, target);
-            } else {
-                cbc_code_emit_bcc64i(code, Condition(cc), l.Raw(), imm, target);
-            }
+        if (width == Cbc::Format::Width::W32) {
+            cbc_code_emit_bcc32i(code, Condition(cc), l.Raw(), imm, target);
+        } else {
+            cbc_code_emit_bcc64i(code, Condition(cc), l.Raw(), imm, target);
         }
     }
 
     void Jump(int64_t delta) override
     {
-        auto target = Target(delta);
-        if (!collecting) {
-            cbc_code_emit_jump(code, target);
-        }
+        cbc_code_emit_jump(code, Target(delta));
     }
 
     void Nop() override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_nop(code);
     }
 
     void Mov(Format::Width width, IReg d, IReg s) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_mov(code, static_cast<CbcWidth>(static_cast<Cbc::Format::Width::Value>(width)), d.Raw(), s.Raw());
     }
 
     void FMov(Format::Width width, FReg d, FReg s) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_fmov(
             code, static_cast<CbcWidth>(static_cast<Cbc::Format::Width::Value>(width)), d.Raw(), s.Raw()
         );
@@ -645,41 +788,26 @@ struct Instructions : Cbc::IsaParser {
 
     void FloatToInt(Format::Width width, IReg d, FReg s) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_f2i(code, static_cast<CbcWidth>(static_cast<Cbc::Format::Width::Value>(width)), d.Raw(), s.Raw());
     }
 
     void IntToFloat(Format::Width width, FReg d, IReg s) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_i2f(code, static_cast<CbcWidth>(static_cast<Cbc::Format::Width::Value>(width)), d.Raw(), s.Raw());
     }
 
     void MovRef(IReg d, IReg s) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_mov_ref(code, d.Raw(), s.Raw());
     }
 
     void MovImm(Format::Width width, IReg d, uint64_t value) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_movi(code, static_cast<CbcWidth>(static_cast<Cbc::Format::Width::Value>(width)), d.Raw(), value);
     }
 
     void Binary(Format::Common op, Format::Width width, IReg d, IReg l, IReg r) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_common(
             code,
             static_cast<CbcCommonOp>(static_cast<Cbc::Format::Common::Value>(op)),
@@ -692,9 +820,6 @@ struct Instructions : Cbc::IsaParser {
 
     void BinaryImm(Format::Common op, Format::Width width, IReg d, IReg l, uint64_t value) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_commoni(
             code,
             static_cast<CbcCommonOp>(static_cast<Cbc::Format::Common::Value>(op)),
@@ -707,9 +832,6 @@ struct Instructions : Cbc::IsaParser {
 
     void CBinary(Format::Checked op, Format::Width width, IReg d, IReg l, IReg r) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_checked(
             code,
             static_cast<CbcCheckedOp>(static_cast<Cbc::Format::Checked::Value>(op)),
@@ -722,9 +844,6 @@ struct Instructions : Cbc::IsaParser {
 
     void CBinaryImm(Format::Checked op, Format::Width width, IReg d, IReg l, uint64_t value) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_checkedi(
             code,
             static_cast<CbcCheckedOp>(static_cast<Cbc::Format::Checked::Value>(op)),
@@ -737,9 +856,6 @@ struct Instructions : Cbc::IsaParser {
 
     void SBinary(Format::Saturating op, Format::Width width, IReg d, IReg l, IReg r) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_saturating(
             code,
             static_cast<CbcSaturatingOp>(static_cast<Cbc::Format::Saturating::Value>(op)),
@@ -752,9 +868,6 @@ struct Instructions : Cbc::IsaParser {
 
     void SBinaryImm(Format::Saturating op, Format::Width width, IReg d, IReg l, uint64_t value) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_saturatingi(
             code,
             static_cast<CbcSaturatingOp>(static_cast<Cbc::Format::Saturating::Value>(op)),
@@ -767,9 +880,6 @@ struct Instructions : Cbc::IsaParser {
 
     void FMovImm(FReg d, Utils::Float16 value) override
     {
-        if (collecting) {
-            return;
-        }
         uint16_t bits = Utils::Float16Bits(value);
         double widened;
         if ((bits & 0x7c00) == 0x7c00 && (bits & 0x03ff)) {
@@ -784,17 +894,11 @@ struct Instructions : Cbc::IsaParser {
 
     void FMovImm(Format::Width width, FReg d, double value) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_fmovi(code, static_cast<CbcWidth>(static_cast<Cbc::Format::Width::Value>(width)), d.Raw(), value);
     }
 
     void FBinary(Format::FloatOperations op, Format::Width width, FReg d, FReg l, FReg r) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_fbin(
             code,
             op == Cbc::Format::FloatOperations::FPOW
@@ -809,9 +913,6 @@ struct Instructions : Cbc::IsaParser {
 
     void FUnary(Format::FloatOperations op, Format::Width width, FReg d, FReg s) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_funary(
             code,
             op == Cbc::Format::FloatOperations::FNEG   ? CBC_FUNARY_NEG
@@ -825,9 +926,6 @@ struct Instructions : Cbc::IsaParser {
 
     void Cast(Format::CastType::Pair cast, AnyReg to, AnyReg from) override
     {
-        if (collecting) {
-            return;
-        }
         auto fromType = static_cast<CbcCastType>(cast.from);
         auto toType   = static_cast<CbcCastType>(cast.to);
         if (Cbc::Format::CastType::IsFloatingPoint(cast.to)) {
@@ -845,9 +943,6 @@ struct Instructions : Cbc::IsaParser {
 
     void CheckedCast(Format::CastType::Pair cast, AnyReg to, AnyReg from) override
     {
-        if (collecting) {
-            return;
-        }
         auto fromType = static_cast<CbcCastType>(cast.from);
         auto toType   = static_cast<CbcCastType>(cast.to);
         if (Cbc::Format::CastType::IsFloatingPoint(cast.from)) {
@@ -859,9 +954,6 @@ struct Instructions : Cbc::IsaParser {
 
     void MovBasePtr(IReg dst, bool local) override
     {
-        if (collecting) {
-            return;
-        }
         if (local) {
             cbc_code_emit_mov_bp_local(code, dst.Raw());
         } else {
@@ -871,9 +963,6 @@ struct Instructions : Cbc::IsaParser {
 
     void BFX(IReg dst, IReg src, Format::Width resW, Format::Width argW, bool sx, uint8_t offset, uint8_t size) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_bfx(
             code,
             dst.Raw(),
@@ -890,43 +979,28 @@ struct Instructions : Cbc::IsaParser {
 
     void PrepareRecord(uint16_t ts) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_prepare_record(code, ts);
     }
 
     void NewArr(IReg dst, IReg len, uint32_t type) override
     {
-        if (collecting) {
-            return;
-        }
         assert(dst == Cbc::IReg::IR1 && len == Cbc::IReg::IR2);
         cbc_code_emit_new_array(code, importer.Type(type));
     }
 
     void NewArrGeneric(IReg dst, IReg len, IReg ti) override
     {
-        if (collecting) {
-            return;
-        }
         assert(dst == Cbc::IReg::IR1 && len == Cbc::IReg::IR2);
         cbc_code_emit_new_array_generic(code, ti.Raw());
     }
 
     void GcPoint() override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_gc_point(code);
     }
 
     void LoadTailParam(AnyReg dst, IReg tailReg, int64_t number, Format::LoadAccessKind ldk) override
     {
-        if (collecting) {
-            return;
-        }
         if (ldk.IsFloat()) {
             cbc_code_emit_load_tail_param_freg(
                 code,
@@ -948,9 +1022,6 @@ struct Instructions : Cbc::IsaParser {
 
     void LoadRawMemory(AnyReg dst, IReg base, int64_t offset, Format::LoadAccessKind ldk) override
     {
-        if (collecting) {
-            return;
-        }
         if (ldk.IsFloat()) {
             cbc_code_emit_load_raw_memory_freg(
                 code,
@@ -972,9 +1043,6 @@ struct Instructions : Cbc::IsaParser {
 
     void StoreRawMemory(AnyReg src, IReg base, int64_t offset, Format::StoreAccessKind stk) override
     {
-        if (collecting) {
-            return;
-        }
         if (stk.IsFloat()) {
             cbc_code_emit_store_raw_memory_freg(
                 code,
@@ -996,49 +1064,31 @@ struct Instructions : Cbc::IsaParser {
 
     void TypeSize(IReg dst, IReg ti) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_type_size(code, dst.Raw(), ti.Raw());
     }
 
     void TypeAlign(IReg dst, IReg ti) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_type_align(code, dst.Raw(), ti.Raw());
     }
 
     void TypeSizeSig(IReg dst, uint32_t typeId) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_type_size_sig(code, dst.Raw(), importer.Type(typeId));
     }
 
     void TypeAlignSig(IReg dst, uint32_t typeId) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_type_align_sig(code, dst.Raw(), importer.Type(typeId));
     }
 
     void LoadStackRec(IReg r, uint16_t ts) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_load_stack_rec(code, r.Raw(), ts);
     }
 
     void LoadStatic(AnyReg r, uint32_t field) override
     {
-        if (collecting) {
-            return;
-        }
         if (FloatField(field)) {
             cbc_code_emit_ld_static_freg(code, r, importer.FieldRef(field));
         } else {
@@ -1048,9 +1098,6 @@ struct Instructions : Cbc::IsaParser {
 
     void StoreStatic(AnyReg r, uint32_t field) override
     {
-        if (collecting) {
-            return;
-        }
         if (FloatField(field)) {
             cbc_code_emit_st_static_freg(code, r, importer.FieldRef(field));
         } else {
@@ -1060,9 +1107,6 @@ struct Instructions : Cbc::IsaParser {
 
     void LoadField(IReg rb, AnyReg rs, uint32_t field) override
     {
-        if (collecting) {
-            return;
-        }
         if (FloatField(field)) {
             cbc_code_emit_ld_freg(code, rs, rb.Raw(), importer.FieldRef(field));
         } else {
@@ -1072,9 +1116,6 @@ struct Instructions : Cbc::IsaParser {
 
     void StoreField(IReg rb, AnyReg rd, uint32_t field) override
     {
-        if (collecting) {
-            return;
-        }
         if (FloatField(field)) {
             cbc_code_emit_st_freg(code, rd, rb.Raw(), importer.FieldRef(field));
         } else {
@@ -1084,98 +1125,62 @@ struct Instructions : Cbc::IsaParser {
 
     void AssignGeneric(IReg dst, IReg src, IReg ti) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_assign_generic(code, dst.Raw(), src.Raw(), ti.Raw());
     }
 
     void InstanceOfGeneric(IReg dst, IReg obj, IReg ti) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_instance_of_generic(code, dst.Raw(), obj.Raw(), ti.Raw());
     }
 
     void LoadTypeInfoGeneric(IReg dst, uint32_t typeId) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_load_type_info_generic(code, dst.Raw(), importer.Type(typeId));
     }
 
     void LoadTypeInfoSig(IReg dst, uint32_t type) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_load_type_info_sig(code, dst.Raw(), importer.Type(type));
     }
 
     void NewObj(IReg dst, uint32_t type) override
     {
-        if (collecting) {
-            return;
-        }
         assert(dst == Cbc::IReg::IR1);
         cbc_code_emit_new_obj(code, importer.Type(type));
     }
 
     void CallDirect(uint32_t method, Utils::Span<const Location> args) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_call_direct(code, importer.MethodRef(method, 0), Arguments(args));
     }
 
     void CallVirtual(uint32_t method, Utils::Span<const Location> args) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_call_virt(code, importer.MethodRef(method, 1), Arguments(args));
     }
 
     void CallInterf(uint32_t method, Utils::Span<const Location> args) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_call_interf(code, importer.MethodRef(method, 2), Arguments(args));
     }
 
     void CallInterfGeneric(uint16_t argNum, uint32_t method, Utils::Span<const Location> args) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_call_interf_generic(code, importer.MethodRef(method, 2), Arguments(args));
     }
 
     void Spawn(IReg closure, uint32_t type) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_spawn(code, closure.Raw(), importer.Type(type));
     }
 
     void SpawnFuture(IReg future, uint32_t type) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_spawn_future(code, future.Raw(), importer.Type(type));
     }
 
     void CallClosure(uint32_t type, bool generic, Utils::Span<const Location> args) override
     {
-        if (collecting) {
-            return;
-        }
         if (generic) {
             cbc_code_emit_call_closure_generic(code, importer.Type(type), Arguments(args));
         } else {
@@ -1185,33 +1190,21 @@ struct Instructions : Cbc::IsaParser {
 
     void NewClosure(IReg dst, uint32_t type) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_new_closure(code, dst.Raw(), importer.Type(type));
     }
 
     void NewClosureGeneric(IReg ti, uint32_t typeId) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_new_closure_generic(code, ti.Raw(), importer.Type(typeId));
     }
 
     void NewObjGeneric(IReg ti, uint32_t typeId) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_new_obj_generic(code, ti.Raw(), importer.Type(typeId));
     }
 
     void Scc(Format::Width width, Format::CC cc, IReg d, AnyReg l, AnyReg r) override
     {
-        if (collecting) {
-            return;
-        }
         if (cc.IsFloatingPoint()) {
             if (width == Cbc::Format::Width::W16) {
                 cbc_code_emit_scc16(code, Condition(cc), d.Raw(), l, r);
@@ -1229,9 +1222,6 @@ struct Instructions : Cbc::IsaParser {
 
     void SccImm(Format::Width width, Format::CC cc, IReg d, IReg l, uint64_t imm) override
     {
-        if (collecting) {
-            return;
-        }
         if (width == Cbc::Format::Width::W32) {
             cbc_code_emit_scc32i(code, Condition(cc), d.Raw(), l.Raw(), imm);
         } else {
@@ -1241,9 +1231,6 @@ struct Instructions : Cbc::IsaParser {
 
     void Ret(Format::Width width, IReg src) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_return_ireg(
             code, width == Cbc::Format::Width::W32 ? CBC_RETURN_RET32 : CBC_RETURN_RET64, src.Raw()
         );
@@ -1251,9 +1238,6 @@ struct Instructions : Cbc::IsaParser {
 
     void FRet(Format::Width width, FReg src) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_return_freg(
             code,
             width == Cbc::Format::Width::W16   ? CBC_RETURN_FRET16
@@ -1265,97 +1249,61 @@ struct Instructions : Cbc::IsaParser {
 
     void RetRef(IReg src) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_return_ireg(code, CBC_RETURN_RET_REF, src.Raw());
     }
 
     void DivCheck(IReg reg) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_divisor_check(code, reg.Raw());
     }
 
     void NullCheck(IReg reg) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_null_check(code, reg.Raw());
     }
 
     void Catch(IReg reg) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_catch(code, reg.Raw());
     }
 
     void Throw(IReg reg) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_throw(code, reg.Raw());
     }
 
     void InstanceOf(IReg dst, IReg obj, uint32_t type) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_instance_of(code, dst.Raw(), obj.Raw(), importer.Type(type));
     }
 
     void LoadTypeInfoObj(IReg dst, IReg obj) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_load_type_info_obj(code, dst.Raw(), obj.Raw());
     }
 
     void InitObj(uint16_t ts) override
     {
-        if (collecting) {
-            return;
-        }
     }
 
     void InitString(uint16_t ts, uint32_t offset) override
     {
-        if (collecting) {
-            return;
-        }
         auto value = importer.Text(Image::Identifier(Image::Offset<Image::String>(offset), importer.image.Id()));
         cbc_code_emit_init_string(code, ts, cbc_make_string_literal(importer.output, value));
     }
 
     void ArrayLength(IReg dst, IReg arr) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_array_length(code, dst.Raw(), arr.Raw());
     }
 
     void ArrayIndexCheck(IReg length, IReg index) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_array_index_check(code, length.Raw(), index.Raw());
     }
 
     void LoadUntyped(AnyReg dst, Format::LoadAccessKind ldk, uint16_t us) override
     {
-        if (collecting) {
-            return;
-        }
         if (ldk.IsFloat()) {
             cbc_code_emit_load_untyped_freg(
                 code, static_cast<CbcLoadAccessKind>(static_cast<Cbc::Format::LoadAccessKind::Value>(ldk)), dst, us
@@ -1369,9 +1317,6 @@ struct Instructions : Cbc::IsaParser {
 
     void StoreUntyped(AnyReg src, Format::StoreAccessKind stk, uint16_t us) override
     {
-        if (collecting) {
-            return;
-        }
         if (stk.IsFloat()) {
             cbc_code_emit_store_untyped_freg(
                 code, static_cast<CbcStoreAccessKind>(static_cast<Cbc::Format::StoreAccessKind::Value>(stk)), src, us
@@ -1385,17 +1330,11 @@ struct Instructions : Cbc::IsaParser {
 
     void StoreUntypedImm(uint64_t imm, uint16_t us) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_store_untyped_imm(code, imm, us);
     }
 
     void LoadTyped(AnyReg dst, uint16_t ts, uint16_t field) override
     {
-        if (collecting) {
-            return;
-        }
         if (FloatField(field)) {
             cbc_code_emit_ld_typed_freg(code, dst, ts, importer.FieldRef(field));
         } else {
@@ -1405,9 +1344,6 @@ struct Instructions : Cbc::IsaParser {
 
     void StoreTyped(AnyReg src, uint16_t ts, uint16_t field) override
     {
-        if (collecting) {
-            return;
-        }
         if (FloatField(field)) {
             cbc_code_emit_st_typed_freg(code, src, ts, importer.FieldRef(field));
         } else {
@@ -1417,16 +1353,10 @@ struct Instructions : Cbc::IsaParser {
 
     void StoreTypedImm(uint64_t imm, uint16_t ts, uint16_t field) override
     {
-        if (collecting) {
-            return;
-        }
     }
 
     void LoadArray(AnyReg dst, Format::LoadAccessKind ldk, IReg arr, IReg idx) override
     {
-        if (collecting) {
-            return;
-        }
         if (ldk.IsFloat()) {
             cbc_code_emit_load_array_freg(
                 code,
@@ -1448,9 +1378,6 @@ struct Instructions : Cbc::IsaParser {
 
     void StoreArray(AnyReg src, Format::StoreAccessKind stk, IReg arr, IReg idx) override
     {
-        if (collecting) {
-            return;
-        }
         if (stk.IsFloat()) {
             cbc_code_emit_store_array_freg(
                 code,
@@ -1472,17 +1399,11 @@ struct Instructions : Cbc::IsaParser {
 
     void TypeArg(IReg ti, int idx, IReg dst) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_type_arg(code, ti.Raw(), idx, dst.Raw());
     }
 
     void Box(AnyReg src, IReg dst, uint32_t type) override
     {
-        if (collecting) {
-            return;
-        }
         auto reference = importer.Reference(type);
         auto signature = importer.Type(type);
         if (Importer::IsFloat(reference)) {
@@ -1496,33 +1417,21 @@ struct Instructions : Cbc::IsaParser {
 
     void BoxGeneric(IReg src, IReg dst, IReg ti) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_box_generic(code, src.Raw(), dst.Raw(), ti.Raw());
     }
 
     void BoxT(uint16_t srcTs, IReg dst) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_box_typed(code, srcTs, dst.Raw());
     }
 
     void BoxTGeneric(uint16_t srcTs, IReg dst, IReg ti) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_box_typed_generic(code, srcTs, dst.Raw(), ti.Raw());
     }
 
     void Unbox(AnyReg dst, IReg src, uint32_t type) override
     {
-        if (collecting) {
-            return;
-        }
         auto reference = importer.Reference(type);
         auto signature = importer.Type(type);
         if (Importer::IsFloat(reference)) {
@@ -1536,17 +1445,11 @@ struct Instructions : Cbc::IsaParser {
 
     void UnboxT(uint16_t dstTs, IReg src) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_unbox_typed(code, dstTs, src.Raw());
     }
 
     void Offset(IReg dst, IReg ti, uint32_t field, bool accumulate) override
     {
-        if (collecting) {
-            return;
-        }
         if (accumulate) {
             cbc_code_emit_add_offset(code, dst.Raw(), importer.FieldRef(field), ti.Raw());
         } else {
@@ -1556,9 +1459,6 @@ struct Instructions : Cbc::IsaParser {
 
     void TagGeneric(IReg dst, IReg src, IReg tiReg, uint32_t typeId) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_tag_generic(code, dst.Raw(), src.Raw(), tiReg.Raw(), importer.Type(typeId));
     }
 
@@ -1566,9 +1466,6 @@ struct Instructions : Cbc::IsaParser {
         IReg dst, IReg src, IReg underlyingTypeInfo, IReg optionTypeInfo, uint32_t optionTypeInfoId
     ) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_payload_generic(
             code,
             dst.Raw(),
@@ -1583,9 +1480,6 @@ struct Instructions : Cbc::IsaParser {
 
     void NewNoneGeneric(IReg dst, IReg underlyingTypeInfo, IReg optionTypeInfo, uint32_t optionTypeInfoId) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_new_none_generic(
             code, dst.Raw(), underlyingTypeInfo.Raw(), optionTypeInfo.Raw(), importer.Type(optionTypeInfoId)
         );
@@ -1595,9 +1489,6 @@ struct Instructions : Cbc::IsaParser {
         IReg dst, IReg src, IReg underlyingTypeInfo, IReg optionTypeInfo, uint32_t optionTypeInfoId
     ) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_new_some_generic(
             code,
             dst.Raw(),
@@ -1612,25 +1503,16 @@ struct Instructions : Cbc::IsaParser {
 
     void AtomicLoad(IReg dst, IReg obj, uint32_t fieldId) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_atomic_load(code, dst.Raw(), obj.Raw(), importer.FieldRef(fieldId));
     }
 
     void AtomicStore(IReg src, IReg obj, uint32_t fieldId) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_atomic_store(code, src.Raw(), obj.Raw(), importer.FieldRef(fieldId));
     }
 
     void CAS(IReg dst, IReg obj, IReg expected, IReg newVal, uint32_t fieldId) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_cas(
             code,
             dst.Raw(),
@@ -1645,57 +1527,36 @@ struct Instructions : Cbc::IsaParser {
 
     void AtomicSwap(IReg dst, IReg obj, IReg src, uint32_t fieldId) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_atomic_swap(code, dst.Raw(), obj.Raw(), src.Raw(), importer.FieldRef(fieldId));
     }
 
     void AtomicFetchAdd(IReg dst, IReg obj, IReg src, uint32_t fieldId) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_atomic_fetch_add(code, dst.Raw(), obj.Raw(), src.Raw(), importer.FieldRef(fieldId));
     }
 
     void AtomicFetchSub(IReg dst, IReg obj, IReg src, uint32_t fieldId) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_atomic_fetch_sub(code, dst.Raw(), obj.Raw(), src.Raw(), importer.FieldRef(fieldId));
     }
 
     void AtomicFetchAnd(IReg dst, IReg obj, IReg src, uint32_t fieldId) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_atomic_fetch_and(code, dst.Raw(), obj.Raw(), src.Raw(), importer.FieldRef(fieldId));
     }
 
     void AtomicFetchOr(IReg dst, IReg obj, IReg src, uint32_t fieldId) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_atomic_fetch_or(code, dst.Raw(), obj.Raw(), src.Raw(), importer.FieldRef(fieldId));
     }
 
     void AtomicFetchXor(IReg dst, IReg obj, IReg src, uint32_t fieldId) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_atomic_fetch_xor(code, dst.Raw(), obj.Raw(), src.Raw(), importer.FieldRef(fieldId));
     }
 
     void Ld(AnyReg dst, IReg base, uint32_t field) override
     {
-        if (collecting) {
-            return;
-        }
         if (FloatField(field)) {
             cbc_code_emit_ld_freg(code, dst, base.Raw(), importer.FieldRef(field));
         } else {
@@ -1705,9 +1566,6 @@ struct Instructions : Cbc::IsaParser {
 
     void LdStatic(AnyReg dst, uint32_t field) override
     {
-        if (collecting) {
-            return;
-        }
         if (FloatField(field)) {
             cbc_code_emit_ld_static_freg(code, dst, importer.FieldRef(field));
         } else {
@@ -1717,9 +1575,6 @@ struct Instructions : Cbc::IsaParser {
 
     void LdTyped(AnyReg dst, uint16_t slot, uint32_t field) override
     {
-        if (collecting) {
-            return;
-        }
         if (FloatField(field)) {
             cbc_code_emit_ld_typed_freg(code, dst, slot, importer.FieldRef(field));
         } else {
@@ -1729,9 +1584,6 @@ struct Instructions : Cbc::IsaParser {
 
     void LdDerived(AnyReg dst, IReg baseRef, IReg derived, uint32_t field) override
     {
-        if (collecting) {
-            return;
-        }
         if (FloatField(field)) {
             cbc_code_emit_ld_derived_freg(code, dst, baseRef.Raw(), derived.Raw(), importer.FieldRef(field));
         } else {
@@ -1741,9 +1593,6 @@ struct Instructions : Cbc::IsaParser {
 
     void LdGeneric(IReg dst, IReg baseRef, IReg derived, IReg ti, uint32_t field) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_ld_generic_ireg(
             code, dst.Raw(), LocationValue(baseRef, derived), ti.Raw(), importer.FieldRef(field)
         );
@@ -1751,57 +1600,36 @@ struct Instructions : Cbc::IsaParser {
 
     void Lea(IReg dst, IReg base, uint32_t field) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_lea(code, dst.Raw(), base.Raw(), importer.FieldRef(field));
     }
 
     void LeaStatic(IReg dst, IReg dstBaseRef, uint32_t field) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_lea_static(code, dst.Raw(), dstBaseRef.Raw(), importer.FieldRef(field));
     }
 
     void LeaGeneric(IReg dst, IReg base, IReg ti, uint32_t field) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_lea_generic(code, dst.Raw(), base.Raw(), ti.Raw(), importer.FieldRef(field));
     }
 
     void LeaBox(IReg dst, IReg base) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_lea_box(code, dst.Raw(), base.Raw());
     }
 
     void LeaCForeign(IReg dst, uint32_t methodId) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_lea_cforeign(code, dst.Raw(), importer.MethodRef(methodId));
     }
 
     void CallCFunc(IReg target, uint32_t methodId, Utils::Span<const Location> args) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_call_indirect(code, target.Raw(), importer.MethodRef(methodId), Arguments(args));
     }
 
     void St(AnyReg src, IReg base, uint32_t field) override
     {
-        if (collecting) {
-            return;
-        }
         if (FloatField(field)) {
             cbc_code_emit_st_freg(code, src, base.Raw(), importer.FieldRef(field));
         } else {
@@ -1811,9 +1639,6 @@ struct Instructions : Cbc::IsaParser {
 
     void StStatic(AnyReg src, uint32_t field) override
     {
-        if (collecting) {
-            return;
-        }
         if (FloatField(field)) {
             cbc_code_emit_st_static_freg(code, src, importer.FieldRef(field));
         } else {
@@ -1823,9 +1648,6 @@ struct Instructions : Cbc::IsaParser {
 
     void StTyped(AnyReg src, uint16_t slot, uint32_t field) override
     {
-        if (collecting) {
-            return;
-        }
         if (FloatField(field)) {
             cbc_code_emit_st_typed_freg(code, src, slot, importer.FieldRef(field));
         } else {
@@ -1835,9 +1657,6 @@ struct Instructions : Cbc::IsaParser {
 
     void StDerived(AnyReg src, IReg baseRef, IReg derived, uint32_t field) override
     {
-        if (collecting) {
-            return;
-        }
         if (FloatField(field)) {
             cbc_code_emit_st_derived_freg(code, src, baseRef.Raw(), derived.Raw(), importer.FieldRef(field));
         } else {
@@ -1847,9 +1666,6 @@ struct Instructions : Cbc::IsaParser {
 
     void StGeneric(IReg src, IReg baseRef, IReg derived, IReg ti, uint32_t field) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_st_generic_ireg(
             code, src.Raw(), LocationValue(baseRef, derived), ti.Raw(), importer.FieldRef(field)
         );
@@ -1857,153 +1673,96 @@ struct Instructions : Cbc::IsaParser {
 
     void Copy(IReg dstBase, IReg dst, IReg dstSrc, IReg src, uint32_t typeId) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_copy(code, LocationValue(dstBase, dst), LocationValue(dstSrc, src), importer.Type(typeId));
     }
 
     void CopyGeneric(IReg dstBase, IReg dst, IReg dstSrc, IReg src, IReg ti) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_copy_generic(code, LocationValue(dstBase, dst), LocationValue(dstSrc, src), ti.Raw());
     }
 
     void CopyLocal(IReg dst, IReg src, uint32_t typeId) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_copy_local(code, dst.Raw(), src.Raw(), importer.Type(typeId));
     }
 
     void CopyToLocal(IReg dst, IReg srcBase, IReg src, uint32_t typeId) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_copy_to_local(code, dst.Raw(), LocationValue(srcBase, src), importer.Type(typeId));
     }
 
     void CopyFromLocal(IReg dstBase, IReg dst, IReg src, uint32_t typeId) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_copy_from_local(code, LocationValue(dstBase, dst), src.Raw(), importer.Type(typeId));
     }
 
     void CopyLocalGeneric(IReg dst, IReg src, IReg ti) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_copy_local_generic(code, dst.Raw(), src.Raw(), ti.Raw());
     }
 
     void CopyToLocalGeneric(IReg dst, IReg srcBase, IReg src, IReg ti) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_copy_to_local_generic(code, dst.Raw(), LocationValue(srcBase, src), ti.Raw());
     }
 
     void CopyFromLocalGeneric(IReg dstBase, IReg dst, IReg src, IReg ti) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_copy_from_local_generic(code, LocationValue(dstBase, dst), src.Raw(), ti.Raw());
     }
 
     void CopyTypeSlot(uint16_t dst, uint16_t src) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_copy_type_slot(code, dst, src);
     }
 
     void CopyToTypeSlot(uint16_t dst, IReg srcBase, IReg src) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_copy_to_type_slot(code, dst, LocationValue(srcBase, src));
     }
 
     void CopyFromTypeSlot(IReg dstBase, IReg dst, uint16_t src) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_copy_from_type_slot(code, LocationValue(dstBase, dst), src);
     }
 
     void CopyTypeSlotGeneric(uint16_t dst, uint16_t src, IReg ti) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_copy_type_slot_generic(code, dst, src, ti.Raw());
     }
 
     void CopyToTypeSlotGeneric(uint16_t dst, IReg srcBase, IReg src, IReg ti) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_copy_to_type_slot_generic(code, dst, LocationValue(srcBase, src), ti.Raw());
     }
 
     void CopyFromTypeSlotGeneric(IReg dstBase, IReg dst, uint16_t src, IReg ti) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_copy_from_type_slot_generic(code, LocationValue(dstBase, dst), src, ti.Raw());
     }
 
     void LeaIndex(IReg dst, IReg src, IReg idx, uint32_t typeId) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_index(code, dst.Raw(), src.Raw(), idx.Raw(), importer.Type(typeId));
     }
 
     void LeaIndexGeneric(IReg dst, IReg src, IReg idx, IReg ti) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_index_generic(code, dst.Raw(), src.Raw(), idx.Raw(), ti.Raw());
     }
 
     void LeaConstIndexGeneric(IReg dst, IReg src, int64_t idx, IReg ti) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_const_index_generic(code, dst.Raw(), src.Raw(), idx, ti.Raw());
     }
 
     void ZeroVal(AnyReg dst, IReg ti) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_zero_value_ireg(code, dst, ti.Raw());
     }
 
     void FMathUnary16(Format::FloatMathOp op, FReg dst, FReg src) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_funary(
             code,
             static_cast<CbcFunaryOp>(3 + static_cast<Cbc::Format::FloatMathOp::Value>(op)),
@@ -2015,9 +1774,6 @@ struct Instructions : Cbc::IsaParser {
 
     void FMathUnary32(Format::FloatMathOp op, FReg dst, FReg src) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_funary(
             code,
             static_cast<CbcFunaryOp>(3 + static_cast<Cbc::Format::FloatMathOp::Value>(op)),
@@ -2029,9 +1785,6 @@ struct Instructions : Cbc::IsaParser {
 
     void FMathUnary64(Format::FloatMathOp op, FReg dst, FReg src) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_funary(
             code,
             static_cast<CbcFunaryOp>(3 + static_cast<Cbc::Format::FloatMathOp::Value>(op)),
@@ -2043,26 +1796,19 @@ struct Instructions : Cbc::IsaParser {
 
     void FPowi32(FReg dst, FReg base, IReg exp) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_fpowi(code, CBC_WIDTH_32, dst.Raw(), base.Raw(), exp.Raw());
     }
 
     void FPowi64(FReg dst, FReg base, IReg exp) override
     {
-        if (collecting) {
-            return;
-        }
         cbc_code_emit_fpowi(code, CBC_WIDTH_64, dst.Raw(), base.Raw(), exp.Raw());
     }
 };
 
 CbcValue Importer::Code(Image::Code& source)
 {
-    Instructions instructions(*this, source);
-    instructions.ParseAll();
-    instructions.boundaries.insert(source.codeSize);
+    InstructionState instructions(*this);
+    InstructionCollector(instructions, source).ParseAll();
     std::vector<CbcValue> exceptions, metadata, allocated;
 
     struct PositionMetadata {
@@ -2140,7 +1886,7 @@ CbcValue Importer::Code(Image::Code& source)
     if (error) {
         return None();
     }
-    instructions.Emit(source);
+    InstructionEmitter(instructions, source).ParseAll();
     return cbc_make_method_code_with_metadata(
         output,
         cbc_code_finish(instructions.code),
