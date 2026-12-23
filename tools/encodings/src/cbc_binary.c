@@ -199,12 +199,12 @@ static int binary_tuples(CbcBinaryLayout* layout, CbcBinaryCursor* cursor, int p
             return 0;
         }
         Entity arguments = cbc_binary_field(layout, method, CBC_PROP_TYPEVARS);
-        EntityList* list = cbc_binary_node(&layout->model, arguments)->value.entities;
-        if (!cbc_binary_fixed(cursor, CBC_SIGNATURE_TUPLE, 1) || !cbc_binary_uleb(cursor, entity_list_length(list))) {
+        EntityArray const* list = cbc_binary_node(&layout->model, arguments)->value.entities;
+        if (!cbc_binary_fixed(cursor, CBC_SIGNATURE_TUPLE, 1) || !cbc_binary_uleb(cursor, (list)->count)) {
             return 0;
         }
-        for (; list != &entity_list_dummy; list = list->link) {
-            cbc_binary_type_reference(layout, cursor, list->entity);
+        for (uint32_t index = 0; index < list->count; index++) {
+            cbc_binary_type_reference(layout, cursor, list->items[index]);
         }
         ++tuple;
     }
@@ -378,9 +378,9 @@ static int binary_tail(CbcBinaryLayout* layout, CbcBinaryCursor* cursor, uint32_
             if (pass && !cbc_binary_uleb(cursor, measuring.position)) {
                 return 0;
             }
-            for (EntityList* link = cbc_binary_node(&layout->model, extensions)->value.entities;
-                 link != &entity_list_dummy; link = link->link) {
-                uint32_t id = cbc_binary_id(&layout->model, CBC_BINARY_EXTENSIONS, link->entity);
+            EntityArray const* extensions_array = cbc_binary_node(&layout->model, extensions)->value.entities;
+            for (uint32_t index = 0; index < extensions_array->count; ++index) {
+                uint32_t id = cbc_binary_id(&layout->model, CBC_BINARY_EXTENSIONS, extensions_array->items[index]);
                 if (id == CBC_BINARY_NO_ID ||
                     !cbc_binary_uleb(pass ? cursor : &measuring,
                                      layout->sections[CBC_BINARY_EXTENSIONS].file_position - CBC_BINARY_HEADER_SIZE +

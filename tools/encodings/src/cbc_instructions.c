@@ -450,18 +450,14 @@ Entity cbc_encode_return_op(CbcEncoder* encoder, CbcReturnOp value) {
     return encode_selector(encoder, CBC_RETURN_OP, (unsigned)value);
 }
 
-static EntityList* cons_intern(CbcEncoder* encoder, EntityList* list, Entity entity) {
-    return entity_cons_intern(&encoder->exprs_universe.entity_list_table, entity, list);
-}
-
 Entity cbc_encode_instruction(CbcEncoder* encoder, CbcInstruction instruction, Entity const* operands, uint32_t count) {
-    char const* name = cbc_instruction_name(instruction);
-    Entity ename = intern_name(encoder, name);
-
-    EntityList* list = &entity_list_dummy;
-    for (int64_t i = count; i > 0; i--) {
-        list = cons_intern(encoder, list, operands[i - 1]);
+    Entity entities[CBC_MAX_INSTRUCTION_OPERANDS + 1];
+    if (count > CBC_MAX_INSTRUCTION_OPERANDS) {
+        xdie("too many instruction operands");
     }
-    list = cons_intern(encoder, list, ename);
-    return expr_intern_list(&encoder->exprs_universe, list);
+    entities[0] = intern_name(encoder, cbc_instruction_name(instruction));
+    for (uint32_t index = 0; index < count; index++) {
+        entities[index + 1] = operands[index];
+    }
+    return expr_intern_list_array(&encoder->exprs_universe, entities, count + 1);
 }

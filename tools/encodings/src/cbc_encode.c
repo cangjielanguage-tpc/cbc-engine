@@ -21,33 +21,15 @@ struct EntityLink {
 
 typedef struct EntityLink EntityLink;
 
-static EntityList* cons_intern(CbcEncoder* encoder, EntityList* list, Entity entity) {
-    return entity_cons_intern(&encoder->exprs_universe.entity_list_table, entity, list);
-}
-
-static EntityList* cons_intern0(CbcEncoder* encoder, Entity entity) {
-    return cons_intern(encoder, &entity_list_dummy, entity);
-}
-
 static Entity intern_string(CbcEncoder* encoder, char const* string, uint32_t size) {
     return expr_intern_string(&encoder->exprs_universe, string, (uint32_t)size);
 }
 static Entity intern_inum(CbcEncoder* encoder, uint64_t inum) {
     return expr_intern_inum(&encoder->exprs_universe, inum);
 }
-static Entity intern_fnum(CbcEncoder* encoder, double fnum) {
-    return expr_intern_fnum(&encoder->exprs_universe, fnum);
-}
-static Entity intern_list(CbcEncoder* encoder, EntityList* list) {
-    return expr_intern_list(&encoder->exprs_universe, list);
-}
-
-static Entity new_list(CbcEncoder* encoder, Entity* entities, uint32_t count) {
-    EntityList* list = &entity_list_dummy;
-    for (uint32_t index = count; index > 0; index--) {
-        list = cons_intern(encoder, list, entities[index - 1]);
-    }
-    return intern_list(encoder, list);
+static Entity intern_fnum(CbcEncoder* encoder, double fnum) { return expr_intern_fnum(&encoder->exprs_universe, fnum); }
+static Entity new_list(CbcEncoder* encoder, Entity const* entities, uint32_t count) {
+    return expr_intern_list_array(&encoder->exprs_universe, entities, count);
 }
 
 void cbc_encode_sort_entities(Entity* entities, uint32_t count) {
@@ -102,9 +84,7 @@ void cbc_encoder_init(CbcEncoder* encoder, Arena* arena) {
     encoder->foreign_libs = cbc_none(encoder);
 }
 
-Entity cbc_none(CbcEncoder* encoder) {
-    return encoder->tags[CBC_NONE];
-}
+Entity cbc_none(CbcEncoder* encoder) { return encoder->tags[CBC_NONE]; }
 
 void cbc_encode_main_type_name(CbcEncoder* encoder, char const* name) {
     encoder->main_type_name = intern_string(encoder, name, strlen(name));
@@ -123,11 +103,20 @@ void cbc_encode_foreign_libs(CbcEncoder* encoder, char const* name) {
 }
 
 static Entity collected_list(CbcEncoder* encoder, EntityLink* links) {
-    EntityList* list = &entity_list_dummy;
+    Arena scratch = ARENA_INITIALIZER;
+    EntityBuffer values;
+    entity_buffer_init(&values, &scratch);
     for (; links; links = links->next) {
-        list = cons_intern(encoder, list, links->entity);
+        entity_buffer_pushback(&values, links->entity);
     }
-    return intern_list(encoder, list);
+    for (uint32_t index = 0; index < values.size / 2; index++) {
+        Entity temporary = values.arr[index];
+        values.arr[index] = values.arr[values.size - 1 - index];
+        values.arr[values.size - 1 - index] = temporary;
+    }
+    Entity result = new_list(encoder, values.arr, values.size);
+    arena_free(&scratch);
+    return result;
 }
 
 static void collect(CbcEncoder* encoder, EntityLink** top, Entity entity) {
@@ -166,7 +155,7 @@ void cbc_encode_new_type_def(CbcEncoder* encoder, Entity name, Entity super, Ent
 
 Entity cbc_encode_cons_typesig(CbcEncoder* encoder, Tag type, Entity typeargs) {
     ExprUniverse* universe = &encoder->exprs_universe;
-    if (universe->expressions[typeargs].entities != &entity_list_dummy) {
+    if (universe->expressions[typeargs].entities->count != 0) {
         return NEW_SORTED_LIST(encoder, field(encoder, CBC_PROP_ETAG, encoder->tags[CBC_ETAG_TYPESIG]),
                                field(encoder, CBC_PROP_TYPE, encoder->tags[type]),
                                field(encoder, CBC_PROP_TYPEARGS, typeargs));
@@ -205,25 +194,15 @@ Entity cbc_encode_intern_string(CbcEncoder* encoder, char const* string, uint32_
     return intern_string(encoder, string, size);
 }
 
-Entity cbc_encode_intern_inum(CbcEncoder* encoder, uint64_t value) {
-    return intern_inum(encoder, value);
-}
+Entity cbc_encode_intern_inum(CbcEncoder* encoder, uint64_t value) { return intern_inum(encoder, value); }
 
-Entity cbc_encode_intern_fnum(CbcEncoder* encoder, double value) {
-    return intern_fnum(encoder, value);
-}
+Entity cbc_encode_intern_fnum(CbcEncoder* encoder, double value) { return intern_fnum(encoder, value); }
 
 Entity cbc_encode_list(CbcEncoder* encoder, Entity const* entities, uint32_t count) {
-    EntityList* list = &entity_list_dummy;
-    for (uint32_t index = count; index > 0; index--) {
-        list = cons_intern(encoder, list, entities[index - 1]);
-    }
-    return intern_list(encoder, list);
+    return new_list(encoder, entities, count);
 }
 
-char const* cbc_tag_name(Tag tag) {
-    return tag < TAG_COUNT ? tag_names[tag] : NULL;
-}
+char const* cbc_tag_name(Tag tag) { return tag < TAG_COUNT ? tag_names[tag] : NULL; }
 
 Entity cbc_encode_tag(CbcEncoder* encoder, Tag tag) {
     if (tag >= TAG_COUNT) {
@@ -301,7 +280,7 @@ Entity cbc_encode_cons_constant(CbcEncoder* encoder, Tag kind, uint64_t value) {
 
 Entity cbc_encode_cons_named_typesig(CbcEncoder* encoder, Tag kind, Entity name, Entity typeargs) {
     ExprUniverse* universe = &encoder->exprs_universe;
-    if (universe->expressions[typeargs].entities != &entity_list_dummy) {
+    if (universe->expressions[typeargs].entities->count != 0) {
         return NEW_SORTED_LIST(encoder, field(encoder, CBC_PROP_ETAG, encoder->tags[CBC_ETAG_TYPESIG]),
                                field(encoder, CBC_PROP_TYPE, encoder->tags[kind]), field(encoder, CBC_PROP_NAME, name),
                                field(encoder, CBC_PROP_TYPEARGS, typeargs));

@@ -134,9 +134,9 @@ static void binary_type_children(CbcBinaryModel const* model, CbcBinaryTypes con
         return;
     }
     assert(sequence < model->entity_count && cbc_binary_node(model, sequence)->kind == EXPR_LIST);
-    for (EntityList* link = cbc_binary_node(model, sequence)->value.entities; link != &entity_list_dummy;
-         link = link->link) {
-        binary_type_reference(model, types, link->entity, cursor);
+    EntityArray const* sequence_array = cbc_binary_node(model, sequence)->value.entities;
+    for (uint32_t index = 0; index < sequence_array->count; ++index) {
+        binary_type_reference(model, types, sequence_array->items[index], cursor);
     }
 }
 
@@ -145,8 +145,7 @@ static void binary_type_write(CbcBinaryModel const* model, CbcBinaryStrings cons
     CbcBinaryNode const* entry = cbc_binary_tagged_node(model, entity);
     unsigned kind = binary_type_kind(model, entity);
     Entity arguments = cbc_binary_property(entry, CBC_PROP_TYPEARGS);
-    uint32_t arity =
-        arguments == ILLEGAL_ENTITY ? 0 : entity_list_length(cbc_binary_node(model, arguments)->value.entities);
+    uint32_t arity = arguments == ILLEGAL_ENTITY ? 0 : (cbc_binary_node(model, arguments)->value.entities)->count;
     unsigned tag;
     switch (kind) {
     case CBC_TYPE_NAMED: tag = arity ? CBC_SIGNATURE_GENERIC_NAMED : CBC_SIGNATURE_NAMED; break;
@@ -265,8 +264,10 @@ int cbc_binary_types_emit(CbcBinaryModel const* model, CbcBinaryStrings const* s
     return cursor->position - start == types->size;
 }
 
-static EntityList* binary_list(CbcBinaryLayout const* layout, Entity entity) {
-    return entity == ILLEGAL_ENTITY ? &entity_list_dummy : cbc_binary_node(&layout->model, entity)->value.entities;
+static EntityArray const empty_sequence = {.count = 0};
+
+static EntityArray const* binary_list(CbcBinaryLayout const* layout, Entity entity) {
+    return entity == ILLEGAL_ENTITY ? &empty_sequence : cbc_binary_node(&layout->model, entity)->value.entities;
 }
 
 static int binary_selected(CbcBinaryLayout const* layout, Entity entity, unsigned flag, int selection) {
@@ -294,8 +295,9 @@ static uint32_t binary_name_hash(CbcBinaryLayout const* layout, Entity entity) {
 void cbc_binary_index_write(CbcBinaryLayout* layout, CbcBinaryCursor* cursor, Entity sequence, CbcBinaryTableKind kind,
                             unsigned flag, int selection) {
     uint32_t count = 0;
-    for (EntityList* link = binary_list(layout, sequence); link != &entity_list_dummy; link = link->link) {
-        count += binary_selected(layout, link->entity, flag, selection);
+    EntityArray const* sequence_array = binary_list(layout, sequence);
+    for (uint32_t index = 0; index < sequence_array->count; ++index) {
+        count += binary_selected(layout, sequence_array->items[index], flag, selection);
     }
     if (count == UINT32_MAX) {
         cursor->failed = 1;
@@ -313,25 +315,27 @@ void cbc_binary_index_write(CbcBinaryLayout* layout, CbcBinaryCursor* cursor, En
     uint32_t* starts = arena_zalloc(&layout->scratch, ((size_t)count + 1) * sizeof(*starts));
     uint32_t* positions = arena_alloc(&layout->scratch, (size_t)count * sizeof(*positions));
     uint32_t* offsets = arena_alloc(&layout->scratch, (size_t)count * sizeof(*offsets));
-    for (EntityList* link = binary_list(layout, sequence); link != &entity_list_dummy; link = link->link) {
-        if (binary_selected(layout, link->entity, flag, selection)) {
-            ++starts[binary_name_hash(layout, link->entity) % count + 1];
+
+    for (uint32_t index = 0; index < sequence_array->count; ++index) {
+        if (binary_selected(layout, sequence_array->items[index], flag, selection)) {
+            ++starts[binary_name_hash(layout, sequence_array->items[index]) % count + 1];
         }
     }
     for (uint32_t bucket = 0; bucket < count; ++bucket) {
         starts[bucket + 1] += starts[bucket];
         positions[bucket] = starts[bucket];
     }
-    for (EntityList* link = binary_list(layout, sequence); link != &entity_list_dummy; link = link->link) {
-        if (!binary_selected(layout, link->entity, flag, selection)) {
+
+    for (uint32_t index = 0; index < sequence_array->count; ++index) {
+        if (!binary_selected(layout, sequence_array->items[index], flag, selection)) {
             continue;
         }
         uint32_t offset;
-        if (!cbc_binary_entry_offset(layout, link->entity, kind, &offset)) {
+        if (!cbc_binary_entry_offset(layout, sequence_array->items[index], kind, &offset)) {
             cursor->failed = 1;
             return;
         }
-        offsets[positions[binary_name_hash(layout, link->entity) % count]++] = offset;
+        offsets[positions[binary_name_hash(layout, sequence_array->items[index]) % count]++] = offset;
     }
     for (uint32_t index = 0; index <= count; ++index) {
         put_w32(cursor, starts[index]);
@@ -353,8 +357,9 @@ static void put_type_sequence(CbcBinaryLayout* layout, CbcBinaryCursor* cursor, 
             }
             put_uleb(cursor, measuring.position);
         }
-        for (EntityList* link = binary_list(layout, sequence); link != &entity_list_dummy; link = link->link) {
-            cbc_binary_type_reference(layout, output, link->entity);
+        EntityArray const* sequence_array = binary_list(layout, sequence);
+        for (uint32_t index = 0; index < sequence_array->count; ++index) {
+            cbc_binary_type_reference(layout, output, sequence_array->items[index]);
         }
     }
 }
@@ -372,12 +377,13 @@ static void put_definition_sequence(CbcBinaryLayout* layout, CbcBinaryCursor* cu
             }
             put_uleb(cursor, measuring.position);
         }
-        for (EntityList* link = binary_list(layout, sequence); link != &entity_list_dummy; link = link->link) {
-            if (!binary_selected(layout, link->entity, flag, selection)) {
+        EntityArray const* sequence_array = binary_list(layout, sequence);
+        for (uint32_t index = 0; index < sequence_array->count; ++index) {
+            if (!binary_selected(layout, sequence_array->items[index], flag, selection)) {
                 continue;
             }
             uint32_t offset;
-            if (!cbc_binary_entry_offset(layout, link->entity, kind, &offset)) {
+            if (!cbc_binary_entry_offset(layout, sequence_array->items[index], kind, &offset)) {
                 cursor->failed = 1;
                 return;
             }

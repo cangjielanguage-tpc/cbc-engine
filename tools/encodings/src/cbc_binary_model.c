@@ -77,33 +77,34 @@ static CbcBinaryNode* binary_wrap(CbcBinaryModel* model, Entity entity, EntityBu
 }
 
 static int binary_wrap_children(CbcBinaryModel* model, CbcBinaryNode* node, EntityBuffer* pending) {
-    EntityList* list = node->value.entities;
+    EntityArray const* list = node->value.entities;
     unsigned tag = TAG_COUNT;
-    for (EntityList* link = list; link != &entity_list_dummy; link = link->link) {
-        if (link->entity >= model->entity_count) {
+
+    for (uint32_t index = 0; index < list->count; ++index) {
+        if (list->items[index] >= model->entity_count) {
             return binary_model_error(model, node->source, "invalid child entity");
         }
-        if (model->universe->tags[link->entity] == EXPR_LIST) {
-            EntityList* pair = model->universe->expressions[link->entity].entities;
-            if (entity_list_has_length(pair, 2) && pair->entity < model->entity_count &&
-                pair->link->entity < model->entity_count &&
-                cbc_binary_model_symbol(model, pair->entity) == CBC_PROP_ETAG) {
-                tag = cbc_binary_model_symbol(model, pair->link->entity);
+        if (model->universe->tags[list->items[index]] == EXPR_LIST) {
+            EntityArray const* pair = model->universe->expressions[list->items[index]].entities;
+            if ((pair->count == 2) && pair->items[0] < model->entity_count && pair->items[1] < model->entity_count &&
+                cbc_binary_model_symbol(model, pair->items[0]) == CBC_PROP_ETAG) {
+                tag = cbc_binary_model_symbol(model, pair->items[1]);
                 break;
             }
         }
     }
     int is_tagged = tag <= CBC_ETAG_DERIVED_POINTER;
     node->tag = tag;
-    node->child_count = entity_list_length(list);
+    node->child_count = (list)->count;
     if ((uint64_t)node->child_count * sizeof(*node->children) > SIZE_MAX) {
         return binary_model_error(model, node->source, "too many children");
     }
     node->children = arena_alloc(model->arena, (size_t)node->child_count * sizeof(*node->children));
     unsigned char seen[TAG_COUNT] = {0};
     uint32_t index = 0;
-    for (EntityList* link = list; link != &entity_list_dummy; link = link->link, ++index) {
-        Entity child = link->entity;
+
+    for (index = 0; index < list->count; ++index) {
+        Entity child = list->items[index];
         if (child >= model->entity_count) {
             return binary_model_error(model, node->source, "invalid child entity");
         }
@@ -113,18 +114,17 @@ static int binary_wrap_children(CbcBinaryModel* model, CbcBinaryNode* node, Enti
             if (model->universe->tags[child] != EXPR_LIST) {
                 return binary_model_error(model, child, "expected entry property");
             }
-            EntityList* pair = model->universe->expressions[child].entities;
-            if (!entity_list_has_length(pair, 2) || pair->entity >= model->entity_count ||
-                pair->link->entity >= model->entity_count ||
-                cbc_binary_model_symbol(model, pair->entity) == TAG_COUNT) {
+            EntityArray const* pair = model->universe->expressions[child].entities;
+            if (!(pair->count == 2) || pair->items[0] >= model->entity_count || pair->items[1] >= model->entity_count ||
+                cbc_binary_model_symbol(model, pair->items[0]) == TAG_COUNT) {
                 return binary_model_error(model, child, "unknown entry property");
             }
-            property = cbc_binary_model_symbol(model, pair->entity);
+            property = cbc_binary_model_symbol(model, pair->items[0]);
             if (property < CBC_PROP_ETAG || property > CBC_PROP_SOURCE_LINE || seen[property]) {
                 return binary_model_error(model, node->source, "invalid or duplicate entry property");
             }
             seen[property] = 1;
-            child = pair->link->entity;
+            child = pair->items[1];
         }
         CbcBinaryNode* wrapped = binary_wrap(model, child, pending);
         node->children[index] = (CbcBinaryChild){property, wrapped};

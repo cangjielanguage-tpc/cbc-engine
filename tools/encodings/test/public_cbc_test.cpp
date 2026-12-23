@@ -161,4 +161,31 @@ TEST_F(CbcApiTest, ExpressionDecoderRejectsTruncationBadReferencesAndCycles) {
     cbc_buffer_release(&output);
 }
 
+TEST_F(CbcApiTest, WholeListsRemainCanonicalAcrossGrowthAndBorrowedInputReuse) {
+    std::vector<CbcValue> values = {Number(31), Number(17), Number(31)};
+    auto original = cbc_value_list(file, values.data(), values.size());
+    values[0] = Number(99);
+    EXPECT_NE(original, cbc_value_list(file, values.data(), values.size()));
+    EXPECT_NE(original, List({Number(31), Number(17)}));
+    EXPECT_NE(original, List({Number(17), Number(31), Number(31)}));
+    for (uint32_t index = 0; index < 4096; index++) {
+        List({Number(index), Number(index + 1), original});
+    }
+    EXPECT_EQ(original, List({Number(31), Number(17), Number(31)}));
+    auto nested = List({original, empty, original});
+    EXPECT_EQ(nested, List({List({Number(31), Number(17), Number(31)}), List({}), original}));
+    CbcBuffer output{};
+    ASSERT_EQ(CBC_SUCCESS, cbc_generate(file, nested, &output));
+    Arena arena{};
+    ExprUniverse universe{};
+    expr_universe_init(&universe, &arena);
+    Entity root = ILLEGAL_ENTITY;
+    ASSERT_EQ(DECODE_OK, decode_expressions(reinterpret_cast<char const*>(output.data), output.size, &universe, &root));
+    cbc_buffer_release(&output);
+    std::string printed;
+    expr_print(&universe, root, Append, &printed);
+    EXPECT_EQ("((31 17 31) ()\n  (31 17 31))", printed);
+    arena_free(&arena);
+}
+
 TEST_F(CbcApiTest, CHeaderOnlyConsumerLinks) { EXPECT_EQ(0, cbc_public_c_smoke()); }
