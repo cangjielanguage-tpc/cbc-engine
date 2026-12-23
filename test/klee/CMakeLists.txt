@@ -48,6 +48,7 @@ set(KLEE_FLAGS_COMMON
   -mf16c
   --target=${TARGET_TRIPLE}
   -I${ROOT}/src
+  -I${ROOT}/include
   -I${ROOT}/test/klee/headers
   -I${ROOT}/test/klee/virtualization
   -fsanitize=${SANITIZE_CHECKS_CSV}
