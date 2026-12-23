@@ -103,17 +103,13 @@ typedef uint32_t (*ExprHash)(FatExpression);
 typedef int (*ExprEq)(FatExpression, Expression);
 
 static const ExprHash hashes[] = {
-    [EXPR_STRING] = &string_hash,
-    [EXPR_LIST] = &list_hash,
-    [EXPR_FLOAT_NUMBER] = &fnum_hash,
-    [EXPR_INT_NUMBER] = &inum_hash,
+    [EXPR_STRING] = &string_hash,     [EXPR_LIST] = &list_hash,       [EXPR_MAP] = &list_hash,
+    [EXPR_FLOAT_NUMBER] = &fnum_hash, [EXPR_INT_NUMBER] = &inum_hash,
 };
 
 static const ExprEq equalities[] = {
-    [EXPR_STRING] = &string_eq,
-    [EXPR_LIST] = &list_eq,
-    [EXPR_FLOAT_NUMBER] = &fnum_eq,
-    [EXPR_INT_NUMBER] = &inum_eq,
+    [EXPR_STRING] = &string_eq,     [EXPR_LIST] = &list_eq,       [EXPR_MAP] = &list_eq,
+    [EXPR_FLOAT_NUMBER] = &fnum_eq, [EXPR_INT_NUMBER] = &inum_eq,
 };
 
 static struct ExprInternEntry* expr_intern_find(ExprUniverse* table, FatExpression expr, Tag tag) {
@@ -139,7 +135,7 @@ static FatExpression expr2fat(Expression expr, Tag tag) {
     if (tag == EXPR_STRING) {
         res.string = expr.string->string;
         res.string_size = expr.string->size;
-    } else if (tag == EXPR_LIST) {
+    } else if (tag == EXPR_LIST || tag == EXPR_MAP) {
         res.items = expr.entities->items;
         res.count = expr.entities->count;
     } else {
@@ -221,7 +217,7 @@ static Entity expr_intern(ExprUniverse* universe, FatExpression expr, Tag tag) {
             memcpy(copy->string, expr.string, expr.string_size);
         copy->string[expr.string_size] = 0;
         interned_expr.string = copy;
-    } else if (tag == EXPR_LIST) {
+    } else if (tag == EXPR_LIST || tag == EXPR_MAP) {
         uint32_t count = expr.count;
         if ((uint64_t)count * sizeof(Entity) + sizeof(EntityArray) > SIZE_MAX) {
             xdie("list allocation overflow");
@@ -318,4 +314,105 @@ Entity expr_intern_fnum(ExprUniverse* universe, double fnum) {
 
 Entity expr_intern_list_array(ExprUniverse* universe, Entity const* items, uint32_t count) {
     return expr_intern(universe, (FatExpression){.items = items, .count = count}, EXPR_LIST);
+}
+
+int expr_compare_keys(ExprUniverse const* universe, Entity left, Entity right) {
+    struct ExprString const* first = universe->expressions[left].string;
+    struct ExprString const* second = universe->expressions[right].string;
+    uint32_t length = first->size < second->size ? first->size : second->size;
+    int order = memcmp(first->string, second->string, length);
+    return order ? order : (first->size > second->size) - (first->size < second->size);
+}
+
+int expr_map_valid(ExprUniverse const* universe, Entity const* items, uint32_t count) {
+    if (count && !items) {
+        return 0;
+    }
+    for (uint32_t index = 0; index < count; index += 2) {
+        if (items[index] >= universe->expr_count || items[index + 1] >= universe->expr_count ||
+            universe->tags[items[index]] != EXPR_STRING ||
+            (index && expr_compare_keys(universe, items[index - 2], items[index]) >= 0)) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+typedef struct {
+    Entity key;
+    Entity value;
+    struct ExprString const* text;
+} MapPair;
+
+static int compare_map_pairs(void const* left, void const* right) {
+    struct ExprString const* first = ((MapPair const*)left)->text;
+    struct ExprString const* second = ((MapPair const*)right)->text;
+    uint32_t length = first->size < second->size ? first->size : second->size;
+    int order = memcmp(first->string, second->string, length);
+    return order ? order : (first->size > second->size) - (first->size < second->size);
+}
+
+Entity expr_intern_map(ExprUniverse* universe, Entity const* items, uint32_t count) {
+    if ((count % 2) || (count && !items)) {
+        xdie("invalid map entries");
+    }
+    MapPair local_pairs[64];
+    Entity local_entries[128];
+    uint32_t pair_count = count / 2;
+    uint64_t bytes = (uint64_t)pair_count * sizeof(MapPair) + (uint64_t)count * sizeof(Entity);
+    if (bytes > SIZE_MAX) {
+        xdie("map allocation overflow");
+    }
+    void* allocated = NULL;
+    MapPair* pairs = local_pairs;
+    Entity* sorted = local_entries;
+    if (count >= sizeof(local_entries) / sizeof(*local_entries)) {
+        allocated = malloc((size_t)bytes);
+        if (!allocated) {
+            xdie("out of memory");
+        }
+        pairs = allocated;
+        sorted = (Entity*)(pairs + pair_count);
+    }
+    for (uint32_t index = 0; index < pair_count; index++) {
+        Entity key = items[index * 2];
+        Entity value = items[index * 2 + 1];
+        if (key >= universe->expr_count || universe->tags[key] != EXPR_STRING || value >= universe->expr_count) {
+            xdie("invalid map key or value");
+        }
+        pairs[index] = (MapPair){key, value, universe->expressions[key].string};
+    }
+    qsort(pairs, pair_count, sizeof(*pairs), compare_map_pairs);
+    for (uint32_t index = 0; index < pair_count; index++) {
+        if (index && compare_map_pairs(&pairs[index - 1], &pairs[index]) == 0) {
+            xdie("duplicate map key");
+        }
+        sorted[index * 2] = pairs[index].key;
+        sorted[index * 2 + 1] = pairs[index].value;
+    }
+    Entity result = expr_intern(universe, (FatExpression){.items = sorted, .count = count}, EXPR_MAP);
+    free(allocated);
+    return result;
+}
+
+Entity expr_map_find(ExprUniverse const* universe, Entity map, Entity key) {
+    if (map >= universe->expr_count || universe->tags[map] != EXPR_MAP || key >= universe->expr_count ||
+        universe->tags[key] != EXPR_STRING) {
+        return ILLEGAL_ENTITY;
+    }
+    EntityArray const* entries = universe->expressions[map].entities;
+    uint32_t first = 0;
+    uint32_t last = entries->count / 2;
+    while (first < last) {
+        uint32_t middle = first + (last - first) / 2;
+        int order = expr_compare_keys(universe, entries->items[middle * 2], key);
+        if (order < 0) {
+            first = middle + 1;
+        } else if (order > 0) {
+            last = middle;
+        } else {
+            return entries->items[middle * 2 + 1];
+        }
+    }
+    return ILLEGAL_ENTITY;
 }

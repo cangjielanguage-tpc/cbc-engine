@@ -21,6 +21,10 @@ class CbcApiTest : public testing::Test {
         return cbc_value_list(file, values.begin(), static_cast<uint32_t>(values.size()));
     }
 
+    CbcValue Map(std::initializer_list<CbcValue> entries) {
+        return cbc_value_map(file, entries.begin(), static_cast<uint32_t>(entries.size()));
+    }
+
     CbcValue Text(char const* text) { return cbc_value_string(file, text, static_cast<uint32_t>(std::strlen(text))); }
 
     CbcValue Number(uint64_t value) { return cbc_value_integer(file, value); }

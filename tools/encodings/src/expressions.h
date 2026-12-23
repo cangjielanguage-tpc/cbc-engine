@@ -10,7 +10,7 @@
 extern "C" {
 #endif
 
-enum { EXPR_ILLEGAL, EXPR_STRING, EXPR_INT_NUMBER, EXPR_FLOAT_NUMBER, EXPR_LIST };
+enum { EXPR_ILLEGAL, EXPR_STRING, EXPR_INT_NUMBER, EXPR_FLOAT_NUMBER, EXPR_LIST, EXPR_MAP };
 
 typedef uint8_t Tag;
 typedef uint32_t Entity;
@@ -71,6 +71,10 @@ Entity expr_intern_string(ExprUniverse* universe, char const* string, uint32_t s
 Entity expr_intern_inum(ExprUniverse* universe, uint64_t inum);
 Entity expr_intern_fnum(ExprUniverse* universe, double fnum);
 Entity expr_intern_list_array(ExprUniverse* universe, Entity const* items, uint32_t count);
+Entity expr_intern_map(ExprUniverse* universe, Entity const* items, uint32_t count);
+int expr_compare_keys(ExprUniverse const* universe, Entity left, Entity right);
+int expr_map_valid(ExprUniverse const* universe, Entity const* items, uint32_t count);
+Entity expr_map_find(ExprUniverse const* universe, Entity map, Entity key);
 
 #ifdef __cplusplus
 }

@@ -3,14 +3,14 @@
 ## Values
 
 Everything is a value: a byte string, a 64-bit integer, a floating-point value,
-or an ordered list of values. Values can be compared by the `eq` relation:
-same kind and contents; lists compare element by element. Floating-point values
+an ordered list of values, or a string-keyed map. Values can be compared by the `eq` relation:
+same kind and contents; lists compare element by element and maps compare sorted key/value entries. Floating-point values
 compare by their bit representation, preserving signed zero and NaN payloads.
 Strings compare byte for byte, not by text normalization.
 
 Symbols, enum alternatives, property names and labels are ordinary strings.
 There are no separate object, symbol, boolean or null expression kinds.
-An empty list, an empty string, integer zero and the string `"none"` are distinct.
+An empty map, an empty list, an empty string, integer zero and the string `"none"` are distinct.
 
 ## Expression serialization (EFMT)
 
@@ -40,6 +40,17 @@ Value IDs range from `0` through `N - 1`. Each entry starts with a one-byte tag:
 | `2` | Integer | Exactly 8 bytes containing the integer's 64-bit pattern |
 | `3` | Float | One binary64 value on the targets described above |
 | `4` | List | Unsigned 32-bit element count, followed by that many unsigned 32-bit value IDs |
+| `5` | Map | Unsigned 32-bit pair count, followed by twice that many alternating key/value IDs `[key0, value0, key1, value1, ...]` |
+
+Map payloads contain exactly two IDs per pair, so odd entry counts cannot be represented.
+Readers reject pair-count multiplication overflow. Keys must reference strings and occur in strictly
+ascending lexicographic order by unsigned string bytes, with shorter equal-prefix
+keys first. Duplicate keys and unsorted maps are rejected, not silently reordered
+by the reader. Ordering is independent of value IDs. Runtime map construction
+sorts and copies its input; runtime maps retain the same sorted representation.
+Map lookup uses binary search. `cbc_value_map(file, entries, count)` accepts an
+alternating key/value array; `count` counts IDs, not pairs. Invalid handles,
+nonstring keys, odd counts and duplicate keys are programmer errors.
 
 Strings have no terminator and can contain arbitrary bytes, including NUL.
 Signed integers use two's-complement bit patterns; signedness comes from context,
@@ -61,22 +72,25 @@ must fit unsigned 32-bit fields. There is no separate EFMT version field.
 ## CBC as values
 
 The CBC semantic model adds conventions and a schema, not new expression kinds.
-A structured object is a list of properties; each property is a two-element
-list `[name, value]`. Names use the `prop.` prefix. The required `prop.etag`
+A structured object is a map from string property names to values.
+Names use the `prop.` prefix. The required `prop.etag`
 property identifies the object's semantic kind, such as `"cbc.file"`,
 `"type.def"`, `"method.def"`, `"type.sig"` or `"method.code"`.
 
 For example, a type signature is represented as:
 
-```text
-[
-  ["prop.etag", "type.sig"],
-  ["prop.type", "TYPE_I32"],
-  ["prop.type.args", []]
-]
+```clojure
+{:prop.etag "type.sig"
+ :prop.type "TYPE_I32"
+ :prop.type.args ()}
 ```
 
-Property lookup is by name, not position. A schema specifies required and
+Diagnostic printers use `{}` for maps and `:`-prefixed keyword keys, for both
+CBC records and generic maps. Unsafe keyword bytes use quoted escapes after
+`:`. Ordinary string values remain quoted unless CBC schema rules select symbolic
+printing. Map properties print in ascending key order; lists still use `()`.
+
+Property lookup is by name using binary search, not by fixed position. A schema specifies required and
 optional properties, their kinds and valid combinations; duplicate property
 names are invalid. Sequence-valued properties preserve element order.
 A missing optional property and an explicitly present empty value are distinct.

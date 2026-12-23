@@ -1,31 +1,29 @@
 #include "cbc_test_support.h"
 
 TEST_F(CbcApiTest, MissingRequiredPropertyIdentifiesTheRecord) {
-    auto root = List({List({Text("prop.etag"), Text("cbc.file")})});
+    auto root = Map({Text("prop.etag"), Text("cbc.file")});
     CbcValidationError error{};
     EXPECT_EQ(CBC_SEMANTIC_ERROR, cbc_file_validate(file, root, &error));
     EXPECT_EQ(CBC_MISSING_PROPERTY, error.code);
     EXPECT_EQ(root, error.entity);
 }
 
-TEST_F(CbcApiTest, MalformedPropertyPairIsRejected) {
-    auto bad = List({Text("prop.main.type")});
-    auto root = List({List({Text("prop.etag"), Text("cbc.file")}), bad});
-    Reject(root, CBC_INVALID_PAIR);
+TEST_F(CbcApiTest, LegacyPropertyListsAreNotRecords) {
+    auto root = List({List({Text("prop.etag"), Text("cbc.file")})});
+    Reject(root, CBC_INVALID_RECORD);
 }
 
-TEST_F(CbcApiTest, DuplicatePropertiesAreRejectedBeforeFieldTraversal) {
-    auto etag = List({Text("prop.etag"), Text("cbc.file")});
-    auto root = List({etag, etag});
-    Reject(root, CBC_DUPLICATE_PROPERTY);
+TEST_F(CbcApiTest, DuplicateMapKeysAreProgrammerErrors) {
+    auto key = Text("prop.etag");
+    EXPECT_DEATH(Map({key, Text("cbc.file"), key, zero}), "duplicate map key");
 }
 
 TEST_F(CbcApiTest, UnknownPropertiesAreRejected) {
-    auto root = List({List({Text("prop.etag"), Text("cbc.file")}), List({Text("prop.file.version"), Number(1)}),
-                      List({Text("prop.main.type"), none}), List({Text("prop.deps"), none}),
-                      List({Text("prop.aot.deps"), none}), List({Text("prop.foreign.libs"), none}),
-                      List({Text("prop.types"), empty}), List({Text("prop.extensions"), empty}),
-                      List({Text("prop.unexpected"), zero})});
+    auto root = Map({Text("prop.etag"), Text("cbc.file"), Text("prop.file.version"), Number(1),
+                     Text("prop.main.type"), none, Text("prop.deps"), none,
+                     Text("prop.aot.deps"), none, Text("prop.foreign.libs"), none,
+                     Text("prop.types"), empty, Text("prop.extensions"), empty,
+                     Text("prop.unexpected"), zero});
     Reject(root, CBC_UNKNOWN_PROPERTY);
 }
 
@@ -61,8 +59,8 @@ TEST_F(CbcApiTest, OptionalNoneAndTheLiteralStringNoneRemainDifferent) {
     auto root = File(empty, List({field}));
     ASSERT_EQ(CBC_SUCCESS, cbc_file_validate(file, root, nullptr));
     auto text = Print(root);
-    EXPECT_NE(std::string::npos, text.find("(prop.name \"none\")"));
-    EXPECT_NE(std::string::npos, text.find("(prop.super none)"));
+    EXPECT_NE(std::string::npos, text.find(":prop.name \"none\""));
+    EXPECT_NE(std::string::npos, text.find(":prop.super none"));
 }
 
 TEST_F(CbcApiTest, IndependentBuildersPreserveTheirOwnInstructionOrder) {

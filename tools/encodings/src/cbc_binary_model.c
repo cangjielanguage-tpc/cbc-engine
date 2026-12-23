@@ -39,15 +39,20 @@ CbcBinaryNode const* cbc_binary_node(CbcBinaryModel const* model, Entity entity)
 
 CbcBinaryNode const* cbc_binary_tagged_node(CbcBinaryModel const* model, Entity entity) {
     CbcBinaryNode const* node = cbc_binary_node(model, entity);
-    return node && node->kind == EXPR_LIST && node->tag <= CBC_ETAG_DERIVED_POINTER ? node : NULL;
+    return node && node->kind == EXPR_MAP && node->tag <= CBC_ETAG_DERIVED_POINTER ? node : NULL;
 }
 
 Entity cbc_binary_property(CbcBinaryNode const* entry, unsigned tag) {
-    if (entry) {
-        for (uint32_t index = 0; index < entry->child_count; ++index) {
-            if (entry->children[index].tag == tag) {
-                return entry->children[index].node->source;
-            }
+    uint32_t first = 0;
+    uint32_t last = entry ? entry->child_count : 0;
+    while (first < last) {
+        uint32_t middle = first + (last - first) / 2;
+        if (entry->children[middle].tag < tag) {
+            first = middle + 1;
+        } else if (entry->children[middle].tag > tag) {
+            last = middle;
+        } else {
+            return entry->children[middle].node->source;
         }
     }
     return ILLEGAL_ENTITY;
@@ -78,56 +83,40 @@ static CbcBinaryNode* binary_wrap(CbcBinaryModel* model, Entity entity, EntityBu
 
 static int binary_wrap_children(CbcBinaryModel* model, CbcBinaryNode* node, EntityBuffer* pending) {
     EntityArray const* list = node->value.entities;
-    unsigned tag = TAG_COUNT;
-
-    for (uint32_t index = 0; index < list->count; ++index) {
-        if (list->items[index] >= model->entity_count) {
-            return binary_model_error(model, node->source, "invalid child entity");
-        }
-        if (model->universe->tags[list->items[index]] == EXPR_LIST) {
-            EntityArray const* pair = model->universe->expressions[list->items[index]].entities;
-            if ((pair->count == 2) && pair->items[0] < model->entity_count && pair->items[1] < model->entity_count &&
-                cbc_binary_model_symbol(model, pair->items[0]) == CBC_PROP_ETAG) {
-                tag = cbc_binary_model_symbol(model, pair->items[1]);
-                break;
-            }
-        }
+    int is_map = node->kind == EXPR_MAP;
+    if (is_map && !expr_map_valid(model->universe, list->items, list->count)) {
+        return binary_model_error(model, node->source, "invalid map");
     }
-    int is_tagged = tag <= CBC_ETAG_DERIVED_POINTER;
-    node->tag = tag;
-    node->child_count = (list)->count;
+    node->tag = TAG_COUNT;
+    node->child_count = is_map ? list->count / 2 : list->count;
     if ((uint64_t)node->child_count * sizeof(*node->children) > SIZE_MAX) {
         return binary_model_error(model, node->source, "too many children");
     }
     node->children = arena_alloc(model->arena, (size_t)node->child_count * sizeof(*node->children));
-    unsigned char seen[TAG_COUNT] = {0};
-    uint32_t index = 0;
-
-    for (index = 0; index < list->count; ++index) {
-        Entity child = list->items[index];
+    for (uint32_t index = 0; index < node->child_count; ++index) {
+        unsigned property = TAG_COUNT;
+        Entity child = list->items[is_map ? index * 2 + 1 : index];
         if (child >= model->entity_count) {
             return binary_model_error(model, node->source, "invalid child entity");
         }
-        unsigned property = TAG_COUNT;
-        binary_wrap(model, child, pending);
-        if (is_tagged) {
-            if (model->universe->tags[child] != EXPR_LIST) {
-                return binary_model_error(model, child, "expected entry property");
+        if (is_map) {
+            property = cbc_binary_model_symbol(model, list->items[index * 2]);
+            if (property == CBC_PROP_ETAG) {
+                node->tag = cbc_binary_model_symbol(model, child);
             }
-            EntityArray const* pair = model->universe->expressions[child].entities;
-            if (!(pair->count == 2) || pair->items[0] >= model->entity_count || pair->items[1] >= model->entity_count ||
-                cbc_binary_model_symbol(model, pair->items[0]) == TAG_COUNT) {
-                return binary_model_error(model, child, "unknown entry property");
-            }
-            property = cbc_binary_model_symbol(model, pair->items[0]);
-            if (property < CBC_PROP_ETAG || property > CBC_PROP_SOURCE_LINE || seen[property]) {
-                return binary_model_error(model, node->source, "invalid or duplicate entry property");
-            }
-            seen[property] = 1;
-            child = pair->items[1];
         }
-        CbcBinaryNode* wrapped = binary_wrap(model, child, pending);
-        node->children[index] = (CbcBinaryChild){property, wrapped};
+        node->children[index] = (CbcBinaryChild){property, binary_wrap(model, child, pending)};
+    }
+    if (is_map) {
+        for (uint32_t index = 1; index < node->child_count; index++) {
+            CbcBinaryChild child = node->children[index];
+            uint32_t position = index;
+            while (position && node->children[position - 1].tag > child.tag) {
+                node->children[position] = node->children[position - 1];
+                position--;
+            }
+            node->children[position] = child;
+        }
     }
     return 1;
 }
@@ -160,7 +149,7 @@ int cbc_binary_view_build(CbcBinaryModel* model, ExprUniverse const* universe, E
     binary_wrap(model, root, &pending);
     for (uint32_t next = 0; next < pending.size; ++next) {
         CbcBinaryNode* node = model->nodes[pending.arr[next]];
-        if (node->kind == EXPR_LIST && !binary_wrap_children(model, node, &pending)) {
+        if ((node->kind == EXPR_LIST || node->kind == EXPR_MAP) && !binary_wrap_children(model, node, &pending)) {
             return 0;
         }
     }

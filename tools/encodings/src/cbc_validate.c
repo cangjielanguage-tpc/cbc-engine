@@ -50,7 +50,7 @@ static void report(Validation* validation, CbcValidationLocation location, CbcVa
 static int valid_entity(Validation const* validation, Entity entity) {
     ExprUniverse const* universe = validation->universe;
     return entity < universe->expr_count && universe->tags && universe->expressions &&
-           universe->tags[entity] >= EXPR_STRING && universe->tags[entity] <= EXPR_LIST &&
+           universe->tags[entity] >= EXPR_STRING && universe->tags[entity] <= EXPR_MAP &&
            (universe->tags[entity] != EXPR_STRING || universe->expressions[entity].string);
 }
 
@@ -67,7 +67,7 @@ static int enter(Validation* validation, CbcValidationLocation location, uint32_
         return 0;
     }
     ExprUniverse const* universe = validation->universe;
-    if (universe->tags[location.entity] == EXPR_LIST) {
+    if (universe->tags[location.entity] == EXPR_LIST || universe->tags[location.entity] == EXPR_MAP) {
         EntityArray const* list = universe->expressions[location.entity].entities;
         if (!list) {
             report(validation, location, CBC_INVALID_VALUE);
@@ -79,6 +79,10 @@ static int enter(Validation* validation, CbcValidationLocation location, uint32_
                 report(validation, location, CBC_INVALID_VALUE);
                 return 0;
             }
+        }
+        if (universe->tags[location.entity] == EXPR_MAP && !expr_map_valid(universe, list->items, list->count)) {
+            report(validation, location, CBC_INVALID_VALUE);
+            return 0;
         }
     }
     return 1;
@@ -288,14 +292,9 @@ static void visit_field(Validation* validation, CbcValidationLocation location, 
 }
 
 static Entity metadata_field(Validation const* validation, Entity record, Tag property) {
-    EntityArray const* properties = validation->universe->expressions[record].entities;
-    for (uint32_t index = 0; index < properties->count; ++index) {
-        EntityArray const* pair = validation->universe->expressions[properties->items[index]].entities;
-        if (is_tag(validation, pair->items[0], property)) {
-            return pair->items[1];
-        }
-    }
-    return ILLEGAL_ENTITY;
+    char const* name = cbc_tag_name(property);
+    Entity key = expr_find_string(validation->universe, name, (uint32_t)strlen(name));
+    return expr_map_find(validation->universe, record, key);
 }
 
 static int record_has_flag(Validation const* validation, Entity record, Tag flag) {
@@ -560,32 +559,19 @@ static void visit_record(Validation* validation, CbcValidationLocation location,
         return;
     }
     ExprUniverse const* universe = validation->universe;
-    if (universe->tags[location.entity] != EXPR_LIST) {
+    if (universe->tags[location.entity] != EXPR_MAP) {
         report(validation, location, CBC_INVALID_RECORD);
         return;
     }
     EntityArray const* list = universe->expressions[location.entity].entities;
-    size_t count = (universe->expressions[location.entity].entities)->count;
+    size_t count = list->count / 2;
     Arena arena = ARENA_INITIALIZER;
     CbcProperty* properties = arena_zalloc(&arena, (count ? count : 1) * sizeof(*properties));
     Entity etag = ILLEGAL_ENTITY;
     size_t index = 0;
-
-    for (index = 0; validation->status == CBC_VALID && (index < list->count); ++index) {
-        CbcValidationLocation child = child_location(location, list->items[index]);
-        if (!pair(validation, list->items[index], &properties[index].property, &properties[index].value)) {
-            properties[index].property = ILLEGAL_ENTITY;
-            report(validation, child, CBC_INVALID_PAIR);
-            continue;
-        }
-        child.property = properties[index].property;
-        for (size_t previous = 0; validation->status == CBC_VALID && (previous < index); previous++) {
-            if (properties[previous].property != ILLEGAL_ENTITY &&
-                properties[previous].property == properties[index].property) {
-                report(validation, child, CBC_DUPLICATE_PROPERTY);
-                break;
-            }
-        }
+    for (index = 0; validation->status == CBC_VALID && index < count; ++index) {
+        properties[index].property = list->items[index * 2];
+        properties[index].value = list->items[index * 2 + 1];
         if (is_tag(validation, properties[index].property, CBC_PROP_ETAG)) {
             etag = properties[index].value;
         }
@@ -946,7 +932,8 @@ static void visit_generic(Validation* validation, CbcValidationLocation location
     if (!enter(validation, location, depth)) {
         return;
     }
-    if (validation->universe->tags[location.entity] == EXPR_LIST) {
+    if (validation->universe->tags[location.entity] == EXPR_LIST ||
+        validation->universe->tags[location.entity] == EXPR_MAP) {
         EntityArray const* list = validation->universe->expressions[location.entity].entities;
         for (uint32_t index = 0; index < list->count && validation->status == CBC_VALID; ++index) {
             visit_generic(validation, child_location(location, list->items[index]), depth + 1);

@@ -64,6 +64,7 @@ void encode_expressions(ExprUniverse* universe, Entity root, char** result, uint
         switch (tags[i]) {
             case EXPR_INT_NUMBER: size += sizeof(uint64_t); break;
             case EXPR_FLOAT_NUMBER: size += sizeof(double); break;
+            case EXPR_MAP:
             case EXPR_LIST:
                 size += sizeof(uint32_t);
                 size += ENTITY_ID_SIZE * (expressions[i].entities)->count;
@@ -128,8 +129,9 @@ void encode_expressions(ExprUniverse* universe, Entity root, char** result, uint
         switch (tags[i]) {
             case EXPR_INT_NUMBER: xchecked_copy(&cursor, &expr.inum, sizeof(uint64_t), &size, ENDIANESS_HANDLE); break;
             case EXPR_FLOAT_NUMBER: xchecked_copy(&cursor, &expr.fnum, sizeof(double), &size, ENDIANESS_HANDLE); break;
+            case EXPR_MAP:
             case EXPR_LIST: {
-                uint32_t len = (expr.entities)->count;
+                uint32_t len = tags[i] == EXPR_MAP ? expr.entities->count / 2 : expr.entities->count;
                 xchecked_copy(&cursor, &len, sizeof(len), &size, ENDIANESS_HANDLE);
                 EntityArray const* elements = expr.entities;
                 for (uint32_t index = 0; index < elements->count; ++index) {
@@ -275,11 +277,19 @@ int decode_expressions(char const* data, uint32_t size, ExprUniverse* universe, 
                 exprs[i].string.size = length;
                 break;
             }
+            case EXPR_MAP:
             case EXPR_LIST: {
                 uint32_t length;
                 if (decode(&length, &c, sizeof(length), &left, ENDIANESS_HANDLE)) {
                     error = DECODE_OUT_OF_BOUNDS;
                     goto end;
+                }
+                if (tag == EXPR_MAP) {
+                    if (length > UINT32_MAX / 2) {
+                        error = DECODE_OUT_OF_BOUNDS;
+                        goto end;
+                    }
+                    length *= 2;
                 }
                 if ((1ULL * length) * sizeof(uint32_t) > left) {
                     error = DECODE_OUT_OF_BOUNDS;
@@ -318,7 +328,7 @@ int decode_expressions(char const* data, uint32_t size, ExprUniverse* universe, 
     uint32_t work_list_top = 0;
 
     for (uint32_t i = 0; i < expr_count; i++) {
-        if (tags[i] == EXPR_LIST) {
+        if (tags[i] == EXPR_LIST || tags[i] == EXPR_MAP) {
             struct EntityIdList* children = exprs[i].ids;
             for (uint32_t j = 0; j < children->length; j++) {
                 uint32_t child = children->entity_ids[j];
@@ -337,7 +347,7 @@ int decode_expressions(char const* data, uint32_t size, ExprUniverse* universe, 
     while (work_list_top > 0) {
         uint32_t node = work_list[--work_list_top];
         top_sorted[sorted_cursor--] = node;
-        if (tags[node] != EXPR_LIST) {
+        if (tags[node] != EXPR_LIST && tags[node] != EXPR_MAP) {
             continue;
         }
         struct EntityIdList* children = exprs[node].ids;
@@ -378,6 +388,7 @@ int decode_expressions(char const* data, uint32_t size, ExprUniverse* universe, 
             case EXPR_FLOAT_NUMBER: *entity_loc = expr_intern_fnum(universe, entry.fnum); break;
             case EXPR_INT_NUMBER: *entity_loc = expr_intern_inum(universe, entry.inum); break;
             case EXPR_STRING: *entity_loc = expr_intern_string(universe, entry.string.string, entry.string.size); break;
+            case EXPR_MAP:
             case EXPR_LIST:
                 entity_buffer_clear(&buffer);
                 entity_buffer_expect(&buffer, entry.ids->length);
@@ -387,7 +398,12 @@ int decode_expressions(char const* data, uint32_t size, ExprUniverse* universe, 
                     assert(entity != illegal_entity); // guaranteed by topological sort
                     entity_buffer_pushback(&buffer, entity);
                 }
-                *entity_loc = expr_intern_list_array(universe, buffer.arr, buffer.size);
+                if (tags[expr_id] == EXPR_MAP && !expr_map_valid(universe, buffer.arr, buffer.size)) {
+                    error = DECODE_ERR_INCORRECT_FORMAT;
+                    goto end;
+                }
+                *entity_loc = tags[expr_id] == EXPR_MAP ? expr_intern_map(universe, buffer.arr, buffer.size)
+                                                        : expr_intern_list_array(universe, buffer.arr, buffer.size);
                 break;
         }
     }

@@ -355,6 +355,7 @@ CbcValue cbc_value_float(CbcFile* file, double value);
 
 /* Copy an ordered collection of values from this file. */
 CbcValue cbc_value_list(CbcFile* file, CbcValue const* values, uint32_t count);
+CbcValue cbc_value_map(CbcFile* file, CbcValue const* entries, uint32_t count);
 
 /* Type signatures. */
 

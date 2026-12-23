@@ -71,42 +71,47 @@ static int symbol_safe(struct ExprString const* text) {
 
 static void node(Printer*, Entity, Style);
 
-static void record(Printer* printer, EntityArray const* list, Entity etag) {
+static void map(Printer* printer, EntityArray const* entries, Style style) {
     Arena arena = ARENA_INITIALIZER;
-    size_t count = list->count;
+    size_t count = entries->count / 2;
     CbcProperty* properties = arena_zalloc(&arena, count * sizeof(*properties));
-    size_t index = 0;
-
-    for (index = 0; index < list->count; ++index) {
-        EntityArray const* pair = printer->universe->expressions[list->items[index]].entities;
-        properties[index] = (CbcProperty){pair->items[0], pair->items[1], NULL};
+    for (size_t index = 0; index < count; index++) {
+        properties[index] = (CbcProperty){entries->items[index * 2], entries->items[index * 2 + 1], NULL};
     }
-    CbcRecordSchema const* schema = cbc_schema_find(printer->universe, properties, count);
-    node(printer, etag, SYMBOL);
-    for (size_t field = 0; field < schema->field_count; field++) {
-        CbcFieldSchema const* description = &schema->fields[field];
-        for (index = 0; index < count; index++) {
-            CbcProperty property = properties[index];
-            if (!is_tag(printer, property.property, description->property)) {
-                continue;
-            }
+    CbcRecordSchema const* schema = style == GENERIC ? NULL : cbc_schema_find(printer->universe, properties, count);
+    emit(printer, "{", 1);
+    printer->depth++;
+    for (size_t index = 0; index < count; index++) {
+        CbcProperty property = properties[index];
+        if (index) {
             separator(printer, 1);
-            emit(printer, "(", 1);
-            printer->depth++;
-            node(printer, property.property, SYMBOL);
-            separator(printer, printer->universe->tags[property.value] == EXPR_LIST &&
-                                   printer->universe->expressions[property.value].entities->count != 0);
-            Style style = description->kind == CBC_VALUE_GENERIC  ? GENERIC
-                          : description->kind == CBC_VALUE_SIGNED ? SIGNED
-                          : description->kind == CBC_VALUE_SYMBOL || description->property == CBC_PROP_FLAGS ||
-                                  (description->allows_none && is_tag(printer, property.value, CBC_NONE))
-                              ? SYMBOL
-                              : NORMAL;
-            node(printer, property.value, style);
-            printer->depth--;
-            emit(printer, ")", 1);
         }
+        emit(printer, ":", 1);
+        node(printer, property.property, SYMBOL);
+        separator(printer, 0);
+        Style value_style = style == GENERIC ? GENERIC : NORMAL;
+        if (schema) {
+            for (size_t field = 0; field < schema->field_count; field++) {
+                CbcFieldSchema const* description = &schema->fields[field];
+                if (!is_tag(printer, property.property, description->property)) {
+                    continue;
+                }
+                value_style = description->kind == CBC_VALUE_GENERIC  ? GENERIC
+                              : description->kind == CBC_VALUE_SIGNED ? SIGNED
+                              : description->kind == CBC_VALUE_SYMBOL || description->property == CBC_PROP_FLAGS ||
+                                      (description->allows_none && is_tag(printer, property.value, CBC_NONE))
+                                  ? SYMBOL
+                                  : NORMAL;
+                break;
+            }
+            if (is_tag(printer, property.property, CBC_PROP_ETAG)) {
+                value_style = SYMBOL;
+            }
+        }
+        node(printer, property.value, value_style);
     }
+    printer->depth--;
+    emit(printer, "}", 1);
     arena_free(&arena);
 }
 
@@ -137,7 +142,10 @@ static void node(Printer* printer, Entity entity, Style style) {
         return;
     }
     EntityArray const* list = value->entities;
-    Entity etag = ILLEGAL_ENTITY;
+    if (tag == EXPR_MAP) {
+        map(printer, list, style);
+        return;
+    }
     CbcOperandSchema const* operand = NULL;
     int instruction = 0;
     if (style != GENERIC && list->count != 0) {
@@ -151,17 +159,6 @@ static void node(Printer* printer, Entity entity, Style style) {
                 }
             }
             instruction = name->size >= 6 && !memcmp(name->string, "instr.", 6);
-        } else {
-
-            for (uint32_t index = 0; index < list->count; ++index) {
-                if (universe->tags[list->items[index]] == EXPR_LIST) {
-                    EntityArray const* pair = universe->expressions[list->items[index]].entities;
-                    if (pair->count != 0 && is_tag(printer, pair->items[0], CBC_PROP_ETAG)) {
-                        etag = pair->items[1];
-                        break;
-                    }
-                }
-            }
         }
     }
     emit(printer, "(", 1);
@@ -169,29 +166,25 @@ static void node(Printer* printer, Entity entity, Style style) {
     if (instruction) {
         printer->inline_depth++;
     }
-    if (etag != ILLEGAL_ENTITY) {
-        record(printer, list, etag);
-    } else {
-        int first = 1;
-        for (uint32_t i = 0; i < list->count; i++) {
-            Entity child = list->items[i];
-            if (!first) {
-                separator(printer,
-                          universe->tags[child] == EXPR_LIST && universe->expressions[child].entities->count != 0);
-            }
-            Style child_style = style == GENERIC ? GENERIC : style == SYMBOL ? SYMBOL : NORMAL;
-            if (first && (instruction || operand)) {
-                child_style = SYMBOL;
-            } else if (operand) {
-                child_style = operand->payload == CBC_PAYLOAD_SIGNED ? SIGNED
-                              : operand->enumeration || operand->payload == CBC_PAYLOAD_LABEL ||
-                                      operand->payload == CBC_PAYLOAD_NONE
-                                  ? SYMBOL
-                                  : NORMAL;
-            }
-            node(printer, child, child_style);
-            first = 0;
+    int first = 1;
+    for (uint32_t i = 0; i < list->count; i++) {
+        Entity child = list->items[i];
+        if (!first) {
+            separator(printer, (universe->tags[child] == EXPR_LIST || universe->tags[child] == EXPR_MAP) &&
+                                   universe->expressions[child].entities->count != 0);
         }
+        Style child_style = style == GENERIC ? GENERIC : style == SYMBOL ? SYMBOL : NORMAL;
+        if (first && (instruction || operand)) {
+            child_style = SYMBOL;
+        } else if (operand) {
+            child_style = operand->payload == CBC_PAYLOAD_SIGNED ? SIGNED
+                          : operand->enumeration || operand->payload == CBC_PAYLOAD_LABEL ||
+                                  operand->payload == CBC_PAYLOAD_NONE
+                              ? SYMBOL
+                              : NORMAL;
+        }
+        node(printer, child, child_style);
+        first = 0;
     }
     if (instruction) {
         printer->inline_depth--;

@@ -228,6 +228,10 @@ CbcValue cbc_value_list(CbcFile* file, CbcValue const* values, uint32_t count) {
     return cbc_encode_list(encoder_of(file), values, count);
 }
 
+CbcValue cbc_value_map(CbcFile* file, CbcValue const* entries, uint32_t count) {
+    return expr_intern_map(&encoder_of(file)->exprs_universe, entries, count);
+}
+
 /* Type signatures. */
 
 /* Construct a type signature with an ordered type-argument list. */
