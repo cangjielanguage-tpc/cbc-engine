@@ -1,0 +1,38 @@
+#include "saturating_shifts_common.h"
+
+namespace Cbc {
+namespace Emitter {
+using namespace Cbc::Format;
+
+SUITE_NAME(EmitTest)
+
+SUITE_INPUT(
+    {0x0000000000000000, 0x0000000000000000},
+    {0x0000000000000000, 0x0000000000000008},
+    {0x0000000000000000, 0x0000000000000010},
+    {0x0000000000000000, 0x0000000000000020},
+    {0x0000000000000000, 0x0000000000000040},
+    {0x0000000000000000, 0x0100000000000000},
+    {0x0000000000000000, 0x8000000000000000},
+    {0x0000000000000000, 0xfffffffffffff800},
+    {0x8000000000000000, 0x0000000000000040},
+    {0x8000000000000000, 0x0100000000000000},
+    {0xbffffffffffffff0, 0x000000000000003b},
+    {0xffffffff80000000, 0x0000000000000020},
+    {0xffffffff80000000, 0x0100000000000000},
+    {0xffffffffdffffff0, 0x000000000000001b},
+    {0xffffffffffff8000, 0x0000000000000010},
+    {0xffffffffffff8000, 0x0100000000000000},
+    {0xffffffffffffbff0, 0x000000000000000b},
+    {0xffffffffffffff80, 0x0000000000000008},
+    {0xffffffffffffff80, 0x0100000000000000},
+    {0xffffffffffffffbf, 0x0000000000000007},
+)
+
+SAT_SHIFT_IMM_CASE(SLSL, Slsl, Slsl8,   W8,  8,  u32);
+SAT_SHIFT_IMM_CASE(SLSL, Slsl, Slsl16,  W16, 16, u32);
+SAT_SHIFT_IMM_CASE(SLSL, Slsl, Slsl32,  W32, 32, u32);
+SAT_SHIFT_IMM_CASE(SLSL, Slsl, Slsl64,  W64, 64, u64);
+
+} // namespace Emitter
+} // namespace Cbc

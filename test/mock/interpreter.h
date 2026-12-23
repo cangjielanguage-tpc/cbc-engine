@@ -109,4 +109,10 @@ Interpretation::Value::Primitive InterpretFPRes(
     Interpretation::Value::Primitive fr1
 );
 
+// Type of the implicit exception thrown by the last Interpret call
+// (Interpretation::Type::Successful if it ran to completion).
+namespace Interpretation {
+Type LastImplicitThrow();
+}
+
 void InitializeMockInterpreter();
