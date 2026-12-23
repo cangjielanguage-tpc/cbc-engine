@@ -1247,11 +1247,9 @@ static std::optional<TypeInfo> BuildTypeDef(TypeInfoBuilder& builder, bool needG
     bool isAot = def.GetFlags().Is(Image::TypeFlag::CJN_AOT);
     auto name  = Decode::Read(builder.session, def.GetName());
 
-    bool mustBeCJNativeComputed = false
-        || (isAot && builder.targetTerm.GetLength() == 0) // some require special handling in runtime, conservatively treat any non-generic type as such.
-        || (name.compare(CORE_FUTURE_TYPE_NAME) == 0);    // std.core:Future<T> are generic type that have a special treatment from runtime/compiler.
+    bool isFuture = name == CORE_FUTURE_TYPE_NAME;
+    bool mustBeCJNativeComputed = !Options::cbc_only && (isFuture || (isAot && builder.targetTerm.GetLength() == 0));
     if (mustBeCJNativeComputed) {
-        // FIXME: Pure cbc mode of execution must skip this path.
         std::string n(name);
         auto res = QueryTypeInfoAOT(builder.session, *builder.manager, n.c_str(), builder.targetTerm);
         if (res) {
@@ -1305,7 +1303,9 @@ static std::optional<TypeInfo> BuildTypeDef(TypeInfoBuilder& builder, bool needG
     // absent from their CHIR field layout. Preserve the reference bitmap
     // computed by InitFields and use the native payload size.
     uint8_t syncFlag = 0;
-    if (name == STD_SYNC_MUTEX_TYPE_NAME) {
+    if (isFuture) {
+        syncFlag = FUTURE_CLASS;
+    } else if (name == STD_SYNC_MUTEX_TYPE_NAME) {
         syncFlag = MUTEX_CLASS;
     } else if (name == STD_SYNC_MONITOR_TYPE_NAME) {
         syncFlag = MONITOR_CLASS;
