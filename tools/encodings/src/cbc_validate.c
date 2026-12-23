@@ -481,19 +481,21 @@ static void verify_method_metadata(Validation* validation, CbcValidationLocation
     Entity maps = metadata_field(validation, code, CBC_PROP_CODE_METADATA);
     CbcValidationLocation map_list = child_location(location, maps);
     EntityArray const* maps_array = universe->expressions[maps].entities;
+    size_t position_count = (size_t)universe->expressions[instructions].entities->count - labels.count + 1;
+    unsigned char* seen_positions = maps_array->count ? arena_zalloc(arena, position_count) : NULL;
     for (uint32_t metadata_index = 0; validation->status == CBC_VALID && (metadata_index < maps_array->count);
          ++metadata_index) {
         CbcValidationLocation entry = child_location(map_list, maps_array->items[metadata_index]);
         Entity name = metadata_field(validation, maps_array->items[metadata_index], CBC_PROP_POSITION);
         uint64_t position = label_position(validation, &labels, name, entry);
-
-        for (uint32_t previous_index = 0; validation->status == CBC_VALID && (previous_index < metadata_index);
-             ++previous_index) {
-            Entity prior_name = metadata_field(validation, maps_array->items[previous_index], CBC_PROP_POSITION);
-            if (position != UINT64_MAX && position == label_position(validation, &labels, prior_name, entry)) {
-                report(validation, entry, CBC_INVALID_COMBINATION);
-            }
+        if (position == UINT64_MAX) {
+            return;
         }
+        if (seen_positions[position]) {
+            report(validation, entry, CBC_INVALID_COMBINATION);
+            return;
+        }
+        seen_positions[position] = 1;
         Tag slot_fields[] = {CBC_PROP_LIVE_REFS_SLOTS, CBC_PROP_LIVE_STACK_SLOTS};
         for (size_t field = 0; validation->status == CBC_VALID && (field < 2); field++) {
             Entity resources = metadata_field(validation, maps_array->items[metadata_index], slot_fields[field]);

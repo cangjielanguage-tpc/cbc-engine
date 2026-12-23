@@ -82,6 +82,38 @@ TEST_F(CbcApiTest, IndependentBuildersPreserveTheirOwnInstructionOrder) {
     EXPECT_LT(thirtyThree, twentyTwo);
 }
 
+TEST_F(CbcApiTest, MetadataPositionBytemapIncludesTerminalAliasesAndPreservesEarlierErrors) {
+    auto code = cbc_code_create(file);
+    auto first = cbc_code_new_label(code);
+    auto alias = cbc_code_new_label(code);
+    cbc_code_emit_return_ireg(code, CBC_RETURN_RET32, 1);
+    cbc_code_bind_label(code, first);
+    cbc_code_bind_label(code, alias);
+    auto one = cbc_code_metadata(code, first, zero, List({Number(1)}), zero, empty, empty, zero);
+    auto two = cbc_code_metadata(code, alias, zero, empty, zero, empty, empty, zero);
+    auto root = File(List({Method(Body(code, empty, List({one, two}), 1))}));
+    CbcValidationError error{};
+    ASSERT_EQ(CBC_SEMANTIC_ERROR, cbc_file_validate(file, root, &error));
+    EXPECT_EQ(CBC_INVALID_VALUE, error.code);
+    EXPECT_EQ(Number(1), error.entity);
+}
+
+TEST_F(CbcApiTest, MetadataPositionBytemapRejectsTerminalAliases) {
+    auto code = cbc_code_create(file);
+    auto first = cbc_code_new_label(code);
+    auto alias = cbc_code_new_label(code);
+    cbc_code_emit_return_ireg(code, CBC_RETURN_RET32, 1);
+    cbc_code_bind_label(code, first);
+    cbc_code_bind_label(code, alias);
+    auto one = cbc_code_metadata(code, first, zero, empty, zero, empty, empty, zero);
+    auto two = cbc_code_metadata(code, alias, zero, empty, zero, empty, empty, zero);
+    auto root = File(List({Method(Body(code, empty, List({one, two})))}));
+    CbcValidationError error{};
+    ASSERT_EQ(CBC_SEMANTIC_ERROR, cbc_file_validate(file, root, &error));
+    EXPECT_EQ(CBC_INVALID_COMBINATION, error.code);
+    EXPECT_EQ(two, error.entity);
+}
+
 TEST_F(CbcApiTest, MetadataRejectsDuplicateSlots) {
     auto code = cbc_code_create(file);
     auto position = cbc_code_new_label(code);
