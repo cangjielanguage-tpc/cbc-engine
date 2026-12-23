@@ -17,10 +17,14 @@ typedef struct {
     void* context;
     unsigned depth;
     unsigned inline_depth;
+    size_t column;
 } Printer;
 
 static void emit(Printer* printer, char const* bytes, size_t size) {
     printer->write(printer->context, (void*)bytes, size);
+    for (size_t index = 0; index < size; index++) {
+        printer->column = bytes[index] == '\n' ? 0 : printer->column + 1;
+    }
 }
 
 static void separator(Printer* printer, int nested) {
@@ -80,11 +84,19 @@ static void map(Printer* printer, EntityArray const* entries, Style style) {
     }
     CbcRecordSchema const* schema = style == GENERIC ? NULL : cbc_schema_find(printer->universe, properties, count);
     emit(printer, "{", 1);
+    size_t property_column = printer->column;
     printer->depth++;
     for (size_t index = 0; index < count; index++) {
         CbcProperty property = properties[index];
         if (index) {
-            separator(printer, 1);
+            if (printer->inline_depth) {
+                separator(printer, 0);
+            } else {
+                emit(printer, "\n", 1);
+                for (size_t column = 0; column < property_column; column++) {
+                    emit(printer, " ", 1);
+                }
+            }
         }
         emit(printer, ":", 1);
         node(printer, property.property, SYMBOL);

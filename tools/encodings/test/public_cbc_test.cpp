@@ -217,7 +217,25 @@ TEST_F(CbcApiTest, MapsSortStringKeysIndependentlyOfEntityIdsAndRoundTrip) {
     EXPECT_EQ(ILLEGAL_ENTITY, expr_map_find(&universe, root, expr_intern_string(&universe, "missing", 7)));
     std::string text;
     expr_print(&universe, root, Append, &text);
-    EXPECT_EQ("{:a {}\n  :\"a\\x00\" 2\n  :z 3}", text);
+    EXPECT_EQ("{:a {}\n :\"a\\x00\" 2\n :z 3}", text);
+    cbc_buffer_release(&output);
+    arena_free(&arena);
+}
+
+TEST_F(CbcApiTest, PrintersAlignNestedMapPropertiesWithTheirFirstKey) {
+    auto nested = Map({Text("a"), Number(1), Text("b"), Number(2)});
+    auto original = Map({Text("outer"), nested, Text("tail"), zero});
+    EXPECT_EQ("{:outer {:a 1\n         :b 2}\n :tail 0}", Print(original));
+    CbcBuffer output{};
+    ASSERT_EQ(CBC_SUCCESS, cbc_generate(file, original, &output));
+    Arena arena{};
+    ExprUniverse universe{};
+    expr_universe_init(&universe, &arena);
+    Entity root = ILLEGAL_ENTITY;
+    ASSERT_EQ(DECODE_OK, decode_expressions(reinterpret_cast<char const*>(output.data), output.size, &universe, &root));
+    std::string text;
+    expr_print(&universe, root, Append, &text);
+    EXPECT_EQ("{:outer {:a 1\n         :b 2}\n :tail 0}", text);
     cbc_buffer_release(&output);
     arena_free(&arena);
 }
