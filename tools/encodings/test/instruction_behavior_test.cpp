@@ -158,6 +158,31 @@ TEST_F(CbcApiTest, SourceOnlyMetadataPreservesAnExplicitZeroLine) {
     EXPECT_EQ(std::string::npos, text.find("prop.live.refs.mask"));
 }
 
+TEST_F(CbcApiTest, MetadataPositionsFollowBindingOrderNotLabelIdentityOrder) {
+    auto code = cbc_code_create(file);
+    auto end = cbc_code_new_label(code);
+    auto handler = cbc_code_new_label(code);
+    auto start = cbc_code_new_label(code);
+    cbc_code_bind_label(code, start);
+    cbc_code_emit_nop(code);
+    cbc_code_bind_label(code, handler);
+    cbc_code_emit_catch(code, 2);
+    cbc_code_bind_label(code, end);
+    auto exception = cbc_code_exception_region(code, start, handler, handler);
+    auto absent = CBC_INVALID_VALUE_HANDLE;
+    auto first = cbc_code_metadata(code, start, absent, absent, absent, absent, absent, Number(10));
+    auto terminal = cbc_code_metadata(code, end, absent, absent, absent, absent, absent, Number(20));
+    auto root = File(List({Method(Body(code, List({exception}), List({terminal, first})))}));
+    EXPECT_EQ(CBC_SUCCESS, cbc_file_validate(file, root, nullptr));
+    EXPECT_EQ(CBC_SUCCESS, cbc_file_validate(file, root, nullptr));
+}
+
+TEST_F(CbcApiTest, EmptyMethodsHaveNoLabelPositions) {
+    auto code = cbc_code_create(file);
+    auto root = Program(code);
+    EXPECT_EQ(CBC_SUCCESS, cbc_file_validate(file, root, nullptr));
+}
+
 TEST_F(CbcApiTest, MetadataRejectsUnboundPositions) {
     auto code = cbc_code_create(file);
     auto metadata = cbc_code_metadata(code, cbc_code_new_label(code), Number(2), empty, zero, empty, empty, zero);

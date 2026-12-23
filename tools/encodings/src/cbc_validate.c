@@ -3,6 +3,7 @@
 #include "cbc_schema.h"
 #include "cbc_selectors.h"
 
+#include <stdlib.h>
 #include <string.h>
 
 typedef struct {
@@ -375,20 +376,66 @@ static void verify_record_metadata(Validation* validation, CbcValidationLocation
     }
 }
 
-static uint64_t label_position(Validation* validation, Entity instructions, Entity name,
-                               CbcValidationLocation location) {
+typedef struct {
+    Entity name;
+    uint64_t position;
+} LabelPosition;
+
+typedef struct {
+    LabelPosition* entries;
+    size_t count;
+} LabelPositions;
+
+static int compare_label_positions(void const* left, void const* right) {
+    Entity first = ((LabelPosition const*)left)->name;
+    Entity second = ((LabelPosition const*)right)->name;
+    return (first > second) - (first < second);
+}
+
+static LabelPositions collect_label_positions(Validation* validation, Entity instructions, Arena* arena,
+                                              CbcValidationLocation location) {
+    ExprUniverse const* universe = validation->universe;
+    size_t count = 0;
+    EntityList const* list = universe->expressions[instructions].entities;
+    for (EntityList const* link = list; link != &entity_list_dummy; link = link->link) {
+        EntityList const* instruction = universe->expressions[link->entity].entities;
+        count += named(validation, instruction->entity, "instr.bind");
+    }
+    LabelPositions labels = {.count = count};
+    if (!count) {
+        return labels;
+    }
+    labels.entries = arena_alloc(arena, count * sizeof(*labels.entries));
+    size_t index = 0;
     uint64_t position = 0;
-    for (EntityList const* link = validation->universe->expressions[instructions].entities;
-         validation->status == CBC_VALID && (link != &entity_list_dummy); link = link->link) {
-        EntityList const* instruction = validation->universe->expressions[link->entity].entities;
+    for (EntityList const* link = list; link != &entity_list_dummy; link = link->link) {
+        EntityList const* instruction = universe->expressions[link->entity].entities;
         if (named(validation, instruction->entity, "instr.bind")) {
-            EntityList const* operand = validation->universe->expressions[instruction->link->entity].entities;
-            if (operand->link->entity == name) {
-                return position;
-            }
+            EntityList const* operand = universe->expressions[instruction->link->entity].entities;
+            labels.entries[index++] = (LabelPosition){operand->link->entity, position};
         } else {
             position++;
         }
+    }
+    qsort(labels.entries, count, sizeof(*labels.entries), compare_label_positions);
+    for (index = 1; index < count; index++) {
+        if (labels.entries[index - 1].name == labels.entries[index].name) {
+            location.entity = labels.entries[index].name;
+            report(validation, location, CBC_DUPLICATE_LABEL);
+            break;
+        }
+    }
+    return labels;
+}
+
+static uint64_t label_position(Validation* validation, LabelPositions const* labels, Entity name,
+                               CbcValidationLocation location) {
+    LabelPosition key = {.name = name};
+    LabelPosition const* found = labels->count
+        ? bsearch(&key, labels->entries, labels->count, sizeof(*labels->entries), compare_label_positions)
+        : NULL;
+    if (found) {
+        return found->position;
     }
     location.entity = name;
     report(validation, location, CBC_UNBOUND_LABEL);
@@ -408,11 +455,12 @@ static int contains_number(Validation const* validation, Entity list, uint64_t n
     return 0;
 }
 
-static void verify_method_metadata(Validation* validation, CbcValidationLocation location) {
+static void verify_method_metadata(Validation* validation, CbcValidationLocation location, Arena* arena) {
     ExprUniverse const* universe = validation->universe;
     Entity code = location.entity;
     Entity segment = metadata_field(validation, code, CBC_PROP_SEGMENT);
     Entity instructions = metadata_field(validation, segment, CBC_PROP_INSTRUCTIONS);
+    LabelPositions labels = collect_label_positions(validation, instructions, arena, location);
     uint64_t slots = universe->expressions[metadata_field(validation, code, CBC_PROP_UNTYPED_STACK_SLOTS)].inum;
     Entity exceptions = metadata_field(validation, code, CBC_PROP_EXCEPTIONS);
     CbcValidationLocation exception_list = child_location(location, exceptions);
@@ -422,9 +470,9 @@ static void verify_method_metadata(Validation* validation, CbcValidationLocation
         Entity start = metadata_field(validation, link->entity, CBC_PROP_START);
         Entity end = metadata_field(validation, link->entity, CBC_PROP_END);
         Entity target = metadata_field(validation, link->entity, CBC_PROP_TARGET);
-        uint64_t first = label_position(validation, instructions, start, entry);
-        uint64_t last = label_position(validation, instructions, end, entry);
-        uint64_t handler = label_position(validation, instructions, target, entry);
+        uint64_t first = label_position(validation, &labels, start, entry);
+        uint64_t last = label_position(validation, &labels, end, entry);
+        uint64_t handler = label_position(validation, &labels, target, entry);
         if (first == UINT64_MAX || last == UINT64_MAX || handler == UINT64_MAX) {
             continue;
         }
@@ -435,11 +483,11 @@ static void verify_method_metadata(Validation* validation, CbcValidationLocation
              validation->status == CBC_VALID && (previous != link); previous = previous->link) {
             Entity prior = previous->entity;
             uint64_t prior_start =
-                label_position(validation, instructions, metadata_field(validation, prior, CBC_PROP_START), entry);
+                label_position(validation, &labels, metadata_field(validation, prior, CBC_PROP_START), entry);
             uint64_t prior_end =
-                label_position(validation, instructions, metadata_field(validation, prior, CBC_PROP_END), entry);
+                label_position(validation, &labels, metadata_field(validation, prior, CBC_PROP_END), entry);
             uint64_t prior_target =
-                label_position(validation, instructions, metadata_field(validation, prior, CBC_PROP_TARGET), entry);
+                label_position(validation, &labels, metadata_field(validation, prior, CBC_PROP_TARGET), entry);
             if (prior_start == UINT64_MAX || prior_end == UINT64_MAX || prior_target == UINT64_MAX) {
                 continue;
             }
@@ -458,11 +506,11 @@ static void verify_method_metadata(Validation* validation, CbcValidationLocation
          validation->status == CBC_VALID && (link != &entity_list_dummy); link = link->link) {
         CbcValidationLocation entry = child_location(map_list, link->entity);
         Entity name = metadata_field(validation, link->entity, CBC_PROP_POSITION);
-        uint64_t position = label_position(validation, instructions, name, entry);
+        uint64_t position = label_position(validation, &labels, name, entry);
         for (EntityList const* previous = universe->expressions[maps].entities;
              validation->status == CBC_VALID && (previous != link); previous = previous->link) {
             Entity prior_name = metadata_field(validation, previous->entity, CBC_PROP_POSITION);
-            if (position != UINT64_MAX && position == label_position(validation, instructions, prior_name, entry)) {
+            if (position != UINT64_MAX && position == label_position(validation, &labels, prior_name, entry)) {
                 report(validation, entry, CBC_INVALID_COMBINATION);
             }
         }
@@ -623,7 +671,7 @@ static void visit_record(Validation* validation, CbcValidationLocation location,
         verify_record_metadata(validation, location, schema->etag);
     }
     if (schema->etag == CBC_ETAG_METHOD_CODE && validation->status == CBC_VALID) {
-        verify_method_metadata(validation, location);
+        verify_method_metadata(validation, location, &arena);
     }
     arena_free(&arena);
 }
