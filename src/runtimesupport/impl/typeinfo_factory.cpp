@@ -76,6 +76,9 @@ constexpr uint8_t HAS_EXT_PART     = 0b10000000; // 128
 
 constexpr std::string_view CORE_FUTURE_TYPE_NAME      = "std.core:Future";
 constexpr std::string_view STD_REF_WEAK_REF_TYPE_NAME = "std.ref:WeakRef";
+constexpr std::string_view STD_SYNC_MUTEX_TYPE_NAME      = "std.sync:Mutex";
+constexpr std::string_view STD_SYNC_MONITOR_TYPE_NAME    = "std.sync:Monitor";
+constexpr std::string_view STD_SYNC_WAIT_QUEUE_TYPE_NAME = "std.sync:WaitQueue";
 
 int64_t FakeWhereCond() { return -1; }
 
@@ -1299,6 +1302,23 @@ static std::optional<TypeInfo> BuildTypeDef(TypeInfoBuilder& builder, bool needG
     } else {
         builder.InitNoFields();
     }
+
+    // std.sync sync classes are backed by native C structs (CJMutex / CJMonitor /
+    // CJWaitQueue) whose payload is CJFuture::SYNC_OBJECT_SIZE - sizeof(header) = 160.
+    // The CHIR field layout is much smaller (0 or 1 ref), so override both.
+    uint8_t syncFlag = 0;
+    if (name == STD_SYNC_MUTEX_TYPE_NAME) {
+        syncFlag = MUTEX_CLASS;
+    } else if (name == STD_SYNC_MONITOR_TYPE_NAME) {
+        syncFlag = MONITOR_CLASS;
+    } else if (name == STD_SYNC_WAIT_QUEUE_TYPE_NAME) {
+        syncFlag = WAIT_QUEUE_CLASS;
+    }
+    if (syncFlag != 0) {
+        builder.flag |= syncFlag;
+        builder.instanceSize = 160; // CJFuture::SYNC_OBJECT_SIZE - sizeof(void*)
+    }
+
     builder.InitTypeArgs();
     if (!isAot) {
         builder.InitMethodTable();
