@@ -3,7 +3,7 @@
 
 #include "cbc.h"
 #include "cbc_instructions.h"
-#include "expressions.h"
+#include "cbc_records.h"
 #include <stddef.h>
 #include <stdint.h>
 
@@ -100,20 +100,12 @@ typedef struct {
     uint16_t table;
 } CbcBinaryIdentity;
 
-enum {
-    CBC_BINARY_INSTRUCTION_BASE = TAG_COUNT + 1,
-    CBC_BINARY_OPERAND_BASE = CBC_BINARY_INSTRUCTION_BASE + CBC_INSTR_COUNT,
-    CBC_BINARY_CLASSIFICATION_COUNT = CBC_BINARY_OPERAND_BASE + CBC_OPERAND_COUNT
-};
-
 // Borrows universe; wrappers and lookup arrays live in arena.
-// classifications stores symbol ordinal + 1, or instruction/operand base + ordinal.
-// Zero is unclassified; the three numeric ranges and name catalogs are disjoint.
 // identities and tables are populated only by model_build, not view_build.
 typedef struct {
     ExprUniverse const* universe;
     Arena* arena;
-    uint16_t* classifications;
+    CbcVocabulary vocabulary;
     CbcBinaryNode** nodes;
     CbcBinaryIdentity* identities;
     uint32_t entity_count;
@@ -123,28 +115,16 @@ typedef struct {
     char const* error;
 } CbcBinaryModel;
 
-static inline unsigned cbc_binary_classification(CbcBinaryModel const* model, Entity entity, unsigned base,
-                                                 unsigned count) {
-    if (!model->classifications || entity >= model->entity_count) {
-        return count;
-    }
-    unsigned classification = model->classifications[entity];
-    if (classification < base || classification >= base + count) {
-        return count;
-    }
-    return classification - base;
-}
-
 static inline unsigned cbc_binary_model_symbol(CbcBinaryModel const* model, Entity entity) {
-    return cbc_binary_classification(model, entity, 1, TAG_COUNT);
+    return cbc_vocabulary_symbol(&model->vocabulary, entity);
 }
 
 static inline unsigned cbc_binary_model_instruction(CbcBinaryModel const* model, Entity entity) {
-    return cbc_binary_classification(model, entity, CBC_BINARY_INSTRUCTION_BASE, CBC_INSTR_COUNT);
+    return cbc_vocabulary_instruction(&model->vocabulary, entity);
 }
 
 static inline unsigned cbc_binary_model_operand(CbcBinaryModel const* model, Entity entity) {
-    return cbc_binary_classification(model, entity, CBC_BINARY_OPERAND_BASE, CBC_OPERAND_COUNT);
+    return cbc_vocabulary_operand(&model->vocabulary, entity);
 }
 
 // Bounded output cursor. NULL data counts bytes without emitting them.

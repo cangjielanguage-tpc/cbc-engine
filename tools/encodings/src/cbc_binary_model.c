@@ -2,15 +2,6 @@
 #include "cbc_schema.h"
 #include <string.h>
 
-_Static_assert(CBC_BINARY_CLASSIFICATION_COUNT - 1 <= UINT16_MAX, "classification IDs must fit uint16_t");
-
-static void binary_classify_name(ExprUniverse const* universe, uint16_t* classes, char const* name, unsigned value) {
-    Entity entity = expr_find_string(universe, name, (uint32_t)strlen(name));
-    if (entity != ILLEGAL_ENTITY) {
-        classes[entity] = (uint16_t)value;
-    }
-}
-
 static CbcBinaryTableKind binary_entry_table(unsigned tag) {
     switch (tag) {
     case CBC_ETAG_TYPESIG: return CBC_BINARY_TYPES;
@@ -82,12 +73,15 @@ static CbcBinaryNode* binary_wrap(CbcBinaryModel* model, Entity entity, EntityBu
 }
 
 static int binary_wrap_children(CbcBinaryModel* model, CbcBinaryNode* node, EntityBuffer* pending) {
-    EntityArray const* list = node->value.entities;
+    EntityArray const* list =
+        node->kind == EXPR_MAP ? cbc_record_entries(&model->vocabulary, node->source) : node->value.entities;
     int is_map = node->kind == EXPR_MAP;
     if (is_map && !expr_map_valid(model->universe, list->items, list->count)) {
         return binary_model_error(model, node->source, "invalid map");
     }
-    node->tag = TAG_COUNT;
+    node->tag = is_map ? cbc_binary_model_symbol(
+                             model, cbc_record_property(&model->vocabulary, node->source, CBC_PROP_ETAG))
+                       : TAG_COUNT;
     node->child_count = is_map ? list->count / 2 : list->count;
     if ((uint64_t)node->child_count * sizeof(*node->children) > SIZE_MAX) {
         return binary_model_error(model, node->source, "too many children");
@@ -101,9 +95,6 @@ static int binary_wrap_children(CbcBinaryModel* model, CbcBinaryNode* node, Enti
         }
         if (is_map) {
             property = cbc_binary_model_symbol(model, list->items[index * 2]);
-            if (property == CBC_PROP_ETAG) {
-                node->tag = cbc_binary_model_symbol(model, child);
-            }
         }
         node->children[index] = (CbcBinaryChild){property, binary_wrap(model, child, pending)};
     }
@@ -131,19 +122,8 @@ int cbc_binary_view_build(CbcBinaryModel* model, ExprUniverse const* universe, E
         return binary_model_error(model, root, "semantic universe exceeds addressable memory");
     }
     model->entity_count = count;
-    model->classifications = arena_zalloc(arena, (size_t)count * sizeof(*model->classifications));
+    cbc_vocabulary_init(&model->vocabulary, universe, arena);
     model->nodes = arena_zalloc(arena, (size_t)count * sizeof(*model->nodes));
-    for (unsigned tag = 0; tag < TAG_COUNT; ++tag) {
-        binary_classify_name(universe, model->classifications, cbc_tag_name((Tag)tag), tag + 1);
-    }
-    for (unsigned instruction = 0; instruction < CBC_INSTR_COUNT; ++instruction) {
-        binary_classify_name(universe, model->classifications, cbc_instruction_name((CbcInstruction)instruction),
-                             CBC_BINARY_INSTRUCTION_BASE + instruction);
-    }
-    for (unsigned operand = 0; operand < CBC_OPERAND_COUNT; ++operand) {
-        binary_classify_name(universe, model->classifications, cbc_operand_name((CbcOperandKind)operand),
-                             CBC_BINARY_OPERAND_BASE + operand);
-    }
     EntityBuffer pending;
     entity_buffer_init(&pending, arena);
     binary_wrap(model, root, &pending);
@@ -165,21 +145,7 @@ static void binary_register(CbcBinaryModel* model, CbcBinaryTableKind kind, Enti
 }
 
 static void binary_collect_strings(CbcBinaryModel* model, CbcBinaryNode const* entry) {
-    CbcRecordSchema const* schema = NULL;
-    for (size_t index = 0; index < cbc_schemas_count; ++index) {
-        CbcRecordSchema const* candidate = &cbc_schemas[index];
-        if (candidate->etag != entry->tag) {
-            continue;
-        }
-        if (candidate->discriminator_property >= 0) {
-            Entity value = cbc_binary_property(entry, (unsigned)candidate->discriminator_property);
-            if (cbc_binary_model_symbol(model, value) != (unsigned)candidate->discriminator_value) {
-                continue;
-            }
-        }
-        schema = candidate;
-        break;
-    }
+    CbcRecordSchema const* schema = cbc_record_schema(&model->vocabulary, entry->source);
     if (schema) {
         for (size_t field = 0; field < schema->field_count; ++field) {
             CbcFieldSchema const* description = &schema->fields[field];

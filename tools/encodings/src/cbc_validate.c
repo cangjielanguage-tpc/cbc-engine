@@ -1,6 +1,6 @@
 #include "cbc_validate.h"
 #include "cbc_instruction_schema.h"
-#include "cbc_schema.h"
+#include "cbc_records.h"
 #include "cbc_selectors.h"
 
 #include <stdlib.h>
@@ -26,6 +26,7 @@ typedef struct {
 
 typedef struct {
     ExprUniverse const* universe;
+    CbcVocabulary vocabulary;
     CbcValidationError* error;
     CbcValidationStatus status;
     LabelScope* labels;
@@ -89,13 +90,7 @@ static int enter(Validation* validation, CbcValidationLocation location, uint32_
 }
 
 static int is_tag(Validation const* validation, Entity entity, Tag tag) {
-    ExprUniverse const* universe = validation->universe;
-    if (!valid_entity(validation, entity) || universe->tags[entity] != EXPR_STRING) {
-        return 0;
-    }
-    struct ExprString const* text = universe->expressions[entity].string;
-    char const* name = cbc_tag_name(tag);
-    return text->size == strlen(name) && !memcmp(text->string, name, text->size);
+    return cbc_vocabulary_symbol(&validation->vocabulary, entity) == tag;
 }
 
 static CbcValidationLocation child_location(CbcValidationLocation parent, Entity entity) {
@@ -292,9 +287,7 @@ static void visit_field(Validation* validation, CbcValidationLocation location, 
 }
 
 static Entity metadata_field(Validation const* validation, Entity record, Tag property) {
-    char const* name = cbc_tag_name(property);
-    Entity key = expr_find_string(validation->universe, name, (uint32_t)strlen(name));
-    return expr_map_find(validation->universe, record, key);
+    return cbc_record_property(&validation->vocabulary, record, property);
 }
 
 static int record_has_flag(Validation const* validation, Entity record, Tag flag) {
@@ -563,49 +556,30 @@ static void visit_record(Validation* validation, CbcValidationLocation location,
         report(validation, location, CBC_INVALID_RECORD);
         return;
     }
-    EntityArray const* list = universe->expressions[location.entity].entities;
+    EntityArray const* list = cbc_record_entries(&validation->vocabulary, location.entity);
     size_t count = list->count / 2;
     Arena arena = ARENA_INITIALIZER;
-    CbcProperty* properties = arena_zalloc(&arena, (count ? count : 1) * sizeof(*properties));
-    Entity etag = ILLEGAL_ENTITY;
+    Entity etag = cbc_record_property(&validation->vocabulary, location.entity, CBC_PROP_ETAG);
     size_t index = 0;
-    for (index = 0; validation->status == CBC_VALID && index < count; ++index) {
-        properties[index].property = list->items[index * 2];
-        properties[index].value = list->items[index * 2 + 1];
-        if (is_tag(validation, properties[index].property, CBC_PROP_ETAG)) {
-            etag = properties[index].value;
-        }
-    }
-    if (validation->status != CBC_VALID) {
-        arena_free(&arena);
-        return;
-    }
     if (etag == ILLEGAL_ENTITY || (expected >= 0 && !is_tag(validation, etag, (Tag)expected))) {
         report(validation, location, CBC_INVALID_RECORD);
         arena_free(&arena);
         return;
     }
-    CbcRecordSchema const* schema = cbc_schema_find(universe, properties, count);
+    CbcRecordSchema const* schema = cbc_record_schema(&validation->vocabulary, location.entity);
     if (!schema) {
         report(validation, location, CBC_INVALID_RECORD);
         arena_free(&arena);
         return;
     }
     for (size_t field = 0; validation->status == CBC_VALID && (field < schema->field_count); field++) {
-        int found = 0;
-        for (index = 0; validation->status == CBC_VALID && (index < count); index++) {
-            if (is_tag(validation, properties[index].property, schema->fields[field].property)) {
-                properties[index].schema = &schema->fields[field];
-                found = 1;
-            }
-        }
+        int found = cbc_record_property(&validation->vocabulary, location.entity, schema->fields[field].property) !=
+                    ILLEGAL_ENTITY;
         int optional_args = schema->etag == CBC_ETAG_TYPESIG && schema->fields[field].property == CBC_PROP_TYPEARGS &&
                             schema->discriminator_value != CBC_TYPE_FUNCTIONAL;
         if (!found && !optional_args && !schema->fields[field].optional) {
             CbcValidationLocation missing = location;
-            missing.property = ILLEGAL_ENTITY;
-            char const* name = cbc_tag_name(schema->fields[field].property);
-            missing.property = expr_find_string(universe, name, (uint32_t)strlen(name));
+            missing.property = validation->vocabulary.tags[schema->fields[field].property];
             report(validation, missing, CBC_MISSING_PROPERTY);
         }
     }
@@ -616,20 +590,19 @@ static void visit_record(Validation* validation, CbcValidationLocation location,
         validation->labels = &labels;
     }
     for (index = 0; validation->status == CBC_VALID && (index < count); index++) {
-        CbcProperty const* property = &properties[index];
-        if (property->property == ILLEGAL_ENTITY) {
+        Entity property = list->items[index * 2];
+        unsigned tag = cbc_vocabulary_symbol(&validation->vocabulary, property);
+        if (tag == CBC_PROP_ETAG) {
             continue;
         }
-        if (is_tag(validation, property->property, CBC_PROP_ETAG)) {
-            continue;
-        }
-        CbcValidationLocation child = child_location(location, property->value);
-        child.property = property->property;
-        if (!property->schema) {
+        CbcValidationLocation child = child_location(location, list->items[index * 2 + 1]);
+        child.property = property;
+        CbcFieldSchema const* field = cbc_record_field(schema, tag);
+        if (!field) {
             report(validation, child, CBC_UNKNOWN_PROPERTY);
             continue;
         }
-        visit_field(validation, child, schema, property->schema, depth + 1);
+        visit_field(validation, child, schema, field, depth + 1);
     }
     if (schema->etag == CBC_ETAG_SEGMENT) {
         for (LabelOccurrence const* reference = labels.references; validation->status == CBC_VALID && (reference);
@@ -658,12 +631,7 @@ static void visit_record(Validation* validation, CbcValidationLocation location,
 }
 
 static CbcOperandKind operand_kind(Validation const* validation, Entity name) {
-    for (CbcOperandKind kind = 0; validation->status == CBC_VALID && (kind < CBC_OPERAND_COUNT); kind++) {
-        if (named(validation, name, cbc_operand_name(kind))) {
-            return kind;
-        }
-    }
-    return CBC_OPERAND_COUNT;
+    return cbc_vocabulary_operand(&validation->vocabulary, name);
 }
 
 static int visit_operand(Validation* validation, CbcValidationLocation location, CbcOperandKind expected,
@@ -873,12 +841,8 @@ static void visit_instruction(Validation* validation, CbcValidationLocation loca
         return;
     }
     EntityArray const* head = universe->expressions[location.entity].entities;
-    CbcInstruction kind = 0;
-    for (; kind < CBC_INSTR_COUNT; kind++) {
-        if (head->count != 0 && named(validation, head->items[0], cbc_instruction_name(kind))) {
-            break;
-        }
-    }
+    CbcInstruction kind =
+        cbc_vocabulary_instruction(&validation->vocabulary, head->count ? head->items[0] : ILLEGAL_ENTITY);
     if (kind == CBC_INSTR_COUNT) {
         report(validation, location, CBC_INVALID_INSTRUCTION);
         return;
@@ -951,8 +915,11 @@ CbcValidationStatus cbc_validate_file(ExprUniverse const* universe, Entity root,
         }
         return CBC_INVALID_ARGUMENT;
     }
+    Arena arena = ARENA_INITIALIZER;
     Validation validation = {.universe = universe, .error = error};
+    cbc_vocabulary_init(&validation.vocabulary, universe, &arena);
     CbcValidationLocation location = {root, ILLEGAL_ENTITY};
     visit_record(&validation, location, CBC_ETAG_FILE, 0);
+    arena_free(&arena);
     return validation.status;
 }

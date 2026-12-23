@@ -1,5 +1,5 @@
 include(GoogleTest)
-add_executable(encodings_test public_cbc_test.cpp instruction_behavior_test.cpp validation_behavior_test.cpp public_cbc_smoke.c)
+add_executable(encodings_test public_cbc_test.cpp instruction_behavior_test.cpp validation_behavior_test.cpp record_access_test.cpp public_cbc_smoke.c)
 target_compile_features(encodings_test PRIVATE cxx_std_17)
 target_include_directories(encodings_test PRIVATE ../src)
 target_link_libraries(encodings_test PRIVATE encodings GTest::gtest_main)
