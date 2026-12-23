@@ -15,6 +15,7 @@
 #include "runtimesupport/impl/cjnative.h"
 #include "runtimesupport/impl/typeinfo_ext.h"
 #include "runtimesupport/runtime.h"
+#include "runtimesupport/type_names.h"
 #include "utils/assertion.h"
 #include "utils/logger.h"
 #include "utils/options.h"
@@ -74,11 +75,8 @@ constexpr uint8_t WAIT_QUEUE_CLASS = 0b00100000; // 32
 constexpr uint8_t HAS_REFLECTION   = 0b01000000; // 64
 constexpr uint8_t HAS_EXT_PART     = 0b10000000; // 128
 
-constexpr std::string_view CORE_FUTURE_TYPE_NAME      = "std.core:Future";
-constexpr std::string_view STD_REF_WEAK_REF_TYPE_NAME = "std.ref:WeakRef";
-constexpr std::string_view STD_SYNC_MUTEX_TYPE_NAME      = "std.sync:Mutex";
-constexpr std::string_view STD_SYNC_MONITOR_TYPE_NAME    = "std.sync:Monitor";
-constexpr std::string_view STD_SYNC_WAIT_QUEUE_TYPE_NAME = "std.sync:WaitQueue";
+constexpr uint32_t SYNC_OBJECT_SIZE         = 168; // must match CJFuture::SYNC_OBJECT_SIZE in the runtime
+constexpr uint32_t SYNC_OBJECT_PAYLOAD_SIZE = SYNC_OBJECT_SIZE - sizeof(void*);
 
 int64_t FakeWhereCond() { return -1; }
 
@@ -1303,9 +1301,9 @@ static std::optional<TypeInfo> BuildTypeDef(TypeInfoBuilder& builder, bool needG
         builder.InitNoFields();
     }
 
-    // std.sync sync classes are backed by native C structs (CJMutex / CJMonitor /
-    // CJWaitQueue) whose payload is CJFuture::SYNC_OBJECT_SIZE - sizeof(header) = 160.
-    // The CHIR field layout is much smaller (0 or 1 ref), so override both.
+    // Native synchronization objects contain runtime-managed state that is
+    // absent from their CHIR field layout. Preserve the reference bitmap
+    // computed by InitFields and use the native payload size.
     uint8_t syncFlag = 0;
     if (name == STD_SYNC_MUTEX_TYPE_NAME) {
         syncFlag = MUTEX_CLASS;
@@ -1316,7 +1314,7 @@ static std::optional<TypeInfo> BuildTypeDef(TypeInfoBuilder& builder, bool needG
     }
     if (syncFlag != 0) {
         builder.flag |= syncFlag;
-        builder.instanceSize = 160; // CJFuture::SYNC_OBJECT_SIZE - sizeof(void*)
+        builder.instanceSize = SYNC_OBJECT_PAYLOAD_SIZE;
     }
 
     builder.InitTypeArgs();
