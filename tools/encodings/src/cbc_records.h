@@ -8,6 +8,10 @@
 extern "C" {
 #endif
 
+// Borrows an immutable universe snapshot; arena owns the prepared vocabulary storage.
+// Classification returns the category's count for unknown or wrong-category entities.
+// Record access borrows map entries without copying or validating their structure.
+// Missing properties return ILLEGAL_ENTITY; absent entries, schemas or fields return NULL.
 typedef struct {
     ExprUniverse const* universe;
     uint16_t* classifications;

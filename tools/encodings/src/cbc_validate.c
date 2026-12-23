@@ -1,5 +1,6 @@
 #include "cbc_validate.h"
 #include "cbc_instruction_schema.h"
+#include "cbc_labels.h"
 #include "cbc_records.h"
 #include "cbc_selectors.h"
 
@@ -19,7 +20,8 @@ typedef struct LabelOccurrence {
 
 typedef struct {
     Arena* arena;
-    LabelOccurrence* bindings;
+    CbcLabels bindings;
+    uint32_t position;
     LabelOccurrence* references;
     LabelOccurrence** reference_tail;
 } LabelScope;
@@ -245,6 +247,10 @@ static void visit_field(Validation* validation, CbcValidationLocation location, 
         }
         uint32_t index = 0;
         EntityArray const* list = universe->expressions[entity].entities;
+        if (field->property == CBC_PROP_INSTRUCTIONS && validation->labels) {
+            validation->labels->bindings.entries = arena_alloc(
+                validation->labels->arena, (size_t)list->count * sizeof(CbcLabelEntry));
+        }
         for (index = 0; validation->status == CBC_VALID && (index < list->count); ++index) {
             CbcValidationLocation child = child_location(location, list->items[index]);
             if (field->property == CBC_PROP_INSTRUCTIONS) {
@@ -350,66 +356,9 @@ static void verify_record_metadata(Validation* validation, CbcValidationLocation
     }
 }
 
-typedef struct {
-    Entity name;
-    uint64_t position;
-} LabelPosition;
-
-typedef struct {
-    LabelPosition* entries;
-    size_t count;
-} LabelPositions;
-
-static int compare_label_positions(void const* left, void const* right) {
-    Entity first = ((LabelPosition const*)left)->name;
-    Entity second = ((LabelPosition const*)right)->name;
-    return (first > second) - (first < second);
-}
-
-static LabelPositions collect_label_positions(Validation* validation, Entity instructions, Arena* arena,
-                                              CbcValidationLocation location) {
-    ExprUniverse const* universe = validation->universe;
-    size_t count = 0;
-    EntityArray const* list = universe->expressions[instructions].entities;
-
-    for (uint32_t instruction_index = 0; instruction_index < list->count; ++instruction_index) {
-        EntityArray const* instruction = universe->expressions[list->items[instruction_index]].entities;
-        count += named(validation, instruction->items[0], "instr.bind");
-    }
-    LabelPositions labels = {.count = count};
-    if (!count) {
-        return labels;
-    }
-    labels.entries = arena_alloc(arena, count * sizeof(*labels.entries));
-    size_t index = 0;
-    uint64_t position = 0;
-
-    for (uint32_t instruction_index = 0; instruction_index < list->count; ++instruction_index) {
-        EntityArray const* instruction = universe->expressions[list->items[instruction_index]].entities;
-        if (named(validation, instruction->items[0], "instr.bind")) {
-            EntityArray const* operand = universe->expressions[instruction->items[1]].entities;
-            labels.entries[index++] = (LabelPosition){operand->items[1], position};
-        } else {
-            position++;
-        }
-    }
-    qsort(labels.entries, count, sizeof(*labels.entries), compare_label_positions);
-    for (index = 1; index < count; index++) {
-        if (labels.entries[index - 1].name == labels.entries[index].name) {
-            location.entity = labels.entries[index].name;
-            report(validation, location, CBC_DUPLICATE_LABEL);
-            break;
-        }
-    }
-    return labels;
-}
-
-static uint64_t label_position(Validation* validation, LabelPositions const* labels, Entity name,
+static uint64_t label_position(Validation* validation, CbcLabels const* labels, Entity name,
                                CbcValidationLocation location) {
-    LabelPosition key = {.name = name};
-    LabelPosition const* found =
-        labels->count ? bsearch(&key, labels->entries, labels->count, sizeof(*labels->entries), compare_label_positions)
-                      : NULL;
+    CbcLabelEntry const* found = cbc_labels_find(labels, name);
     if (found) {
         return found->position;
     }
@@ -436,7 +385,7 @@ static void verify_method_metadata(Validation* validation, CbcValidationLocation
     Entity code = location.entity;
     Entity segment = metadata_field(validation, code, CBC_PROP_SEGMENT);
     Entity instructions = metadata_field(validation, segment, CBC_PROP_INSTRUCTIONS);
-    LabelPositions labels = collect_label_positions(validation, instructions, arena, location);
+    CbcLabels labels = validation->labels->bindings;
     uint64_t slots = universe->expressions[metadata_field(validation, code, CBC_PROP_UNTYPED_STACK_SLOTS)].inum;
     Entity exceptions = metadata_field(validation, code, CBC_PROP_EXCEPTIONS);
     CbcValidationLocation exception_list = child_location(location, exceptions);
@@ -588,7 +537,7 @@ static void visit_record(Validation* validation, CbcValidationLocation location,
     LabelScope labels = {.arena = &arena};
     labels.reference_tail = &labels.references;
     LabelScope* previous_labels = validation->labels;
-    if (schema->etag == CBC_ETAG_SEGMENT) {
+    if (schema->etag == CBC_ETAG_METHOD_CODE || (schema->etag == CBC_ETAG_SEGMENT && !previous_labels)) {
         validation->labels = &labels;
     }
     for (index = 0; validation->status == CBC_VALID && (index < count); index++) {
@@ -606,29 +555,27 @@ static void visit_record(Validation* validation, CbcValidationLocation location,
         }
         visit_field(validation, child, schema, field, depth + 1);
     }
-    if (schema->etag == CBC_ETAG_SEGMENT) {
-        for (LabelOccurrence const* reference = labels.references; validation->status == CBC_VALID && (reference);
+    if (schema->etag == CBC_ETAG_SEGMENT && validation->status == CBC_VALID) {
+        LabelScope* scope = validation->labels;
+        cbc_labels_sort(&scope->bindings);
+        Entity duplicate = cbc_labels_find_duplicate(&scope->bindings);
+        if (duplicate != ILLEGAL_ENTITY) {
+            report(validation, child_location(location, duplicate), CBC_DUPLICATE_LABEL);
+        }
+        for (LabelOccurrence const* reference = scope->references; validation->status == CBC_VALID && reference;
              reference = reference->next) {
-            int found = 0;
-            for (LabelOccurrence const* binding = labels.bindings; validation->status == CBC_VALID && (binding);
-                 binding = binding->next) {
-                if (reference->name == binding->name) {
-                    found = 1;
-                    break;
-                }
-            }
-            if (!found) {
+            if (!cbc_labels_find(&scope->bindings, reference->name)) {
                 report(validation, reference->location, CBC_UNBOUND_LABEL);
             }
         }
     }
-    validation->labels = previous_labels;
     if (validation->status == CBC_VALID) {
         verify_record_metadata(validation, location, schema->etag);
     }
     if (schema->etag == CBC_ETAG_METHOD_CODE && validation->status == CBC_VALID) {
         verify_method_metadata(validation, location, &arena);
     }
+    validation->labels = previous_labels;
     arena_free(&arena);
 }
 
@@ -874,24 +821,16 @@ static void visit_instruction(Validation* validation, CbcValidationLocation loca
         CbcValidationLocation operand = child_location(location, head->items[index + 1]);
         CbcValidationLocation label = child_location(operand, operands[index].payload);
         if (kind == CBC_INSTR_BIND) {
-            for (LabelOccurrence const* binding = labels->bindings; validation->status == CBC_VALID && (binding);
-                 binding = binding->next) {
-                if (binding->name == operands[index].payload) {
-                    report(validation, label, CBC_DUPLICATE_LABEL);
-                    return;
-                }
-            }
-        }
-        LabelOccurrence* occurrence = arena_alloc(labels->arena, sizeof(*occurrence));
-        *occurrence = (LabelOccurrence){operands[index].payload, label, NULL};
-        if (kind == CBC_INSTR_BIND) {
-            occurrence->next = labels->bindings;
-            labels->bindings = occurrence;
+            labels->bindings.entries[labels->bindings.count++] =
+                (CbcLabelEntry){operands[index].payload, labels->position};
         } else {
+            LabelOccurrence* occurrence = arena_alloc(labels->arena, sizeof(*occurrence));
+            *occurrence = (LabelOccurrence){operands[index].payload, label, NULL};
             *labels->reference_tail = occurrence;
             labels->reference_tail = &occurrence->next;
         }
     }
+    labels->position += kind != CBC_INSTR_BIND;
 }
 
 static void visit_generic(Validation* validation, CbcValidationLocation location, uint32_t depth) {

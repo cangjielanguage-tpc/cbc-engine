@@ -1,5 +1,6 @@
 #include "../../../src/cbc/opcode_values.h"
 #include "cbc_binary_internal.h"
+#include "cbc_labels.h"
 #include "cbc_selectors.h"
 #include <assert.h>
 #include <stdint.h>
@@ -986,10 +987,6 @@ enum {
 };
 
 typedef struct {
-    Entity name;
-    uint32_t position;
-} BinaryLabel;
-typedef struct {
     Entity entity;
     uint32_t position;
     uint32_t order;
@@ -1002,11 +999,6 @@ static EntityArray const* binary_code_list(CbcBinaryLayout const* layout, Entity
     return value == ILLEGAL_ENTITY ? &empty_sequence : cbc_binary_node(&layout->model, value)->value.entities;
 }
 
-static int binary_label_compare(void const* lhs, void const* rhs) {
-    Entity a = ((BinaryLabel const*)lhs)->name, b = ((BinaryLabel const*)rhs)->name;
-    return (a > b) - (a < b);
-}
-
 static int binary_metadata_compare(void const* lhs, void const* rhs) {
     BinaryMetadata const* a = lhs;
     BinaryMetadata const* b = rhs;
@@ -1014,9 +1006,8 @@ static int binary_metadata_compare(void const* lhs, void const* rhs) {
                                       : (a->order > b->order) - (a->order < b->order);
 }
 
-static uint32_t binary_label_position(BinaryLabel const* labels, uint32_t count, Entity name) {
-    BinaryLabel key = {.name = name};
-    BinaryLabel const* found = bsearch(&key, labels, count, sizeof(*labels), binary_label_compare);
+static uint32_t binary_label_position(CbcLabels const* labels, Entity name) {
+    CbcLabelEntry const* found = cbc_labels_find(labels, name);
     assert(found);
     return found->position;
 }
@@ -1028,7 +1019,7 @@ static int binary_branch(unsigned kind) {
 }
 
 static void binary_metadata_write(CbcBinaryLayout* layout, CbcBinaryCursor* cursor, unsigned section, Entity code,
-                                  BinaryLabel const* labels, uint32_t label_count, BinaryMetadata const* metadata,
+                                  CbcLabels const* labels, BinaryMetadata const* metadata,
                                   uint32_t metadata_count) {
     if (section == BINARY_EXCEPTION_METADATA) {
         EntityArray const* exceptions = binary_code_list(layout, code, CBC_PROP_EXCEPTIONS);
@@ -1036,7 +1027,7 @@ static void binary_metadata_write(CbcBinaryLayout* layout, CbcBinaryCursor* curs
             unsigned const properties[] = {CBC_PROP_START, CBC_PROP_END, CBC_PROP_TARGET};
             for (unsigned index = 0; index < 3; ++index) {
                 uint32_t position = binary_label_position(
-                    labels, label_count,
+                    labels,
                     cbc_binary_field(layout, exceptions->items[exception_index], properties[index]));
                 put_uleb(cursor, position);
             }
@@ -1112,8 +1103,7 @@ void cbc_binary_code_write(CbcBinaryLayout* layout, CbcBinaryCursor* cursor, Ent
     uint32_t count = (binary_code_list(layout, segment, CBC_PROP_INSTRUCTIONS))->count;
     CbcBinaryOperation* operations = arena_alloc(&layout->scratch, (size_t)count * sizeof(*operations));
     uint32_t* ends = arena_alloc(&layout->scratch, (size_t)count * sizeof(*ends));
-    BinaryLabel* labels = arena_alloc(&layout->scratch, (size_t)count * sizeof(*labels));
-    uint32_t label_count = 0;
+    CbcLabels labels = {.entries = arena_alloc(&layout->scratch, (size_t)count * sizeof(CbcLabelEntry))};
     uint32_t bytecode_size;
     // Retain normalized operations, measured boundaries and bound labels for emission.
     {
@@ -1123,7 +1113,7 @@ void cbc_binary_code_write(CbcBinaryLayout* layout, CbcBinaryCursor* cursor, Ent
         for (uint32_t index = 0; index < count; ++index) {
             cbc_binary_operation(layout, list->items[index], &operations[index]);
             if (operations[index].kind == CBC_INSTR_BIND) {
-                labels[label_count++] = (BinaryLabel){operations[index].operands[0], measuring.position};
+                labels.entries[labels.count++] = (CbcLabelEntry){operations[index].operands[0], measuring.position};
             }
             cbc_binary_instruction_write(layout, &measuring, &operations[index], 0);
             if (measuring.failed) {
@@ -1134,10 +1124,7 @@ void cbc_binary_code_write(CbcBinaryLayout* layout, CbcBinaryCursor* cursor, Ent
         }
         bytecode_size = measuring.position;
     }
-    qsort(labels, label_count, sizeof(*labels), binary_label_compare);
-    for (uint32_t index = 1; index < label_count; ++index) {
-        assert(labels[index - 1].name != labels[index].name);
-    }
+    cbc_labels_sort(&labels);
     // Write the method header using the measured bytecode size.
     {
         put_uleb(cursor, cbc_binary_number(layout, entity, CBC_PROP_UNTYPED_STACK_SLOTS));
@@ -1165,7 +1152,7 @@ void cbc_binary_code_write(CbcBinaryLayout* layout, CbcBinaryCursor* cursor, Ent
             int64_t delta = 0;
             if (binary_branch(operations[index].kind)) {
                 unsigned operand = operations[index].kind == CBC_INSTR_JUMP ? 0 : 3;
-                uint32_t position = binary_label_position(labels, label_count, operations[index].operands[operand]);
+                uint32_t position = binary_label_position(&labels, operations[index].operands[operand]);
                 delta = (int64_t)position - ends[index];
             }
             cbc_binary_instruction_write(layout, cursor, &operations[index], delta);
@@ -1182,7 +1169,7 @@ void cbc_binary_code_write(CbcBinaryLayout* layout, CbcBinaryCursor* cursor, Ent
         EntityArray const* entries = binary_code_list(layout, entity, CBC_PROP_CODE_METADATA);
         for (uint32_t index = 0; index < metadata_count; ++index) {
             uint32_t position = binary_label_position(
-                labels, label_count, cbc_binary_field(layout, entries->items[index], CBC_PROP_POSITION));
+                &labels, cbc_binary_field(layout, entries->items[index], CBC_PROP_POSITION));
             metadata[index] = (BinaryMetadata){entries->items[index], position, index};
         }
     }
@@ -1190,13 +1177,13 @@ void cbc_binary_code_write(CbcBinaryLayout* layout, CbcBinaryCursor* cursor, Ent
     for (unsigned section = 0; section < BINARY_METADATA_COUNT; ++section) {
         CbcBinaryCursor measuring;
         cbc_binary_cursor_init(&measuring, NULL, UINT32_MAX);
-        binary_metadata_write(layout, &measuring, section, entity, labels, label_count, metadata, metadata_count);
+        binary_metadata_write(layout, &measuring, section, entity, &labels, metadata, metadata_count);
         if (measuring.failed) {
             cursor->failed = 1;
             return;
         }
         put_uleb(cursor, measuring.position);
-        binary_metadata_write(layout, cursor, section, entity, labels, label_count, metadata, metadata_count);
+        binary_metadata_write(layout, cursor, section, entity, &labels, metadata, metadata_count);
         if (cursor->failed) {
             return;
         }

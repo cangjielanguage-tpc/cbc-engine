@@ -1,4 +1,57 @@
 #include "cbc_test_support.h"
+#include "cbc_labels.h"
+#include <vector>
+
+TEST(CbcLabelsTest, SortedLookupPreservesAllPositionValuesAndFindsDuplicates) {
+    CbcLabels labels{};
+    cbc_labels_sort(&labels);
+    EXPECT_EQ(nullptr, cbc_labels_find(&labels, 1));
+    EXPECT_EQ(ILLEGAL_ENTITY, cbc_labels_find_duplicate(&labels));
+    CbcLabelEntry entries[] = {{30, UINT32_MAX}, {10, 0}, {20, 42}};
+    labels = {entries, 3};
+    cbc_labels_sort(&labels);
+    ASSERT_NE(nullptr, cbc_labels_find(&labels, 10));
+    EXPECT_EQ(0u, cbc_labels_find(&labels, 10)->position);
+    EXPECT_EQ(42u, cbc_labels_find(&labels, 20)->position);
+    EXPECT_EQ(UINT32_MAX, cbc_labels_find(&labels, 30)->position);
+    EXPECT_EQ(nullptr, cbc_labels_find(&labels, 0));
+    EXPECT_EQ(nullptr, cbc_labels_find(&labels, 40));
+    EXPECT_EQ(ILLEGAL_ENTITY, cbc_labels_find_duplicate(&labels));
+    entries[2].name = 10;
+    cbc_labels_sort(&labels);
+    EXPECT_EQ(10u, cbc_labels_find_duplicate(&labels));
+}
+
+TEST_F(CbcApiTest, LargeLabelIndexesSupportForwardBackwardAndTerminalReferences) {
+    auto code = cbc_code_create(file);
+    std::vector<CbcLabel const*> labels;
+    for (unsigned index = 0; index < 512; index++) {
+        labels.push_back(cbc_code_new_label(code));
+    }
+    for (auto label : labels) {
+        cbc_code_emit_jump(code, label);
+    }
+    for (auto label = labels.rbegin(); label != labels.rend(); ++label) {
+        cbc_code_bind_label(code, *label);
+        cbc_code_emit_jump(code, labels.back());
+    }
+    auto terminal = cbc_code_new_label(code);
+    cbc_code_bind_label(code, terminal);
+    auto absent = CBC_INVALID_VALUE_HANDLE;
+    auto metadata = cbc_code_metadata(code, terminal, absent, absent, absent, absent, absent, Number(7));
+    auto root = File(List({Method(Body(code, empty, List({metadata})))}));
+    EXPECT_EQ(CBC_SUCCESS, cbc_file_validate(file, root, nullptr));
+    EXPECT_EQ(CBC_SUCCESS, cbc_file_validate(file, root, nullptr));
+}
+
+TEST_F(CbcApiTest, LabelBindingsCannotResolveReferencesInAnotherMethod) {
+    auto first = cbc_code_create(file);
+    auto bound = cbc_code_new_label(first);
+    cbc_code_bind_label(first, bound);
+    auto second = cbc_code_create(file);
+    cbc_code_emit_jump(second, cbc_code_new_label(second));
+    Reject(File(List({Method(Body(first)), Method(Body(second))})), CBC_UNBOUND_LABEL);
+}
 
 TEST_F(CbcApiTest, ForwardBackwardAndRepeatedLabelReferencesValidate) {
     auto code = cbc_code_create(file);
