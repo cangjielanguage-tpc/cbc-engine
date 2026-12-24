@@ -27,6 +27,7 @@ namespace Cbc::Profiler {
 using Interpretation::ResolveFunctionName;
 
 bool enabled = true;
+bool batchCallSites = false;
 int64_t maxPasses = -1;
 int64_t collectionPeriodMs = 10;
 int64_t callBufferSize = FiberProfile::DEFAULT_BUFFER_SIZE;
@@ -40,28 +41,6 @@ struct InlineRequest {
     uint32_t runtimeCallSiteOffset;
     uint64_t count;
     uint64_t expectedVersion;
-};
-
-struct InlinePlanKey {
-    Interpretation::DynamicFunctionHandle* callerFuh;
-    Interpretation::ExecBytecodeInfo* expectedBytecode;
-    uint64_t expectedVersion;
-
-    bool operator==(const InlinePlanKey& other) const
-    {
-        return callerFuh == other.callerFuh && expectedBytecode == other.expectedBytecode &&
-               expectedVersion == other.expectedVersion;
-    }
-};
-
-struct InlinePlanKeyHash {
-    size_t operator()(const InlinePlanKey& key) const
-    {
-        const auto callerHash   = std::hash<Interpretation::DynamicFunctionHandle*> {}(key.callerFuh);
-        const auto bytecodeHash = std::hash<Interpretation::ExecBytecodeInfo*> {}(key.expectedBytecode);
-        const auto versionHash  = std::hash<uint64_t> {}(key.expectedVersion);
-        return callerHash ^ (bytecodeHash << 1) ^ (versionHash << 2);
-    }
 };
 
 class FiberProfileManager {
@@ -168,14 +147,21 @@ private:
         };
     }
 
-    static std::vector<InlinePlan> BuildInlinePlans(
-        Engine::Session& session, const std::vector<InlineRequest>& requests
-    )
+    void ApplyInlineRequests(Engine::Session& session, std::vector<InlineRequest>& requests)
     {
-        std::vector<InlinePlan> plans;
-        std::unordered_map<InlinePlanKey, size_t, InlinePlanKeyHash> planIndices;
-
-        for (const auto& request : requests) {
+        auto& manager = Interpretation::FunctionHandleManager::Of(session);
+        std::vector<InlinePlan> batches;
+        std::unordered_map<const Interpretation::ExecBytecodeInfo*, size_t> batchIndices;
+        if (!batchCallSites) {
+            std::stable_sort(requests.begin(), requests.end(), [](const auto& lhs, const auto& rhs) {
+                return lhs.count > rhs.count;
+            });
+        }
+        for (size_t index = 0; index < requests.size(); ++index) {
+            const auto& request = requests[index];
+            if (request.callerFuh->bytecode.load() != request.expectedBytecode) {
+                continue;
+            }
             auto* expectedCalleeBytecode = request.calleeFuh->bytecode.load();
             const auto rejection = CheckInlineEligibility(
                 session, *request.expectedBytecode, request.runtimeCallSiteOffset, request.calleeFuh, expectedCalleeBytecode
@@ -195,31 +181,47 @@ private:
                 continue;
             }
 
-            const InlinePlanKey key { request.callerFuh, request.expectedBytecode, request.expectedVersion };
-            const auto [it, inserted] = planIndices.emplace(key, plans.size());
-            if (inserted) {
-                plans.push_back(InlinePlan {
-                    request.callerFuh,
-                    request.expectedBytecode,
-                    request.expectedVersion,
-                    {},
-                });
+            const InlineCallSite site {
+                request.calleeFuh, expectedCalleeBytecode, expectedCalleeBytecode->version,
+                request.cbcCallSiteOffset, request.runtimeCallSiteOffset,
+            };
+            if (batchCallSites) {
+                const auto [it, inserted] = batchIndices.emplace(request.expectedBytecode, batches.size());
+                if (inserted) {
+                    batches.push_back({ request.callerFuh, request.expectedBytecode, request.expectedVersion, {} });
+                }
+                batches[it->second].callSites.push_back(site);
+                continue;
             }
-            plans[it->second].callSites.push_back(InlineCallSite {
-                request.calleeFuh,
-                expectedCalleeBytecode,
-                expectedCalleeBytecode->version,
-                request.cbcCallSiteOffset,
-                request.runtimeCallSiteOffset,
-            });
+            const InlinePlan plan {
+                request.callerFuh, request.expectedBytecode, request.expectedVersion, { site },
+            };
+            std::vector<RewrittenCodeEdit> edits;
+            auto* published = ApplyInlinePlan(session, plan, &edits);
+            if (!published) {
+                continue;
+            }
+            // The remaining requests for this caller refer to the replaced RT body.
+            for (size_t next = index + 1; next < requests.size(); ++next) {
+                auto& pending = requests[next];
+                if (pending.expectedBytecode != request.expectedBytecode ||
+                    pending.runtimeCallSiteOffset == request.runtimeCallSiteOffset) {
+                    continue;
+                }
+                const auto offset = RelocateRewrittenPosition(pending.runtimeCallSiteOffset, edits);
+                if (offset && manager.FindInlineCallOffset(*published, *offset) == pending.cbcCallSiteOffset) {
+                    pending.expectedBytecode = published;
+                    pending.expectedVersion = published->version;
+                    pending.runtimeCallSiteOffset = *offset;
+                }
+            }
         }
-
-        for (auto& plan : plans) {
+        for (auto& plan : batches) {
             std::sort(plan.callSites.begin(), plan.callSites.end(), [](const auto& lhs, const auto& rhs) {
                 return lhs.runtimeCallSiteOffset < rhs.runtimeCallSiteOffset;
             });
+            ApplyInlinePlan(session, plan);
         }
-        return plans;
     }
 
     void ProcessCollectedCalls(const CallCounters& counters, uint64_t recordedCallCount, uint64_t scanTimeUs)
@@ -245,13 +247,15 @@ private:
         if (logPass) {
             LogProfilerPass(callsForLog, recordedCallCount, scanTimeUs);
         }
-        ApplyInlinePlans(session, BuildInlinePlans(session, callsForInline));
+        ApplyInlineRequests(session, callsForInline);
     }
 
-    void ApplyInlinePlans(Engine::Session& session, const std::vector<InlinePlan>& plans)
+    Interpretation::ExecBytecodeInfo* ApplyInlinePlan(
+        Engine::Session& session, const InlinePlan& plan, std::vector<RewrittenCodeEdit>* edits = nullptr
+    )
     {
         auto& manager = Interpretation::FunctionHandleManager::Of(session);
-        for (const auto& plan : plans) {
+        {
             Log::profiler.Log(Logging::Level::DEBUG, [&](Stream::Output& out) {
                 out.PrintLn("Inlining {} for {}", plan, ResolveFunctionName(session, *plan.callerFuh));
                 for (const auto& site : plan.callSites) {
@@ -264,7 +268,7 @@ private:
                 }
             });
 
-            auto* published = manager.RebuildAndPublish(session, plan);
+            auto* published = manager.RebuildAndPublish(session, plan, edits);
             if (published != nullptr) {
                 Log::profiler.Log(Logging::Level::TRACE, [&](Stream::Output& out) {
                     out.PrintLn(
@@ -298,6 +302,7 @@ private:
                     );
                 }
             });
+            return published;
         }
     }
 

@@ -34,6 +34,8 @@ constexpr Option options[] = {
     { "cbc.inlining.buffer.size", &Cbc::Profiler::callBufferSize, &SetIntValue },
     { "cbc.inlining.hot.call.count", &Cbc::Profiler::hotCallCount, &SetIntValue },
     { "cbc.inlining.promote.caller.saves", &Cbc::promoteCallerSaves, &SetBoolValue },
+    { "cbc.inlining.max.saved.registers", &Cbc::maxInlineSavedRegisters, &SetIntValue },
+    { "cbc.inlining.batch.call.sites", &Cbc::Profiler::batchCallSites, &SetBoolValue },
 #endif
     { "cbc.log.resolution", &Resolution::log, &SetLogLevelValue },
     { "cbc.log.int", &Interpretation::Log::interpretation, &SetLogLevelValue },

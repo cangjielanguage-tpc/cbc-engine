@@ -17,10 +17,12 @@ namespace Cbc {
 struct InlinePlan;
 
 extern bool promoteCallerSaves;
+extern int64_t maxInlineSavedRegisters;
 
 struct RebuiltBytecode {
     Interpretation::ExecBytecodeInfo bytecode;
     InlineContext context;
+    std::vector<RewrittenCodeEdit> edits;
 };
 
 class RuntimeInliner {

@@ -19,6 +19,7 @@
 namespace Cbc {
 
 bool promoteCallerSaves = true;
+int64_t maxInlineSavedRegisters = 4;
 
 namespace {
 
@@ -30,6 +31,7 @@ struct PreparedInlining {
     PhysicalFramePlan physicalFrame;
     Utils::Vector<uint8_t> bytecode;
     RelocatedMetadata metadata;
+    std::vector<RewrittenCodeEdit> edits;
 };
 
 // Emit register saves and restores for the assigned slots. Initialize the
@@ -282,6 +284,7 @@ std::optional<PreparedInlining> PrepareInlining(const InlinePlan& plan, const Ru
         .physicalFrame = framePlan->physicalFrame,
         .bytecode    = std::move(assembled->bytecode),
         .metadata    = std::move(*metadata),
+        .edits       = std::move(assembled->edits),
     };
 }
 
@@ -352,7 +355,7 @@ std::optional<RebuiltBytecode> RuntimeInliner::Rebuild(const InlinePlan& plan, M
         .version                  = source->version,
         .ownerFuh                 = source->ownerFuh,
     };
-    return RebuiltBytecode { std::move(bytecode), std::move(metadata.inlineContext) };
+    return RebuiltBytecode { std::move(bytecode), std::move(metadata.inlineContext), std::move(prepared->edits) };
 }
 
 } // namespace Cbc

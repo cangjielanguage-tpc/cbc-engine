@@ -155,7 +155,9 @@ public:
 
     /// Applies the runtime inline plan and publishes the resulting bytecode if the
     /// expected caller version is still current.
-    ExecBytecodeInfo* RebuildAndPublish(Engine::Session& session, const Cbc::InlinePlan& plan);
+    ExecBytecodeInfo* RebuildAndPublish(
+        Engine::Session& session, const Cbc::InlinePlan& plan, std::vector<Cbc::RewrittenCodeEdit>* edits
+    );
 
 #endif
     // Acquires a function pointer that could be invoked from compiled code

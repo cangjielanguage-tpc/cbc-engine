@@ -26,6 +26,7 @@ enum class InlineRejectionReason {
     RECURSION,
     MISSING_BYTECODE,
     TOO_LARGE,
+    TOO_MANY_SAVED_REGISTERS,
     UNSUPPORTED_INSTRUCTION,
 };
 

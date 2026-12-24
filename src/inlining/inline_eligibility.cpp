@@ -2,10 +2,12 @@
 
 #include "engine/decode/reader.h"
 #include "inlining/runtime_bytecode.h"
+#include "inlining/runtime_inliner.h"
 #include "interpreter/function_handle.h"
 #include "utils/ostream.h"
 
 #include <algorithm>
+#include <bitset>
 
 namespace Cbc {
 
@@ -37,6 +39,29 @@ bool WouldInlineRecursively(
     return false;
 }
 
+namespace {
+
+bool CheckInlineSavedRegisters(
+    const Interpretation::ExecBytecodeInfo& caller, const Interpretation::ExecBytecodeInfo& callee
+)
+{
+    if (maxInlineSavedRegisters < 0) {
+        return true;
+    }
+
+    auto iMask = callee.savedIRegs.Mask();
+    auto fMask = callee.savedFRegs.Mask();
+    if (promoteCallerSaves) {
+        iMask &= caller.savedIRegs.Mask();
+        fMask &= caller.savedFRegs.Mask();
+    }
+    using RegMask    = std::bitset<Interpretation::NonVolatileRegs::REGS_MAX_NUM>;
+    const auto saved = static_cast<uint32_t>(RegMask(iMask).count() + RegMask(fMask).count());
+    return saved <= maxInlineSavedRegisters;
+}
+
+} // namespace
+
 InlineRejection CheckInlineEligibility(
     Engine::Session& session,
     const Interpretation::ExecBytecodeInfo& caller,
@@ -62,6 +87,9 @@ InlineRejection CheckInlineEligibility(
 
     if (calleeCode.bytecodeSize > MAX_CODE_SIZE) {
         return { InlineRejectionReason::TOO_LARGE };
+    }
+    if (!CheckInlineSavedRegisters(caller, *expectedCalleeBytecode)) {
+        return { InlineRejectionReason::TOO_MANY_SAVED_REGISTERS };
     }
     const auto instructions = DecodeRuntimeBytecode(calleeCode);
     if (const auto body = FindInlineBodyRejection(instructions)) {
@@ -94,6 +122,8 @@ Stream::Output& operator<<(Stream::Output& out, const InlineRejection& rejection
         case InlineRejectionReason::RECURSION:               return out << "recursion";
         case InlineRejectionReason::MISSING_BYTECODE:        return out << "missing bytecode";
         case InlineRejectionReason::TOO_LARGE:               return out << "callee is too large";
+        case InlineRejectionReason::TOO_MANY_SAVED_REGISTERS:
+            return out << "inline boundary exceeds saved register limit of " << maxInlineSavedRegisters;
         case InlineRejectionReason::UNSUPPORTED_INSTRUCTION: return out << "unsupported callee RT body";
     }
     return out << "unknown";

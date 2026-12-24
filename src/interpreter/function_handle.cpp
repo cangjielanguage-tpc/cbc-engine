@@ -267,7 +267,9 @@ std::optional<uint32_t> FunctionHandleManager::FindInlineCallOffset(
     return context ? context->FindContainingCbcOffset(bytecode, instructionPos) : std::nullopt;
 }
 
-ExecBytecodeInfo* FunctionHandleManager::RebuildAndPublish(Session& session, const Cbc::InlinePlan& plan)
+ExecBytecodeInfo* FunctionHandleManager::RebuildAndPublish(
+    Session& session, const Cbc::InlinePlan& plan, std::vector<Cbc::RewrittenCodeEdit>* edits
+)
 {
     auto* fuh              = plan.callerFuh;
     auto* expectedBytecode = plan.expectedBytecode;
@@ -304,6 +306,9 @@ ExecBytecodeInfo* FunctionHandleManager::RebuildAndPublish(Session& session, con
         fuh->bytecode.store(published);
     }
 
+    if (edits != nullptr) {
+        *edits = std::move(bytecode->edits);
+    }
     return published;
 }
 

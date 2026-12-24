@@ -25,6 +25,7 @@ struct ProfiledCall {
 };
 
 extern bool enabled;
+extern bool batchCallSites;
 extern int64_t maxPasses;
 extern int64_t collectionPeriodMs;
 extern int64_t callBufferSize;
