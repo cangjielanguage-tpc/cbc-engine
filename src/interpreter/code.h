@@ -8,7 +8,6 @@
 #include <utility>
 
 #include "asm_export.h"
-#include "cbc/offsets_index.h"
 #include "engine/engine.h"
 #include "engine/terms.h"
 #include "utils/misc.h"
@@ -130,6 +129,12 @@ struct AbiInfo {
     bool hasTailReg;
 };
 
+struct RtExceptionRegion {
+    uint32_t start;
+    uint32_t end;
+    uint32_t target;
+};
+
 struct ExecBytecodeInfo {
     Code code;
     NonVolatileRegs savedIRegs;
@@ -140,7 +145,7 @@ struct ExecBytecodeInfo {
     AbiInfo abiInfo;
     GcInfo gcInfo;
     StackPtrsInfo stackPtrsInfo;
-    Cbc::InstructionOffsetsIndex offsetsIndex; // TODO: remove, use bcPositionsForExceptions
+    std::vector<RtExceptionRegion> exceptionRegions;
     std::vector<std::pair<uint32_t, uint32_t>> bcPositionsForExceptions;
 
     friend Stream::Output& operator<<(Stream::Output& out, const ExecBytecodeInfo& bc);

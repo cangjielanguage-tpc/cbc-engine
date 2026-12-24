@@ -12,6 +12,7 @@
 #include "cbc/isa_rt.h"
 #include "cbc/move_resolver.h"
 #include "engine/cfunc_wrappers.h"
+#include "engine/decode/reader.h"
 #include "engine/engine.h"
 #include "engine/image/flags.h"
 #include "engine/resolving_output.h"
@@ -2236,6 +2237,23 @@ static std::vector<std::pair<uint32_t, uint32_t>> CalculateBcPositionsForExcepti
     return bcPositions;
 }
 
+static std::vector<Interpretation::RtExceptionRegion> CalculateRtExceptionRegions(
+    Engine::Session& session, const MethodCode& code, const InstructionOffsetsIndex& offsetsIndex
+)
+{
+    std::vector<Interpretation::RtExceptionRegion> exceptionRegions;
+    for (const auto& region : Decode::GetExceptionRegions(session, code)) {
+        auto start  = offsetsIndex.FindMappedOffset(InstructionType::CBC, region.start);
+        auto end    = offsetsIndex.FindMappedOffset(InstructionType::CBC, region.end);
+        auto target = offsetsIndex.FindMappedOffset(InstructionType::CBC, region.target);
+        if (!start.has_value() || !end.has_value() || !target.has_value()) {
+            FATAL("Couldn't translate exception region offsets to RT bytecode offsets");
+        }
+        exceptionRegions.push_back({ *start, *end, *target });
+    }
+    return exceptionRegions;
+}
+
 #if CBC_ENGINE_ENABLE_ISA_FORMATTING
 static std::string Descriptor(Engine::Session& session, Image::Identifier<Image::MethodDefinition> method)
 {
@@ -2343,7 +2361,7 @@ std::optional<Interpretation::ExecBytecodeInfo> Rewrite(
         .stackPtrsInfo =
             Interpretation::StackPtrsInfo {
                 .positionalInfo = CalculateStackPtrsPositionalInfo(session, code, emitter, rewriter.statePoints) },
-        .offsetsIndex             = rewriter.BuildOffsetsIndex(), // TODO remove, reuse bcPositionsForExceptions
+        .exceptionRegions         = CalculateRtExceptionRegions(session, code, rewriter.BuildOffsetsIndex()),
         .bcPositionsForExceptions = CalculateBcPositionsForExceptions(session, code, emitter, rewriter.statePoints),
     };
 }
