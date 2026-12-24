@@ -50,6 +50,10 @@ class Arch(Enum):
     X64 = 1
 
 
+class ExportError(RuntimeError):
+    """The loaded engine does not provide a usable layout table."""
+
+
 @dataclass
 class Debugger:
 
@@ -60,6 +64,35 @@ class Debugger:
     def _read(self, addr: int, sz: int, fmt: str) -> Optional[int]:
         mem = self._inferior.read_memory(addr, sz)
         return struct.unpack(f"<{fmt}", mem)[0]
+
+    @cached_property
+    def _engine_exports(self) -> dict[int, int]:
+        try:
+            addr = int(gdb.parse_and_eval("&engine_exported_constants"))
+        except gdb.error as exc:
+            raise ExportError("engine_exported_constants not found; load a newer CBC engine") from exc
+
+        exports = {}
+        try:
+            while True:
+                row = self._inferior.read_memory(addr, 16)
+                tag, value = struct.unpack("<QQ", row)
+                if tag == 0:
+                    if value == 0:
+                        return exports
+                    raise ExportError("invalid terminator in engine_exported_constants")
+                if tag in exports:
+                    raise ExportError(f"duplicate CBC export tag {tag}")
+                exports[tag] = value
+                addr += 16
+        except gdb.MemoryError as exc:
+            raise ExportError("cannot read engine_exported_constants") from exc
+
+    def engine_export(self, tag: IntEnum) -> int:
+        try:
+            return self._engine_exports[tag]
+        except KeyError:
+            raise ExportError(f"CBC layout tag {tag.name} ({tag.value}) is missing") from None
 
     def read(self, addr: int, tk: TypeKind) -> Optional[int]:
         try:
@@ -193,4 +226,3 @@ class NewLibraryEvent:
     def symbol(self, name: str) -> Optional["Symbol"]:
         sym = self._event.new_objfile.lookup_global_symbol(name)
         return map_opt(sym, Symbol)
-

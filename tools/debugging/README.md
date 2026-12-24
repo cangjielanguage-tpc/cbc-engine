@@ -16,7 +16,7 @@ Or copy to `~/.gdbinit` for auto-load.
 
 | Command | Description |
 |---------|-------------|
-| `bt` | Backtrace with interpreter frame metadata appended |
+| `ibt` | Backtrace with interpreter frame metadata appended |
 | `iframe [N]` | Extended info for frame N (FuH, bytecode, bcPos) |
 
 All commands accept an optional frame number (default: current frame).

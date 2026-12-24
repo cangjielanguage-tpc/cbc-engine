@@ -1,6 +1,6 @@
 """Commands: GDB command classes and frame utilities."""
 
-from api import Debugger, Frame, blue, debugger, green
+from api import Debugger, ExportError, Frame, blue, debugger, green
 import gdb
 import traceback
 
@@ -45,7 +45,7 @@ def dump_frame(dbg: Debugger, frame: Frame) -> None:
             print(f"      bytecode: 0x{dfh.ptr:x} <unreadable>")
             bc = None
 
-    # bcPos: cursor from Reader slot closest to SP (Reader[2] at fp-56)
+    # bcPos: cursor from the reader slot exported by the loaded engine.
     cursor = layout.cursor
     if cursor is not None and bc is not None:
         if bc.start <= cursor < bc.end:
@@ -113,6 +113,8 @@ class IBtCommand(gdb.Command):
                 bc = fuh.bytecode
                 start = bc.start if bc else cursor
                 print(f"  {fuh.name or '???'}: 0x{cursor - start:x}")
+            except ExportError as exc:
+                print(f"  CBC metadata unavailable: {exc}")
             except:
                 pass
 
@@ -144,5 +146,7 @@ class InfoFrameCommand(gdb.Command):
                 dump_frame(dbg, frame)
             else:
                 print(f"  (not an interpreter frame)")
+        except ExportError as exc:
+            print(f"  CBC metadata unavailable: {exc}")
         except Exception:
             traceback.print_exc()

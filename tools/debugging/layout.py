@@ -1,22 +1,28 @@
 """Layout descriptors: frame slots, function handles, bytecode info."""
 
-from api import Arch, Debugger, Frame, TypeKind, map_opt
-from typing import Any, Callable, Optional, TypeVar, overload
-
-import gdb
+from api import Debugger, Frame, TypeKind, map_opt
+from enum import IntEnum
+from typing import Any, Optional, TypeVar, overload
 
 T = TypeVar("T")
 
+class ExportTag(IntEnum):
+    # Stable IDs from include/cbc_engine.h, not layout offsets.
+    FUH_BC_OFFSET = 1
+    FUH_METHOD_DEF_OFFSET = 2
+    FUH_DEBUG_NAME_OFFSET = 3
+    EXEC_BC_SIZE_OFFSET = 4
+    EXEC_BC_START_OFFSET = 5
+    EXEC_BC_FRAME_SIZE_OFFSET = 6
+    EXEC_BC_STATIC_FRAME_SIZE_OFFSET = 7
+    FRAME_FUH_SLOT_OFFSET = 8
+    FRAME_CURSOR_SLOT_OFFSET = 9
+
+
 class Field:
-    def __init__(self, offset: int | Callable[[Debugger], int], tk: TypeKind) -> None:
-        if isinstance(offset, int):
-            offs = offset
-            get_offs = lambda _: 0
-        else:
-            offs = 0
-            get_offs = offset
-        self.offset = offs
-        self.get_offset = get_offs
+    def __init__(self, tag: ExportTag, tk: TypeKind, *, below_fp: bool = False) -> None:
+        self.tag = tag
+        self.below_fp = below_fp
         self.tk = tk
 
     @overload
@@ -37,17 +43,18 @@ def with_layout(c: type[T]) -> type[T]:
                 ptr = t.ptr
                 assert isinstance(dbg, Debugger)
                 assert isinstance(ptr, int)
-                return dbg.read(ptr + v.offset + v.get_offset(dbg), v.tk)
+                offset = dbg.engine_export(v.tag)
+                return dbg.read(ptr - offset if v.below_fp else ptr + offset, v.tk)
             setattr(c, attr, property(lambda self, v=value: read(self, v)))
     return c
 
 
 @with_layout
 class ExecBytecodeInfo:
-    bc_size           = Field(0x0, TypeKind.U64)
-    start             = Field(0x8, TypeKind.U64)
-    frame_size        = Field(0x20, TypeKind.U32)
-    static_frame_size = Field(0x24, TypeKind.U32)
+    bc_size           = Field(ExportTag.EXEC_BC_SIZE_OFFSET, TypeKind.U64)
+    start             = Field(ExportTag.EXEC_BC_START_OFFSET, TypeKind.U64)
+    frame_size        = Field(ExportTag.EXEC_BC_FRAME_SIZE_OFFSET, TypeKind.U32)
+    static_frame_size = Field(ExportTag.EXEC_BC_STATIC_FRAME_SIZE_OFFSET, TypeKind.U32)
 
     def __init__(self, dbg: Debugger, ptr: int) -> None:
         self.ptr = ptr
@@ -65,9 +72,9 @@ class ExecBytecodeInfo:
 
 @with_layout
 class DynamicFunctionHandle:
-    bytecode_ptr = Field(0x10, TypeKind.U64)
-    mdef         = Field(0x18, TypeKind.U64)
-    mdef_name    = Field(0x20, TypeKind.U64)
+    bytecode_ptr = Field(ExportTag.FUH_BC_OFFSET, TypeKind.U64)
+    mdef         = Field(ExportTag.FUH_METHOD_DEF_OFFSET, TypeKind.U64)
+    mdef_name    = Field(ExportTag.FUH_DEBUG_NAME_OFFSET, TypeKind.U64)
 
     def __init__(self, dbg: Debugger, ptr: int) -> None:
         self.ptr = ptr
@@ -88,16 +95,10 @@ class DynamicFunctionHandle:
         return f"DynamicFunctionHandle(addr=0x{self.ptr:x}, mdef=0x{self.mdef:x})"
 
 
-def _cursor_pos(dbg: Debugger) -> int:
-    match dbg.arch:
-        case Arch.X64: return -0x38
-        case Arch.AArch64: return -0x30
-
 @with_layout
 class FrameLayout:
-    saved_fp_ptr = Field(-0x0, TypeKind.U64)
-    dyn_fuh_ptr  = Field(-0x8, TypeKind.U64)
-    cursor       = Field(_cursor_pos, TypeKind.U64)
+    dyn_fuh_ptr = Field(ExportTag.FRAME_FUH_SLOT_OFFSET, TypeKind.U64, below_fp=True)
+    cursor      = Field(ExportTag.FRAME_CURSOR_SLOT_OFFSET, TypeKind.U64, below_fp=True)
 
     def __init__(self, dbg: Debugger, fp: int, sp: int) -> None:
         assert fp >= sp
@@ -126,4 +127,3 @@ def make_int_frame_layout(dbg: Debugger, frame: Frame) -> Optional[FrameLayout]:
     if not fp:
         return None
     return FrameLayout(dbg, fp, frame.sp)
-
