@@ -106,6 +106,7 @@ def extract_existing_test_inputs(test_file: Path) -> set[Input]:
     block = source[match.end():source.index(';', match.end())]
 
     rows = set()
+    expected_arity = None
     for group in re.findall(r'\{([^{}]*)\}', block):
         tokens = [t.strip() for t in group.split(',') if t.strip()]
         if not tokens:
@@ -114,6 +115,12 @@ def extract_existing_test_inputs(test_file: Path) -> set[Input]:
         if not all(re.fullmatch(r'0[xX][0-9A-Fa-f]+', t) for t in tokens):
             raise SystemExit(f'{test_file}: INPUT row must be plain 0x... fields: '
                              f'{{{group}}}')
+
+        if expected_arity is None:
+            expected_arity = len(tokens)
+        elif len(tokens) != expected_arity:
+            raise SystemExit(f'{test_file}: SUITE_INPUT arity mismatch: '
+                             f'expected {expected_arity} fields, got {len(tokens)} in {{{group}}}')
 
         rows.add(Input(tuple(int(t, 16) for t in tokens)))
 
