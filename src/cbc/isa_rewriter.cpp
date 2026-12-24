@@ -2205,7 +2205,7 @@ static Utils::Vector<Interpretation::StackPtrsPositionalInfo> CalculateStackPtrs
     return posInfo;
 }
 
-static std::vector<std::pair<uint32_t, uint32_t>> CalculateBcPositionsForExceptions(
+static std::vector<Interpretation::RtSourceLine> CalculateRtSourceLines(
     Engine::Session& session,
     const MethodCode& code,
     Emitter::Emitter const& emitter,
@@ -2214,27 +2214,27 @@ static std::vector<std::pair<uint32_t, uint32_t>> CalculateBcPositionsForExcepti
 {
     auto sourceCodeInfo = Decode::GetSourceCodeInfo(session, code);
 
-    std::unordered_set<ssize_t> infos;
-    for (const auto& bcPos : sourceCodeInfo.cbcBcPositions) {
-        infos.insert(bcPos);
+    std::unordered_map<ssize_t, uint32_t> linesByCbcOffset;
+    for (size_t i = 0; i < sourceCodeInfo.cbcBcPositions.Size(); ++i) {
+        linesByCbcOffset.try_emplace(sourceCodeInfo.cbcBcPositions[i], sourceCodeInfo.sourceLineNumbers[i]);
     }
 
-    std::vector<std::pair<uint32_t, uint32_t>> bcPositions;
+    std::vector<Interpretation::RtSourceLine> sourceLines;
     for (auto& point : statePoints) {
         auto originalPos  = point.originalPos;
         auto rewrittenPos = emitter.LabelPosition(point.label);
-        auto it           = infos.find(originalPos);
-        if (it == infos.end()) {
+        auto it           = linesByCbcOffset.find(originalPos);
+        if (it == linesByCbcOffset.end()) {
             continue;
         }
         if (rewrittenPos > UINT32_MAX) {
             FATAL("Position too big");
         } else {
-            bcPositions.emplace_back(std::pair { rewrittenPos, originalPos });
+            sourceLines.push_back({ static_cast<uint32_t>(rewrittenPos), it->second });
         }
     }
 
-    return bcPositions;
+    return sourceLines;
 }
 
 static std::vector<Interpretation::RtExceptionRegion> CalculateRtExceptionRegions(
@@ -2361,8 +2361,8 @@ std::optional<Interpretation::ExecBytecodeInfo> Rewrite(
         .stackPtrsInfo =
             Interpretation::StackPtrsInfo {
                 .positionalInfo = CalculateStackPtrsPositionalInfo(session, code, emitter, rewriter.statePoints) },
-        .exceptionRegions         = CalculateRtExceptionRegions(session, code, rewriter.BuildOffsetsIndex()),
-        .bcPositionsForExceptions = CalculateBcPositionsForExceptions(session, code, emitter, rewriter.statePoints),
+        .exceptionRegions = CalculateRtExceptionRegions(session, code, rewriter.BuildOffsetsIndex()),
+        .sourceLines      = CalculateRtSourceLines(session, code, emitter, rewriter.statePoints),
     };
 }
 

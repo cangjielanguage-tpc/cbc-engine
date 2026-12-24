@@ -83,25 +83,12 @@ void VisitFrameDescriptionsProvider(
 
     // Line number
     {
-        auto code = Decode::Read(session, methodDef.MethodCode().value());
-        auto sourceCodeInfo = Decode::GetSourceCodeInfo(session, code);
-        auto& cbcBcPositions = sourceCodeInfo.cbcBcPositions;
-        auto& cbcSourceLineNumbers = sourceCodeInfo.sourceLineNumbers;
-        auto& bcPositionsForExceptions = dynFuh->bytecode.load()->bcPositionsForExceptions;
-
-        frameDesc->lineNumber = 0;
-
-        for (auto& [rewritten, original] : bcPositionsForExceptions) {
-            if (rewritten == static_cast<uint32_t>(reinterpret_cast<uintptr_t>(pos))) {
-                for (size_t i = 0; i < cbcBcPositions.Size(); ++i) {
-                    if (cbcBcPositions[i] == original) {
-                        frameDesc->lineNumber = cbcSourceLineNumbers[i];
-                        break;
-                    }
-                }
-                break;
-            }
-        }
+        const auto rtOffset = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(pos));
+        const auto& sourceLines = dynFuh->bytecode.load()->sourceLines;
+        const auto line = std::find_if(sourceLines.begin(), sourceLines.end(), [rtOffset](const auto& entry) {
+            return entry.cursorOffset == rtOffset;
+        });
+        frameDesc->lineNumber = line == sourceLines.end() ? 0 : line->lineNumber;
     }
 
     // Method name
