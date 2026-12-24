@@ -24,6 +24,7 @@
 #include "offsets_index.h"
 #include "resolution/resolution.h"
 #include "runtimesupport/runtime.h"
+#include "runtimesupport/type_names.h"
 #include "utils/assertion.h"
 #include "utils/logger.h"
 #include "utils/math.h"
@@ -1338,7 +1339,7 @@ public:
         emit.AtomicOp(opc, dst, obj, src, field->offset.value());
     }
 
-    bool IsFuture(const Type& type)
+    bool IsSyncRelatedClass(const Type& type)
     {
         if (type.term.GetKind() != Engine::TermKind::TYPE) {
             return false;
@@ -1346,7 +1347,9 @@ public:
 
         auto identifier = Engine::ExtractTypeDefIdentifier(type.term);
         auto def        = Decode::Read(session, identifier);
-        return Decode::Read(session, def.GetName()).compare("std.core:Future") == 0;
+        auto name       = Decode::Read(session, def.GetName());
+        return name == RTSupport::CORE_FUTURE_TYPE_NAME || name == RTSupport::STD_SYNC_MUTEX_TYPE_NAME ||
+               name == RTSupport::STD_SYNC_MONITOR_TYPE_NAME || name == RTSupport::STD_SYNC_WAIT_QUEUE_TYPE_NAME;
     }
 
     std::optional<Type> NewObject(IReg dst, uint32_t typeId, New kind)
@@ -1363,7 +1366,7 @@ public:
             return std::nullopt;
         }
 
-        if (kind == New::Obj && IsFuture(*t)) {
+        if (kind == New::Obj && IsSyncRelatedClass(*t)) {
             kind = New::ObjPinned;
         }
 
@@ -1682,7 +1685,7 @@ public:
             return;
         }
 
-        emit.NewObjGeneric(ti, IsFuture(*type));
+        emit.NewObjGeneric(ti, IsSyncRelatedClass(*type));
         BindStatePoint();
     }
 

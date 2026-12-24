@@ -15,6 +15,7 @@
 #include "runtimesupport/impl/cjnative.h"
 #include "runtimesupport/impl/typeinfo_ext.h"
 #include "runtimesupport/runtime.h"
+#include "runtimesupport/type_names.h"
 #include "utils/assertion.h"
 #include "utils/logger.h"
 #include "utils/options.h"
@@ -74,8 +75,8 @@ constexpr uint8_t WAIT_QUEUE_CLASS = 0b00100000; // 32
 constexpr uint8_t HAS_REFLECTION   = 0b01000000; // 64
 constexpr uint8_t HAS_EXT_PART     = 0b10000000; // 128
 
-constexpr std::string_view CORE_FUTURE_TYPE_NAME      = "std.core:Future";
-constexpr std::string_view STD_REF_WEAK_REF_TYPE_NAME = "std.ref:WeakRef";
+constexpr uint32_t SYNC_OBJECT_SIZE         = 168; // must match CJFuture::SYNC_OBJECT_SIZE in the runtime
+constexpr uint32_t SYNC_OBJECT_PAYLOAD_SIZE = SYNC_OBJECT_SIZE - sizeof(void*);
 
 int64_t FakeWhereCond() { return -1; }
 
@@ -1246,11 +1247,33 @@ static std::optional<TypeInfo> BuildTypeDef(TypeInfoBuilder& builder, bool needG
     bool isAot = def.GetFlags().Is(Image::TypeFlag::CJN_AOT);
     auto name  = Decode::Read(builder.session, def.GetName());
 
-    bool mustBeCJNativeComputed = false
-        || (isAot && builder.targetTerm.GetLength() == 0) // some require special handling in runtime, conservatively treat any non-generic type as such.
-        || (name.compare(CORE_FUTURE_TYPE_NAME) == 0);    // std.core:Future<T> are generic type that have a special treatment from runtime/compiler.
+    auto syncFlag = [&]() -> uint8_t {
+        if (name == STD_SYNC_MUTEX_TYPE_NAME) {
+            return MUTEX_CLASS;
+        } else if (name == STD_SYNC_MONITOR_TYPE_NAME) {
+            return MONITOR_CLASS;
+        } else if (name == STD_SYNC_WAIT_QUEUE_TYPE_NAME) {
+            return WAIT_QUEUE_CLASS;
+        } else if (name == CORE_FUTURE_TYPE_NAME) {
+            return FUTURE_CLASS;
+        } else {
+            return 0;
+        }
+    };
+
+    bool mustBeCJNativeComputed = [&]() {
+        if (Options::cbc_only) {
+            return false;
+        } else if (isAot && builder.targetTerm.GetLength() == 0) {
+            return true;
+        } else if (syncFlag() == FUTURE_CLASS) {
+            return true;
+        } else {
+            return false;
+        }
+    }();
+
     if (mustBeCJNativeComputed) {
-        // FIXME: Pure cbc mode of execution must skip this path.
         std::string n(name);
         auto res = QueryTypeInfoAOT(builder.session, *builder.manager, n.c_str(), builder.targetTerm);
         if (res) {
@@ -1299,6 +1322,16 @@ static std::optional<TypeInfo> BuildTypeDef(TypeInfoBuilder& builder, bool needG
     } else {
         builder.InitNoFields();
     }
+
+    // Native synchronization objects contain runtime-managed state that is
+    // absent from their CHIR field layout. Preserve the reference bitmap
+    // computed by InitFields and use the native payload size.
+    uint8_t flag = syncFlag();
+    if (flag != 0) {
+        builder.flag |= flag;
+        builder.instanceSize = SYNC_OBJECT_PAYLOAD_SIZE;
+    }
+
     builder.InitTypeArgs();
     if (!isAot) {
         builder.InitMethodTable();
