@@ -34,6 +34,7 @@ public:
         Identifier<Image::MethodDefinition> contract;
         Term contractContext;
         SlotState state;
+        bool inheritedWrapper = false;
     };
 
     struct Section {

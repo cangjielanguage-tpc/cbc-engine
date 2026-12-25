@@ -18,7 +18,6 @@
 #include "runtimesupport/type_names.h"
 #include "utils/assertion.h"
 #include "utils/logger.h"
-#include "utils/options.h"
 #include "utils/ostream.h"
 #include "utils/rt_logger.h"
 #include "utils/span.h"
@@ -31,25 +30,6 @@
 #include <iterator>
 #include <optional>
 #include <string_view>
-
-namespace Options {
-namespace {
-
-bool cbc_only = false;
-
-constexpr Options::Option options[] = {
-    { "ti.cbc.only", &cbc_only, &Options::SetBoolValue },
-};
-
-Options::Table optTable(options);
-
-OPTIONS_CONSTRUCTOR void Init()
-{
-    Options::AddTable(&Engine::g_tables, &optTable);
-}
-
-} // namespace
-} // namespace Options
 
 namespace RTSupport {
 
@@ -287,9 +267,9 @@ struct TypeInfoBuilder {
     Engine::Session& session;
     Engine::Term superType = Engine::Term::Predefined(Engine::TermKind::NIL);
 
-    TypeInfoManager* manager;
+    Engine::TypeInfoManager& manager;
 
-    TypeInfoBuilder(CbcTypeInfo* typeInfo, Engine::Session& session, Engine::GlobalTerm term, TypeInfoManager* manager)
+    TypeInfoBuilder(CbcTypeInfo* typeInfo, Engine::Session& session, Engine::GlobalTerm term, Engine::TypeInfoManager& manager)
         : typeInfo(typeInfo),
           targetTerm(term),
           session(session),
@@ -298,9 +278,8 @@ struct TypeInfoBuilder {
 
     std::optional<TypeInfo> AcquireTypeInfo(Engine::Term term)
     {
-        return manager->AcquireTypeInfo(session, term);
+        return manager.AcquireTypeInfo(session, term);
     }
-
     int InitName()
     {
         Stream::StringBuffer stringBuffer;
@@ -653,6 +632,13 @@ struct TypeInfoBuilder {
         this->extDefs = this->type == TYPE_KIND_VARRAY ? nullptr : (DYN_ExtensionData**)tt->extensionDatas;
     }
 
+    void PublishMethodTable()
+    {
+        typeInfo->base.validInheritNum     = validInheritNum;
+        typeInfo->base.vExtensionDataStart = extDefs;
+        typeInfo->dataMT                   = dataMT;
+    }
+
     DYN_TypeInfo* Build()
     {
         auto typeInfo = this->typeInfo;
@@ -673,7 +659,6 @@ struct TypeInfoBuilder {
         result->gctib           = gctib;
         result->align           = align;
         result->typeArgsNum     = typeArgsNum;
-        result->validInheritNum = validInheritNum;
         result->fieldOffsets    = fieldOffsets;
         // This field is union between finalizer and type template.
         result->finalizerMethod = typeTemplateOrFinalizer;
@@ -682,9 +667,8 @@ struct TypeInfoBuilder {
 
         result->superTypeInfo = superTypeInfo;
 
-        result->vExtensionDataStart = extDefs;
-        result->mTableDesc          = nullptr;
-        typeInfo->dataMT            = dataMT;
+        result->mTableDesc = nullptr;
+        PublishMethodTable();
 
         built = true;
 
@@ -983,27 +967,39 @@ static TypeInfo CreateBuiltinTypeInfo(Engine::Session& session, BuiltinTypeInfoS
 
     auto term = Engine::Term::Predefined(spec.termKind);
 
-    auto info = &wrapper->info;
-    TypeInfoBuilder builder(&wrapper->info, session, term, nullptr);
+    TypeInfoBuilder builder(&wrapper->info, session, term, Engine::TypeInfoManager::Of(session));
 
     builder.type = spec.type;
     builder.InitName();
     builder.InitNoFields();
     builder.instanceSize = spec.instanceSize;
     builder.align        = spec.align;
-    if (Options::cbc_only) {
-        builder.InitMethodTable();
-    }
 
     return TypeInfo(builder.Build());
 }
 
 void InitBuiltinTypeInfos(Engine::Session& session)
 {
-    auto& manager = TypeInfoManager::Of(session);
     for (auto const& spec : builtinTypeInfoSpecs) {
         Interpretation::builtinTypeInfos[spec.typeKind] = CreateBuiltinTypeInfo(session, spec);
     }
+}
+
+bool InitBuiltinMethodTables(Engine::Session& session)
+{
+    auto& manager = Engine::TypeInfoManager::Of(session);
+    for (auto const& spec : builtinTypeInfoSpecs) {
+        auto info = static_cast<CbcTypeInfo*>(Interpretation::builtinTypeInfos[spec.typeKind].Raw());
+        auto term = Engine::Term::Predefined(spec.termKind);
+        TypeInfoBuilder builder(info, session, term, manager);
+        builder.InitMethodTable();
+        if (builder.errorCode != ERR_OK) {
+            return false;
+        }
+        builder.PublishMethodTable();
+        builder.built = true;
+    }
+    return true;
 }
 
 std::optional<TypeInfo> CreateTypeInfo(Engine::Session& session, TypeInfoManager& manager, Engine::GlobalTerm term)
@@ -1262,7 +1258,7 @@ static std::optional<TypeInfo> BuildTypeDef(TypeInfoBuilder& builder, bool needG
     };
 
     bool mustBeCJNativeComputed = [&]() {
-        if (Options::cbc_only) {
+        if (Engine::useCbcOnlyTypeInfo) {
             return false;
         } else if (isAot && builder.targetTerm.GetLength() == 0) {
             return true;
@@ -1275,7 +1271,7 @@ static std::optional<TypeInfo> BuildTypeDef(TypeInfoBuilder& builder, bool needG
 
     if (mustBeCJNativeComputed) {
         std::string n(name);
-        auto res = QueryTypeInfoAOT(builder.session, *builder.manager, n.c_str(), builder.targetTerm);
+        auto res = QueryTypeInfoAOT(builder.session, builder.manager, n.c_str(), builder.targetTerm);
         if (res) {
             LogTypeInfo(builder.session, builder.targetTerm, (DYN_TypeInfo*) res->Raw(), "(aot)");
         }
@@ -1335,7 +1331,7 @@ static std::optional<TypeInfo> BuildTypeDef(TypeInfoBuilder& builder, bool needG
     builder.InitTypeArgs();
     if (!isAot) {
         builder.InitMethodTable();
-    } else if (!Options::cbc_only) {
+    } else if (!Engine::useCbcOnlyTypeInfo) {
         std::string cname(name);
         builder.FixupAotGenericType(cname.c_str(), builder.targetTerm.GetLength(), nullptr);
     }
@@ -1426,7 +1422,7 @@ static std::optional<TypeInfo> CreateTypeInfoDyn(
     }
     auto currentTypeInfo = &wrapper->info;
 
-    TypeInfoBuilder builder(currentTypeInfo, session, term, &manager);
+    TypeInfoBuilder builder(currentTypeInfo, session, term, manager);
     builder.InitName();
 
     manager.RegisterPartial(term, TypeInfo(currentTypeInfo));
@@ -1470,7 +1466,7 @@ static std::optional<TypeInfo> CreateTypeInfoDyn(
 
     if (builder.errorCode == ERR_OK) {
         auto result = TypeInfo(builder.Build());
-        if (Options::cbc_only) {
+        if (Engine::useCbcOnlyTypeInfo) {
             // All `TypeInfo` instances created in cbc_only mode are unique.
             // To prevent potential clashes with uuids, we are counting backwards.
             static std::atomic_uint32_t uuidCounter;
