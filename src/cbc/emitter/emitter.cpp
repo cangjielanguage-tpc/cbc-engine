@@ -1429,6 +1429,20 @@ void Emitter::ZeroFrame(int32_t offset, uint32_t size)
     Encode(segment, RT::FrameRange { RT::Opcode::ZERO_FRAME, offset, size });
 }
 
+void Emitter::FrameRegisters(bool restore, int32_t offset, uint16_t iMask, uint16_t fMask)
+{
+    if (iMask == 0) {
+        const auto opcode = restore ? RT::Opcode::RESTORE_FRAME_FREGS : RT::Opcode::SAVE_FRAME_FREGS;
+        Encode(segment, RT::FrameRange { opcode, offset, fMask });
+    } else if (fMask == 0) {
+        const auto opcode = restore ? RT::Opcode::RESTORE_FRAME_IREGS : RT::Opcode::SAVE_FRAME_IREGS;
+        Encode(segment, RT::FrameRange { opcode, offset, iMask });
+    } else {
+        const auto opcode = restore ? RT::Opcode::RESTORE_FRAME_REGS : RT::Opcode::SAVE_FRAME_REGS;
+        Encode(segment, RT::FrameRange { opcode, offset, uint32_t(iMask) | (uint32_t(fMask) << 16) });
+    }
+}
+
 #endif
 } // namespace Emitter
 } // namespace Cbc

@@ -114,6 +114,12 @@ constexpr InstructionInfo Classify(RT::Opcode opcode)
 
         case Op::STK_PARAM_S32: return { Operand::FrameToStack32 };
 
+        case Op::SAVE_FRAME_REGS:
+        case Op::RESTORE_FRAME_REGS:
+        case Op::SAVE_FRAME_IREGS:
+        case Op::RESTORE_FRAME_IREGS:
+        case Op::SAVE_FRAME_FREGS:
+        case Op::RESTORE_FRAME_FREGS:
         case Op::ZERO_FRAME: return { Operand::FrameRange };
 
         case Op::SPAWN:

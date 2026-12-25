@@ -97,22 +97,26 @@ InlineFramePlacement PlaceInlineFrame(
     std::array<int32_t, IReg::COUNT> iRegSaveOffsets {};
     std::array<int32_t, FReg::COUNT> fRegSaveOffsets {};
     auto offset = -static_cast<int64_t>(frameShift);
-    // Reserve the callee's full save area in trampoline order.
+    // Pack local saves at the top of the reserved area, in trampoline order.
     for (auto regs = callee.savedIRegs; !regs.IsEmpty();) {
         const auto reg  = regs.ExtractReg();
-        offset         -= STACK_SLOT_SIZE;
         if ((inlineIMask & (1U << reg)) != 0) {
+            offset -= STACK_SLOT_SIZE;
             iRegSaveOffsets[reg] = static_cast<int32_t>(offset);
         }
     }
     for (auto regs = callee.savedFRegs; !regs.IsEmpty();) {
         const auto reg  = regs.ExtractReg();
-        offset         -= STACK_SLOT_SIZE;
         if ((inlineFMask & (1U << reg)) != 0) {
+            offset -= STACK_SLOT_SIZE;
             fRegSaveOffsets[reg] = static_cast<int32_t>(offset);
         }
     }
     const auto localsOffset = static_cast<int32_t>(-static_cast<int64_t>(frameShift) - callee.staticFrameSize);
+    // Keep the original locals and ZERO_FRAME range; unused save slots form padding.
+    using RegMask = std::bitset<Interpretation::NonVolatileRegs::REGS_MAX_NUM>;
+    const auto reservedSaves = RegMask(callee.savedIRegs.Mask()).count() + RegMask(callee.savedFRegs.Mask()).count();
+    const auto localsEnd = -static_cast<int64_t>(frameShift) - static_cast<int64_t>(reservedSaves) * STACK_SLOT_SIZE;
     return InlineFramePlacement {
         .relocation = { .topShiftBytes = frameShift,
                         .staticBottomShiftBytes = availableAreaSize - callee.staticFrameSize,
@@ -120,7 +124,7 @@ InlineFramePlacement PlaceInlineFrame(
         .iRegSaveOffsets = iRegSaveOffsets,
         .fRegSaveOffsets = fRegSaveOffsets,
         .localsOffset    = localsOffset,
-        .localsSize      = static_cast<uint32_t>(offset - localsOffset),
+        .localsSize      = static_cast<uint32_t>(localsEnd - localsOffset),
     };
 }
 

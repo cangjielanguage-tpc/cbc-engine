@@ -197,6 +197,7 @@ public:
 #ifdef CBC_ENGINE_ENABLE_INLINER
     Utils::Vector<uint8_t> FinishWithoutFixups();
     void ZeroFrame(int32_t offset, uint32_t size);
+    void FrameRegisters(bool restore, int32_t offset, uint16_t iMask, uint16_t fMask);
 
 #endif
 private:

@@ -19,7 +19,7 @@
 namespace Cbc {
 
 bool promoteCallerSaves = true;
-int64_t maxInlineSavedRegisters = 4;
+int64_t maxInlineSavedRegisters = 8;
 
 namespace {
 
@@ -44,23 +44,28 @@ InlineFrameCode MakeInlineFrameCode(
 {
     Emitter::Emitter entry;
     Emitter::Emitter restore;
+    int32_t firstSlot = 0;
+    uint16_t iMask = 0;
+    uint16_t fMask = 0;
     for (uint32_t index = 0; index < placement.iRegSaveOffsets.size(); ++index) {
         const auto offset = placement.iRegSaveOffsets[index];
         if (offset != 0) {
-            const auto reg = IReg::From(index);
-            entry.StoreFrame(Format::StoreAccessKind::ST_64, reg, offset);
-            restore.LoadFrame(Format::LoadAccessKind::LD_64, reg, offset);
+            firstSlot = firstSlot == 0 ? offset : std::max(firstSlot, offset);
+            iMask |= 1U << index;
         }
     }
     for (uint32_t index = 0; index < placement.fRegSaveOffsets.size(); ++index) {
         const auto offset = placement.fRegSaveOffsets[index];
         if (offset != 0) {
-            const auto reg = FReg::From(index);
-            entry.StoreFrame(Format::StoreAccessKind::ST_F64, reg, offset);
-            restore.LoadFrame(Format::LoadAccessKind::LD_F64, reg, offset);
+            firstSlot = firstSlot == 0 ? offset : std::max(firstSlot, offset);
+            fMask |= 1U << index;
         }
     }
 
+    if (firstSlot != 0) {
+        entry.FrameRegisters(false, firstSlot, iMask, fMask);
+        restore.FrameRegisters(true, firstSlot, iMask, fMask);
+    }
     if (placement.localsSize != 0) {
         entry.ZeroFrame(placement.localsOffset, placement.localsSize);
     }

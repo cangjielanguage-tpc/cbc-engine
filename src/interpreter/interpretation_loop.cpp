@@ -1537,6 +1537,65 @@ LABEL(ATOMIC_STORE) {
 }
 
 #ifdef CBC_ENGINE_ENABLE_INLINER
+LABEL(SAVE_FRAME_IREGS) {
+    const auto args = RT::FrameRange::Decode(reader);
+    auto offset = static_cast<intptr_t>(args.offset);
+    for (auto bits = args.size; bits != 0; bits &= bits - 1, offset -= STACK_SLOT_SIZE) {
+        interpreter.StoreFrame(Format::StoreAccessKind::ST_64, IReg::From(__builtin_ctz(bits)), offset);
+    }
+    NEXT;
+}
+LABEL(RESTORE_FRAME_IREGS) {
+    const auto args = RT::FrameRange::Decode(reader);
+    auto offset = static_cast<intptr_t>(args.offset);
+    for (auto bits = args.size; bits != 0; bits &= bits - 1, offset -= STACK_SLOT_SIZE) {
+        interpreter.LoadFrame(Format::LoadAccessKind::LD_64, IReg::From(__builtin_ctz(bits)), offset);
+    }
+    NEXT;
+}
+LABEL(SAVE_FRAME_FREGS) {
+    const auto args = RT::FrameRange::Decode(reader);
+    auto offset = static_cast<intptr_t>(args.offset);
+    for (auto bits = args.size; bits != 0; bits &= bits - 1, offset -= STACK_SLOT_SIZE) {
+        interpreter.StoreFrame(Format::StoreAccessKind::ST_F64, FReg::From(__builtin_ctz(bits)), offset);
+    }
+    NEXT;
+}
+LABEL(RESTORE_FRAME_FREGS) {
+    const auto args = RT::FrameRange::Decode(reader);
+    auto offset = static_cast<intptr_t>(args.offset);
+    for (auto bits = args.size; bits != 0; bits &= bits - 1, offset -= STACK_SLOT_SIZE) {
+        interpreter.LoadFrame(Format::LoadAccessKind::LD_F64, FReg::From(__builtin_ctz(bits)), offset);
+    }
+    NEXT;
+}
+LABEL(SAVE_FRAME_REGS)
+LABEL(RESTORE_FRAME_REGS) {
+    const auto args = RT::FrameRange::Decode(reader);
+    const bool restore = args.opc == RT::Opcode::RESTORE_FRAME_REGS;
+    auto offset = static_cast<intptr_t>(args.offset);
+    for (auto bits = args.size; bits != 0; bits &= bits - 1) {
+        const auto bit = static_cast<uint32_t>(__builtin_ctz(bits));
+        if (bit < 16) {
+            const auto reg = IReg::From(bit);
+            if (restore) {
+                interpreter.LoadFrame(Format::LoadAccessKind::LD_64, reg, offset);
+            } else {
+                interpreter.StoreFrame(Format::StoreAccessKind::ST_64, reg, offset);
+            }
+        } else {
+            const auto reg = FReg::From(bit - 16);
+            if (restore) {
+                interpreter.LoadFrame(Format::LoadAccessKind::LD_F64, reg, offset);
+            } else {
+                interpreter.StoreFrame(Format::StoreAccessKind::ST_F64, reg, offset);
+            }
+        }
+        offset -= STACK_SLOT_SIZE;
+    }
+    NEXT;
+}
+
 LABEL(ZERO_FRAME) {
     auto args = RT::FrameRange::Decode(reader);
     std::memset(reinterpret_cast<void*>(frame.start + args.offset), 0, args.size);

@@ -242,7 +242,14 @@ using CheckedCastOp = CastCode<CheckedCasts>;
 
 // X parameters: opcode, encoding format, string format
 #ifdef CBC_ENGINE_ENABLE_INLINER
-#define CBC_RT_INLINE_OPCODES(X) X(ZERO_FRAME, FrameRange, "zero.frame $0I32 $1U32")
+#define CBC_RT_INLINE_OPCODES(X)                                                                                       \
+    X(ZERO_FRAME, FrameRange, "zero.frame $0I32 $1U32")                                                                 \
+    X(SAVE_FRAME_REGS, FrameRange, "save.frame.regs $0I32 $1U32")                                                       \
+    X(RESTORE_FRAME_REGS, FrameRange, "restore.frame.regs $0I32 $1U32")                                                 \
+    X(SAVE_FRAME_IREGS, FrameRange, "save.frame.iregs $0I32 $1U32")                                                     \
+    X(RESTORE_FRAME_IREGS, FrameRange, "restore.frame.iregs $0I32 $1U32")                                               \
+    X(SAVE_FRAME_FREGS, FrameRange, "save.frame.fregs $0I32 $1U32")                                                     \
+    X(RESTORE_FRAME_FREGS, FrameRange, "restore.frame.fregs $0I32 $1U32")
 #else
 #define CBC_RT_INLINE_OPCODES(X)
 #endif
