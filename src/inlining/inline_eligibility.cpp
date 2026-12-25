@@ -11,6 +11,8 @@
 
 namespace Cbc {
 
+int64_t maxInlineCalleeBytes = 8 * 1024;
+
 bool WouldInlineRecursively(
     const Interpretation::ExecBytecodeInfo& caller, uint32_t callPos, const Interpretation::ExecBytecodeInfo& callee
 )
@@ -85,7 +87,7 @@ InlineRejection CheckInlineEligibility(
 
     const auto& calleeCode = expectedCalleeBytecode->code;
 
-    if (calleeCode.bytecodeSize > MAX_CODE_SIZE) {
+    if (maxInlineCalleeBytes >= 0 && static_cast<int64_t>(calleeCode.bytecodeSize) > maxInlineCalleeBytes) {
         return { InlineRejectionReason::TOO_LARGE };
     }
     if (!CheckInlineSavedRegisters(caller, *expectedCalleeBytecode)) {
@@ -121,7 +123,8 @@ Stream::Output& operator<<(Stream::Output& out, const InlineRejection& rejection
         case InlineRejectionReason::NONE:                    return out << "none";
         case InlineRejectionReason::RECURSION:               return out << "recursion";
         case InlineRejectionReason::MISSING_BYTECODE:        return out << "missing bytecode";
-        case InlineRejectionReason::TOO_LARGE:               return out << "callee is too large";
+        case InlineRejectionReason::TOO_LARGE:
+            return out << "callee is too large (RT bytecode limit: " << maxInlineCalleeBytes << " bytes)";
         case InlineRejectionReason::TOO_MANY_SAVED_REGISTERS:
             return out << "inline boundary exceeds saved register limit of " << maxInlineSavedRegisters;
         case InlineRejectionReason::UNSUPPORTED_INSTRUCTION: return out << "unsupported callee RT body";

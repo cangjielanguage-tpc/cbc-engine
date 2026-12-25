@@ -8,6 +8,7 @@
 #include "runtimesupport/impl/entrypoint.h"
 
 #ifdef CBC_ENGINE_ENABLE_INLINER
+#include "inlining/inline_eligibility.h"
 #include "inlining/runtime_inliner.h"
 #include "profiler/profiler.h"
 #endif
@@ -35,6 +36,7 @@ constexpr Option options[] = {
     { "cbc.inlining.hot.call.count", &Cbc::Profiler::hotCallCount, &SetIntValue },
     { "cbc.inlining.promote.caller.saves", &Cbc::promoteCallerSaves, &SetBoolValue },
     { "cbc.inlining.max.saved.registers", &Cbc::maxInlineSavedRegisters, &SetIntValue },
+    { "cbc.inlining.max.callee.bytes", &Cbc::maxInlineCalleeBytes, &SetIntValue },
     { "cbc.inlining.batch.call.sites", &Cbc::Profiler::batchCallSites, &SetBoolValue },
 #endif
     { "cbc.log.resolution", &Resolution::log, &SetLogLevelValue },

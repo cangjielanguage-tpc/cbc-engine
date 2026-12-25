@@ -19,7 +19,7 @@ struct ExecBytecodeInfo;
 
 namespace Cbc {
 
-constexpr uint32_t MAX_CODE_SIZE = 8 * 1024;
+extern int64_t maxInlineCalleeBytes;
 
 enum class InlineRejectionReason {
     NONE,
