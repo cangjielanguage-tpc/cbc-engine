@@ -18,9 +18,11 @@ using Options::SetLogLevelValue;
 using Options::SetStringValue;
 
 bool Engine::useShortGCTib = true;
+bool Engine::useCbcOnlyTypeInfo = false;
 
 constexpr Option options[] = {
     { "cbc.use.short.gctib", &Engine::useShortGCTib, &SetBoolValue },
+    { "ti.cbc.only", &Engine::useCbcOnlyTypeInfo, &SetBoolValue },
     { "cbc.log.resolution", &Resolution::log, &SetLogLevelValue },
     { "cbc.log.int", &Interpretation::Log::interpretation, &SetLogLevelValue },
     { "cbc.log.preparation", &Interpretation::Log::preparation, &SetLogLevelValue },

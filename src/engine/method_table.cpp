@@ -2,6 +2,7 @@
 #include "engine/decode/reader.h"
 #include "engine/image/cbc_file.h"
 #include "engine/image/flags.h"
+#include "engine/options.h"
 #include "engine/resolving_output.h"
 #include "engine/terms.h"
 #include "utils/assertion.h"
@@ -305,10 +306,20 @@ struct MethodTableBuilder {
         return left.method == right.method && left.genericContext == right.genericContext;
     }
 
-    bool IsInterfaceDefault(Entry const& entry)
+    enum class ProviderPriority { INTERFACE_DEFAULT, IMPORT, IMPLEMENTATION };
+
+    ProviderPriority ImplementationPriority(Entry const& entry)
     {
-        return HasTypeDefinition(entry.genericContext) &&
-               Decode::Read(session, ExtractTypeDefIdentifier(entry.genericContext)).GetFlags().Is(TypeKind::INTERFACE);
+        if (HasTypeDefinition(entry.genericContext) &&
+            Decode::Read(session, ExtractTypeDefIdentifier(entry.genericContext)).GetFlags().Is(TypeKind::INTERFACE)) {
+            return ProviderPriority::INTERFACE_DEFAULT;
+        }
+        // In CBC-only mode, prefer a method definition over an import for the same slot.
+        // In CBC+AOT mode, imported native method can itself be the implementation.
+        if (useCbcOnlyTypeInfo && Decode::Read(session, entry.method).GetFlags().Is(MethodFlag::CJN_AOT)) {
+            return ProviderPriority::IMPORT;
+        }
+        return ProviderPriority::IMPLEMENTATION;
     }
 
     Entry MakeEntry(Identifier<MethodDefinition> identifier, Term context)
@@ -380,11 +391,11 @@ struct MethodTableBuilder {
                         Bind(target, incoming);
                     } else if (incoming.state != State::ABSTRACT &&
                                (incoming.state == State::COLLISION || !SameBody(target, incoming))) {
-                        bool targetDefault   = IsInterfaceDefault(target);
-                        bool incomingDefault = IsInterfaceDefault(incoming);
-                        if (targetDefault && !incomingDefault) {
+                        auto currentPriority  = ImplementationPriority(target);
+                        auto incomingPriority = ImplementationPriority(incoming);
+                        if (incomingPriority > currentPriority) {
                             Bind(target, incoming);
-                        } else if (targetDefault == incomingDefault) {
+                        } else if (incomingPriority == currentPriority) {
                             target.state = State::COLLISION;
                         }
                     }
@@ -393,7 +404,7 @@ struct MethodTableBuilder {
         }
     }
 
-    MethodTable const* Finish(Term type)
+    void AddOwnMethods(Term type)
     {
         auto definition = Decode::Read(session, ExtractTypeDefIdentifier(type));
         bool nominal = !definition.GetFlags().Is(TypeKind::INTERFACE);
@@ -415,6 +426,15 @@ struct MethodTableBuilder {
         }
         Section own { type, nominal, arena.Copy(Utils::Span<Entry const>(ownMethods)) };
         sections.PushBack(std::move(own));
+    }
+
+    MethodTable const* Finish(Term type)
+    {
+        // Primitive types have no definition, but Merge may have populated
+        // their interface sections from extensions.
+        if (HasTypeDefinition(type)) {
+            AddOwnMethods(type);
+        }
         for (auto const& section : sections) {
             for (auto const& entry : section.methods) {
                 if (entry.state == State::COLLISION) {
@@ -532,6 +552,7 @@ MethodTable const* TypeEnvironment::Build(Node* node)
     }
     node->buildState = BuildState::BUILDING;
     MethodTableBuilder builder { *this, session, {}, session.Allocator() };
+    bool primitive = static_cast<uint16_t>(node->type.GetKind()) < FIRST_NON_PRIMITIVE;
 
     for (auto kind : { EdgeKind::SUPERCLASS, EdgeKind::SUPERINTERFACE, EdgeKind::EXTEND_INTERFACE }) {
         for (auto* edge = node->edges; edge; edge = edge->next) {
@@ -548,7 +569,7 @@ MethodTable const* TypeEnvironment::Build(Node* node)
     }
     if (node->type.GetKind() == TermKind::NIL) {
         node->table = arena.New<MethodTable>();
-    } else if (HasTypeDefinition(node->type)) {
+    } else if (HasTypeDefinition(node->type) || primitive) {
         node->table = builder.Finish(node->type);
     }
     node->buildState = BuildState::FINISHED;

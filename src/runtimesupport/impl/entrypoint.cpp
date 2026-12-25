@@ -687,6 +687,21 @@ CBC_EXPORT CbcStatus engine_lib_initialize_builtins(CjBuiltins* builtins)
         return CBC_INVALID_ARGUMENT;
     }
     std::lock_guard guard(g_InitializationGuard);
+    static bool tablesInitialized = false;
+    if (Engine::useCbcOnlyTypeInfo && !tablesInitialized) {
+        if (!g_Loaded) {
+            return CBC_NOT_LOADED;
+        }
+        if (!g_BridgeInitialized) {
+            return CBC_RUNTIME_NOT_INITIALIZED;
+        }
+        Engine::Session session(Engine::GetEngineInstance());
+        EnsureHelpersPrepared(session);
+        if (!RTSupport::InitBuiltinMethodTables(session)) {
+            return CBC_RESOLUTION_ERROR;
+        }
+        tablesInitialized = true;
+    }
     // Entries with a null `code` are skipped: the builtin stays unavailable and
     // executing the operation that requires it is a fatal error. Previously
     // installed builtins are not overwritten.
