@@ -30,7 +30,10 @@
 ///     // Library initialization stage: either preset AOT builtins
 ///     engine_preset_cjnative_builtins(resolver);
 ///     // or fill `CjBuiltins` manually (e.g. from CBC queries) and call
-///     // engine_lib_initialize_builtins(&builtins);
+///     // engine_lib_initialize_builtins(&builtins).
+///     // This stage is mandatory and must complete before any CBC code runs.
+///     // In CBC-only mode it also finalizes the builtin type infos created as
+///     // placeholders by `engine_load`.
 ///
 ///     // Obtain the entrypoint and run it through the runtime task API.
 ///     CbcFunction main;
@@ -111,6 +114,10 @@ CBC_EXPORT CbcStatus engine_set_symbol_resolver(CbcDlsym dlsym);
 /// Load the provided CBC inputs without executing code or querying the runtime.
 ///
 /// After that step, calls of `engine_query_function` are allowed.
+///
+/// Repeated calls are allowed and return CBC_OK without reloading.
+/// Returns CBC_OK on success and CBC_FILE_NOT_FOUND if the main CBC set with
+/// `engine_set_main_cbc` cannot be opened.
 CBC_EXPORT CbcStatus engine_load();
 
 ////////////////// Runtime initialization stage. //////////////////
@@ -190,9 +197,28 @@ CBC_EXPORT CbcStatus engine_register_cfunc_wrappers(CbcCFuncWrapper const* wrapp
 /// colons (e.g. "std.core:Future"); package level functions are stored in a
 /// type named after the package (e.g. "$P$<pkg name>").
 /// If `needTrampoline` is set, the `code` part of `CbcFunction` will contain a ready-to-use trampoline.
+///
+/// May be called after `engine_load`. The returned function must not be
+/// invoked before `engine_lib_initialize_builtins` completes.
+///
+/// Returns:
+/// - CBC_OK on success;
+/// - CBC_INVALID_ARGUMENT if `rloc` or either name is null or empty;
+/// - CBC_NOT_LOADED if `engine_load` has not completed;
+/// - CBC_RESOLUTION_ERROR if the type or function is not found;
+/// - CBC_AMBIGUOUS_RESOLUTION_ERROR if several functions match;
+/// - CBC_TRAMPOLINES_EXHAUSTED if a trampoline was requested and the pool is exhausted.
 CBC_EXPORT CbcStatus engine_query_function(CbcFunction* rloc, char const* typeName, char const* funcName, int needTrampoline);
 
 /// The special version of `engine_query_function`, where the engine itself computes the actual `name` of the queried function.
+///
+/// Returns:
+/// - CBC_OK on success;
+/// - CBC_INVALID_ARGUMENT if `rloc` is null;
+/// - CBC_NOT_LOADED if `engine_load` has not completed;
+/// - CBC_MAIN_NOT_SET if `engine_set_main_cbc` was not called;
+/// - CBC_RESOLUTION_ERROR if the main function is not found;
+/// - CBC_TRAMPOLINES_EXHAUSTED if the trampoline pool is exhausted.
 CBC_EXPORT CbcStatus engine_query_main_function(CbcFunction* rloc);
 
 ////////////////// Library initialization stage. //////////////////
@@ -206,6 +232,18 @@ typedef struct CjBuiltins {
 /// Initialize functionality and data provided by the std library for cbcengine to use.
 /// Entries with a null `code` are skipped: the corresponding builtin stays unavailable
 /// and executing the operation that requires it is a fatal error.
+///
+/// Must be called after `engine_load` and after the runtime bridge
+/// (`interpreter_bridge_init`) has completed, and before any CBC code is executed.
+///
+/// Returns:
+/// - CBC_OK on success;
+/// - CBC_INVALID_ARGUMENT if `builtins` is null;
+/// - CBC_NOT_LOADED if `engine_load` has not completed (CBC-only mode);
+/// - CBC_RUNTIME_NOT_INITIALIZED if the runtime bridge is not initialized (CBC-only mode);
+/// - CBC_RESOLUTION_ERROR if a builtin method table cannot be built in CBC-only
+///   mode, e.g. due to an unresolved inherited contract collision. The program
+///   cannot run in this state.
 CBC_EXPORT CbcStatus engine_lib_initialize_builtins(CjBuiltins* builtins);
 
 ////////////////// Post initialization. //////////////////
@@ -215,14 +253,28 @@ CBC_EXPORT CbcStatus engine_apply_hotfix_patches();
 
 ////////////////// Convenience wrappers. //////////////////
 
-/// Preset builtins initializer for cjnative AOT compiled stdlib.
-/// All three builtins must be resolvable, otherwise CBC_SYMBOL_NOT_FOUND is returned.
+/// Initialize builtins using two native symbols from the AOT-compiled standard
+/// library and the implicit exception thrower from the loaded CBC images.
+///
+/// Returns:
+/// - CBC_OK on success;
+/// - CBC_INVALID_ARGUMENT if `resolver.find` is null;
+/// - CBC_SYMBOL_NOT_FOUND if either native symbol is missing or the thrower
+///   query fails for any reason, including if `engine_load` has not completed;
+/// - CBC_RUNTIME_NOT_INITIALIZED if the runtime bridge is not initialized (CBC-only mode);
+/// - CBC_RESOLUTION_ERROR if a builtin method table cannot be built (CBC-only mode).
 CBC_EXPORT CbcStatus engine_preset_cjnative_builtins(CbcDlsym resolver);
 
-/// Preset builtins initializer that resolves the builtins from the loaded CBC images
-/// with `engine_query_function` (no AOT libraries involved). Builtins missing from the
-/// images are skipped (see `engine_lib_initialize_builtins`); malformed queries and
-/// engine state errors are reported.
+/// Initialize builtins from the loaded CBC images without using AOT libraries.
+/// Missing builtins are skipped (see `engine_lib_initialize_builtins`).
+///
+/// Returns:
+/// - CBC_OK on success, even if some builtins are missing;
+/// - CBC_NOT_LOADED if `engine_load` has not completed;
+/// - CBC_AMBIGUOUS_RESOLUTION_ERROR if several functions match a builtin query;
+/// - CBC_TRAMPOLINES_EXHAUSTED if the trampoline pool is exhausted;
+/// - CBC_RUNTIME_NOT_INITIALIZED if the runtime bridge is not initialized (CBC-only mode);
+/// - CBC_RESOLUTION_ERROR if a builtin method table cannot be built (CBC-only mode).
 CBC_EXPORT CbcStatus engine_preset_cbc_builtins(void);
 
 /// Preset staging initialization that uses provided symbol resolver.
