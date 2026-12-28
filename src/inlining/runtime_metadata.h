@@ -38,7 +38,7 @@ struct AssembledBytecode {
 };
 
 struct RelocatedMetadata {
-    std::vector<Image::ExceptionRegion> exceptionRegions;
+    std::vector<Interpretation::RtExceptionRegion> exceptionRegions;
     std::vector<Interpretation::InlineTraceFrame> traceFrames;
     Interpretation::GcInfo gcInfo;
     Interpretation::StackPtrsInfo stackPtrsInfo;

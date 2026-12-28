@@ -34,14 +34,7 @@ uint64_t engine_get_exception_handler(
 #else
 uint64_t engine_get_exception_handler(Interpretation::DynamicFunctionHandle* handle, Decoder::ByteReader& reader)
 {
-    Engine::Session session(Engine::GetEngineInstance());
-    auto bytecode     = handle->bytecode.load();
-    auto offsetsIndex = bytecode->offsetsIndex;
-
-    auto methodDef = Decode::Read(session, handle->methodDef);
-    if (!methodDef.MethodCode().has_value()) {
-        return EXC_HANDLER_FOUND;
-    }
+    auto* bytecode = handle->bytecode.load();
 
     uint8_t* bcStart = bytecode->code.bytecode;
     uint8_t* bcEnd   = bcStart + bytecode->code.bytecodeSize;
@@ -51,31 +44,16 @@ uint64_t engine_get_exception_handler(Interpretation::DynamicFunctionHandle* han
     ASSERT(bcPos > 0);
 
     const auto exPos = bcPos - 1;
-    auto methodCode = Decode::Read(session, methodDef.MethodCode().value());
-    auto regions    = Decode::GetExceptionRegions(session, methodCode);
-    auto it         = std::find_if(regions.begin(), regions.end(), [&](const Image::ExceptionRegion& region) {
-        auto regStart = offsetsIndex.FindMappedOffset(Cbc::InstructionType::CBC, region.start);
-        auto regEnd   = offsetsIndex.FindMappedOffset(Cbc::InstructionType::CBC, region.end);
-
-        if (!regStart.has_value() || !regEnd.has_value()) {
-            FATAL("Couldn't translate exception region offsets to rt bytecode offsets");
-            return false;
-        }
-
-        return regStart.value() <= exPos && exPos <= regEnd.value();
+    const auto& regions = bytecode->exceptionRegions;
+    const auto it = std::find_if(regions.begin(), regions.end(), [exPos](const auto& region) {
+        return region.start <= exPos && exPos < region.end;
     });
 
     if (it == regions.end()) {
         return EXC_HANDLER_NOT_FOUND; // no suitable handler found
     }
 
-    auto target = offsetsIndex.FindMappedOffset(Cbc::InstructionType::CBC, it->target);
-    if (!target.has_value()) {
-        FATAL("Couldn't translate exception region target offset to rt bytecode offset");
-        return EXC_HANDLER_NOT_FOUND;
-    }
-
-    auto delta = static_cast<int64_t>(target.value()) - static_cast<int64_t>(bcPos);
+    auto delta = static_cast<int64_t>(it->target) - static_cast<int64_t>(bcPos);
     reader.Advance(delta);
     return EXC_HANDLER_FOUND;
 }

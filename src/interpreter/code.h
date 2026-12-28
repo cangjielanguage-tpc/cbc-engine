@@ -198,6 +198,12 @@ struct AbiInfo {
     bool hasTailReg;
 };
 
+struct RtExceptionRegion {
+    uint32_t start;
+    uint32_t end;
+    uint32_t target;
+};
+
 #ifdef CBC_ENGINE_ENABLE_INLINER
 struct StackTraceFrame {
     const DynamicFunctionHandle* function;
@@ -217,7 +223,7 @@ struct InlineTraceFrame {
     std::optional<size_t> parent;
     std::optional<uint32_t> callerSourcePos;
     std::vector<std::pair<uint32_t, uint32_t>> sourcePositions;
-    std::vector<Image::ExceptionRegion> exceptionRegions;
+    std::vector<RtExceptionRegion> exceptionRegions;
     std::vector<InlineRegisterSave> saves;
 };
 
@@ -247,8 +253,8 @@ struct ExecBytecodeInfo {
     StackPtrsInfo stackPtrsInfo;
     Cbc::InstructionOffsetsIndex offsetsIndex; // TODO: remove, use bcPositionsForExceptions
     std::vector<std::pair<uint32_t, uint32_t>> bcPositionsForExceptions;
+    std::vector<RtExceptionRegion> exceptionRegions;
 #ifdef CBC_ENGINE_ENABLE_INLINER
-    std::vector<Image::ExceptionRegion> exceptionRegions;
     std::vector<InlineTraceFrame> inlineTraceFrames;
     uint32_t inlineAreaSize = 0;
     std::vector<StackCallSite> stackCallSites;

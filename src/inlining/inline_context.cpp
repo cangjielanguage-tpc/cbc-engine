@@ -39,8 +39,8 @@ std::optional<uint32_t> InlineContext::FindSourcePosition(
     return found != positions.end() && found->first == rtPos ? std::optional<uint32_t>(found->second) : std::nullopt;
 }
 
-std::vector<Image::ExceptionRegion> RelocateRegions(
-    std::vector<Image::ExceptionRegion> regions, const std::vector<RewrittenCodeEdit>& edits, uint32_t base
+std::vector<Interpretation::RtExceptionRegion> RelocateRegions(
+    std::vector<Interpretation::RtExceptionRegion> regions, const std::vector<RewrittenCodeEdit>& edits, uint32_t base
 )
 {
     for (auto& region : regions) {
