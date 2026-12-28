@@ -914,6 +914,11 @@ struct IsaParserImpl {
             case Cbc::RegGroup::Throw:     parser.Throw(reg); break;
             case Cbc::RegGroup::RetRef:    parser.RetRef(reg); break;
             case Cbc::RegGroup::NullCheck: parser.NullCheck(reg); break;
+            case Cbc::RegGroup::Alloca: {
+                auto [sizeReg, alignLog] = ByteReaderM(parser.reader).ReadU4().ReadU4().Get();
+                parser.Alloca(reg, sizeReg, alignLog);
+                break;
+            }
             default:                       {
                 FATAL("Should not reach here");
             }

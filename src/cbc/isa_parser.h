@@ -107,6 +107,7 @@ protected:
     virtual void RetRef(IReg src)                    = 0;
     virtual void DivCheck(IReg reg)                  = 0;
     virtual void NullCheck(IReg reg)                 = 0;
+    virtual void Alloca(IReg dst, IReg sizeReg, uint8_t alignLog) = 0;
     virtual void Catch(IReg reg)                     = 0;
     virtual void Throw(IReg reg)                     = 0;
 

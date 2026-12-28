@@ -5,6 +5,7 @@
 #include <utility>
 
 #include "cbc_engine.h"
+#include "runtimesupport/impl/rt_syms.h"
 #include "utils/logger.h"
 #include "utils/rt_logger.h"
 
@@ -53,6 +54,7 @@ CBC_EXPORT CbcStatus engine_preset_cjnative_builtins(CbcDlsym resolver)
 
     auto futureExecute      = find("_CNat6FutureIG_E7executeHv");
     auto threadHandleSetter = find("_CNat6Thread24setRuntimeCJThreadHandleHPu");
+    auto stackOverflowThrower = find("CJ_MCC_ThrowStackOverflowError");
 
     CbcFunction thrower{};
     auto status = engine_query_function(&thrower, "$P$cangjie.runtime.cbcengine.helper", "_CN32cangjie.runtime.cbcengine.helper22throwImplicitExceptionHl", true);
@@ -65,6 +67,7 @@ CBC_EXPORT CbcStatus engine_preset_cjnative_builtins(CbcDlsym resolver)
     builtins.implicitThrower.code           = thrower.code;
     builtins.futureExecute.code             = futureExecute;
     builtins.setRuntimeCJThreadHandle.code  = threadHandleSetter;
+    RTSupport::InstallStackOverflowThrower(stackOverflowThrower);
     return engine_lib_initialize_builtins(&builtins);
 }
 
@@ -98,6 +101,7 @@ CBC_EXPORT CbcStatus engine_preset_cbc_builtins(void)
         *query.slot = fn.code;
     }
 
+    RTSupport::InstallStackOverflowThrower(dlsym(RTLD_DEFAULT, "CJ_MCC_ThrowStackOverflowError"));
     return engine_lib_initialize_builtins(&builtins);
 }
 

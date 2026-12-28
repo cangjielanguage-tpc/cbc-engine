@@ -12,6 +12,7 @@ bool Initialize(DYN_CJNativeInterface* interf);
 /// Installs the staging symbols that are not yet a part of `DYN_CJNativeInterface`
 /// (see `engine_initialize_rt_staging` in cbc_engine.h).
 void InstallReadWeakRef(void* symbol);
+void InstallStackOverflowThrower(void* symbol);
 void InstallIsTupleTypeOf(void* symbol);
 
 /// Installs the std library builtins (see `CjBuiltins` in cbc_engine.h).

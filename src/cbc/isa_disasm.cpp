@@ -393,6 +393,11 @@ struct IsaDisasm : public IsaParser {
 
     void NullCheck(IReg reg) override { stream.PrintLn("nullcheck {}", reg); }
 
+    void Alloca(IReg dst, IReg sizeReg, uint8_t alignLog) override
+    {
+        stream.PrintLn("alloca {}, {}, {}", dst, sizeReg, alignLog);
+    }
+
     void Catch(IReg reg) override { stream.PrintLn("catch {}", reg); }
 
     void Throw(IReg reg) override { stream.PrintLn("throw {}", reg); }

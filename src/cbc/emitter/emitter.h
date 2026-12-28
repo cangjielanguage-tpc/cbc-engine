@@ -160,6 +160,7 @@ public:
 
     void DivCheck(IReg r);
     void NullCheck(IReg r);
+    void Alloca(IReg dst, IReg sizeReg, uint8_t alignLog);
     void ArrayIndexCheck(IReg length, IReg index);
 
     void InstanceOf(IReg dst, IReg obj, RTSupport::TypeInfo typeInfo);

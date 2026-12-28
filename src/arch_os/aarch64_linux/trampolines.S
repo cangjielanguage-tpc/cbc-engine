@@ -44,6 +44,7 @@
     #define engine_cjthread_specific_offset _engine_cjthread_specific_offset
     #define engine_throw_out_of_interpreter _engine_throw_out_of_interpreter
     #define engine_implicit_exception_thrower _engine_implicit_exception_thrower
+    #define engine_throw_stack_overflow_function _engine_throw_stack_overflow_function
     #define common_landing_pad _common_landing_pad
     #define engine_soe_landing_pad _engine_soe_landing_pad
     #define engine_stack_grow_stub _engine_stack_grow_stub
@@ -149,6 +150,7 @@ declare_hidden engine_future_execute_function
 declare_hidden engine_set_runtime_cjthread_handle_function
 declare_hidden engine_throw_out_of_interpreter
 declare_hidden engine_implicit_exception_thrower
+declare_hidden engine_throw_stack_overflow_function
 declare_hidden common_landing_pad
 declare_hidden engine_soe_landing_pad
 declare_hidden engine_stack_grow_stub
@@ -180,6 +182,8 @@ engine_tls_function:
 engine_throw_out_of_interpreter:
   .skip 8
 engine_implicit_exception_thrower:
+  .skip 8
+engine_throw_stack_overflow_function:
   .skip 8
 engine_newobject_function:
   .skip 8
@@ -527,6 +531,22 @@ FUNC_END engine_all_regs_c2i_call
 engine_c2i_call_pc_end:
   brk   #0
 
+// Load current frame's bytecode info pointer from the frame header.
+.macro LOAD_BYTECODE reg
+  ldr   \reg, [x29, #-FUH_SLOT_OFFSET]
+  ldr   \reg, [\reg, #FUNCTION_HANDLE_BYTECODE_OFFSET]
+.endm
+
+// Fixed bottom of the interpreted frame, derived from fp + frameSize, not sp:
+// alloca lowers sp below the fixed frame. Clobbers \tmp; \tmp32 is its 32-bit
+// alias (32-bit load zero-extends frameSize without reading staticFrameSize).
+.macro FRAME_BOT dst, tmp, tmp32
+  LOAD_BYTECODE \tmp
+  ldr   \tmp32, [\tmp, #EXEC_BYTECODE_INFO_FRAME_SIZE_OFFSET]
+  sub   \dst, x29, #LOCAL_SLOTS_OFFSET
+  sub   \dst, \dst, \tmp
+.endm
+
 .balign 16
 // expects: (ECTYPE_REG: ectype, TLS_REG: th, x0: fuh)
 // preserved: TLS_REG, ECTYPE_REG, x29
@@ -643,7 +663,7 @@ CFI_LABEL .Lrestart_interpretation
   sub   x1, x29, #LOCAL_SLOTS_OFFSET
   mov   x2, TLS_REG
   sub   x3, x29, #READER_SLOT_OFFSET
-  mov   x4, sp
+  FRAME_BOT x4, x5, w5 // fixed frame base, unaffected by alloca
 
   bl    engine_interpretation_loop
 
@@ -707,7 +727,7 @@ CFI_LABEL engine_after_stack_grow
 // TLS_REG can be changed after context-switch
 CFI_LABEL .Lthunk_op_I2ICall
   // stack parameters are starting right at the top of the interpreted frame
-  mov   x1, sp
+  FRAME_BOT x1, x9, w9 // callee stack parameters live at caller frame base
   str   x1, [ECTYPE_REG, #TAIL_REG_OFFS]
 
   bl    perform_2i_call
@@ -749,7 +769,7 @@ CFI_LABEL .Lengine_i2n_call
   lsr   x2, x0, #I2N_STACK_ARGS_SIZE_SHIFT  // stack arguments count
   ubfx  x3, x0, #0, #I2N_VEC_COUNT_SHIFT    // target C function
   mov   x0, ECTYPE_REG                      // ectype
-  mov   x1, sp                              // stack arguments pointer
+  FRAME_BOT x1, x9, w9                      // stack arguments pointer
   adr   x4, engine_c_abi_adapter
   mov   x5, TLS_REG
 
@@ -907,7 +927,7 @@ CFI_LABEL .Lspawn_future_success
   // x0: this (Thread object already returned by engine_spawn_future in x0).
   // x1: handle (CJThreadHandle already returned by engine_spawn_future in x1).
   // x2: outerTI (unused by this method, so pass null).
-  mov   x8, sp
+  FRAME_BOT x8, x9, w9 // sret storage lives in fixed caller frame
   mov   x2, xzr
   adrp  x9, Page(engine_set_runtime_cjthread_handle_function)
   ldr   x9, [x9, PageOff(engine_set_runtime_cjthread_handle_function)]
@@ -928,6 +948,40 @@ CFI_LABEL .Lengine_throw_implicit_exception
   blr   x9
   brk   #0 // should not return, as exception is thrown inside call
 
+// expects: (ECTYPE_REG: ectype, TLS_REG: th, x0: dst | sizeReg << 4 | alignLog << 8)
+// preserved: ECTYPE_REG, x29
+CFI_LABEL .Lthunk_op_Alloca
+  ubfx  x9, x0, #8, #4                  // alignLog
+  and   x10, x0, #0xf                   // dst
+  ubfx  x11, x0, #4, #4                 // sizeReg
+  ldr   x12, [ECTYPE_REG, x11, lsl #3]  // size
+
+  mov   x13, #4                         // min alignment 16 = 1 << 4
+  cmp   x9, x13
+  csel  x13, x9, x13, hi                // alignLog is 4 bits: no shift overflow
+  mov   x14, #-1
+  lsl   x14, x14, x13                   // mask = -(1 << alignLog)
+
+  mov   x15, sp
+  subs  x15, x15, x12
+  b.lo  .Lalloca_fail                   // size > sp (wraparound)
+  and   x15, x15, x14                   // newRsp = align_down(sp - size)
+  ldr   x13, [TLS_REG, #TLS_STACK_BORDER_OFFSET]
+  add   x13, x13, #ADDITIONAL_STACK_SPACE // stack limit
+  cmp   x15, x13
+  b.ls  .Lalloca_fail                   // newRsp <= limit (also catches sp <= limit)
+
+  mov   sp, x15
+  str   x15, [ECTYPE_REG, x10, lsl #3]
+  b     .Lrestart_interpretation
+
+.Lalloca_fail:
+  adrp  x9, Page(engine_throw_stack_overflow_function)
+  ldr   x9, [x9, PageOff(engine_throw_stack_overflow_function)]
+  mov   w0, #0x20                       // same size hint as stack grow stub
+  blr   x9
+  brk   #0
+
 CFI_LABEL .Lthunk_op_None
 CFI_LABEL .Lend_interpretation
 #ifndef NDEBUG
@@ -936,12 +990,8 @@ CFI_LABEL .Lend_interpretation
   bl    engine_log_int_end
 #endif
 
-  ldr   x9, [x29, #-FUH_SLOT_OFFSET] // load Function Handle
-  ldr   x9, [x9, #FUNCTION_HANDLE_BYTECODE_OFFSET]
-
-  ldr   w1, [x9, #EXEC_BYTECODE_INFO_FRAME_SIZE_OFFSET]
-  mov   x2, sp
-  add   x1, x1, x2 // add frame size to locate saved registers
+  LOAD_BYTECODE x9
+  sub   x1, x29, #LOCAL_SLOTS_OFFSET // start of saved registers area
 
   POP_REGS x8, x1, x9, x2, x3, x4
 
@@ -973,6 +1023,7 @@ engine_interpreted_end:
   THUNK_OP_ENTRY(HandleException)
   THUNK_OP_ENTRY(ThrowImplicit)
   THUNK_OP_ENTRY(I2NCall)
+  THUNK_OP_ENTRY(Alloca)
 #undef THUNK_OP_ENTRY
 .Lthunk_ops_table_end:
 .if ((.Lthunk_ops_table_end - .Lthunk_ops_table) / 4) != THUNK_OP_COUNT
@@ -1033,11 +1084,8 @@ engine_soe_landing_pad:
 
 .Lunwind_top_frame:
   // Restore spilled non-volatile regs before clearing the frame
-  ldr   x9, [x29, #-FUH_SLOT_OFFSET]
-  ldr   x9, [x9, #FUNCTION_HANDLE_BYTECODE_OFFSET]
-  ldr   w1, [x9, #EXEC_BYTECODE_INFO_FRAME_SIZE_OFFSET]
-  mov   x2, sp
-  add   x1, x1, x2            // start of saved regs area
+  LOAD_BYTECODE x9
+  sub   x1, x29, #LOCAL_SLOTS_OFFSET // start of saved regs area
 
   POP_REGS x8, x1, x9, x2, x3, x4
 

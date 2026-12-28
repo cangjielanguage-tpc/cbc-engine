@@ -1747,6 +1747,8 @@ public:
         BindStatePoint();
     }
 
+    void Alloca(IReg dst, IReg sizeReg, uint8_t alignLog) override { emit.Alloca(dst, sizeReg, alignLog); }
+
     void Catch(IReg reg) override { emit.Catch(reg); }
 
     void Throw(IReg reg) override { emit.Throw(reg); }

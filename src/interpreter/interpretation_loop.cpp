@@ -259,6 +259,15 @@ LABEL(LEA_STACK_PARAM) {
     interpreter.MovI(args.dst, frameBot + args.offset);
     NEXT;
 }
+LABEL(ALLOCA) {
+    auto args = RT::B3xrrr::Decode(reader);
+    // Pack dst | sizeReg << 4 | alignLog << 8 for .Lthunk_op_Alloca.
+    uintptr_t arg = args.xr.r.IR().Raw()
+                  | (static_cast<uintptr_t>(args.rr.x.IR().Raw()) << 4)
+                  | (static_cast<uintptr_t>(static_cast<uint8_t>(args.xr.imm)) << 8);
+    reader0 = reader;
+    return { ThunkOp::Alloca, reinterpret_cast<void*>(arg) };
+}
 LABEL(MOV) {
     auto args = B2rr::Decode(reader);
     interpreter.Mov(args.rr.x.IR(), args.rr.y.IR());

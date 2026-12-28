@@ -46,6 +46,7 @@
     #define engine_cjthread_specific_offset _engine_cjthread_specific_offset
     #define engine_throw_out_of_interpreter _engine_throw_out_of_interpreter
     #define engine_implicit_exception_thrower _engine_implicit_exception_thrower
+    #define engine_throw_stack_overflow_function _engine_throw_stack_overflow_function
     #define common_landing_pad _common_landing_pad
     #define engine_soe_landing_pad _engine_soe_landing_pad
     #define engine_stack_grow_stub _engine_stack_grow_stub
@@ -108,6 +109,7 @@ declare_hidden engine_tls_function
 declare_hidden engine_read_generic
 declare_hidden engine_throw_out_of_interpreter
 declare_hidden engine_implicit_exception_thrower
+declare_hidden engine_throw_stack_overflow_function
 declare_hidden engine_newobject_function
 declare_hidden engine_newobject_pinned_function
 declare_hidden engine_newarray_function
@@ -147,6 +149,8 @@ engine_tls_function:
 engine_throw_out_of_interpreter:
   .skip 8
 engine_implicit_exception_thrower:
+  .skip 8
+engine_throw_stack_overflow_function:
   .skip 8
 engine_newobject_function:
   .skip 8
@@ -537,6 +541,22 @@ FUNC_END engine_iregs_only_c2i_call
 engine_c2i_call_pc_end:
   ud2
 
+// Load current frame's bytecode info pointer from the frame header.
+.macro LOAD_BYTECODE reg
+  mov   \reg, QWORD PTR [rbp - FUH_SLOT_OFFSET]
+  mov   \reg, [\reg + FUNCTION_HANDLE_BYTECODE_OFFSET]
+.endm
+
+// Fixed bottom of the interpreted frame, derived from fp + frameSize, not rsp:
+// alloca lowers rsp below the fixed frame. Clobbers \tmp; \tmp32 is its 32-bit
+// alias (32-bit load zero-extends frameSize without reading staticFrameSize).
+.macro FRAME_BOT dst, tmp, tmp32
+  LOAD_BYTECODE \tmp
+  mov   \tmp32, [\tmp + EXEC_BYTECODE_INFO_FRAME_SIZE_OFFSET]
+  lea   \dst, [rbp - LOCAL_SLOTS_OFFSET]
+  sub   \dst, \tmp
+.endm
+
 .balign 16
 // expects: (ECTYPE_REG: ectype, TLS_REG: th, rdi: fuh)
 // preserved: TLS_REG, ECTYPE_REG, rbp
@@ -652,7 +672,7 @@ FUNC_START perform_2i_call
   lea   rsi, [rbp - LOCAL_SLOTS_OFFSET]
   mov   rdx, TLS_REG
   lea   rcx, [rbp - READER_SLOT_OFFSET]
-  mov   r8, rsp
+  FRAME_BOT r8, rax, eax // fixed frame base, unaffected by alloca
 
   call  engine_interpretation_loop
 
@@ -675,16 +695,8 @@ FUNC_START perform_2i_call
   call  engine_log_int_end
 #endif
 
-  mov   rax, [rbp - FUH_SLOT_OFFSET]
-  mov   rax, [rax + FUNCTION_HANDLE_BYTECODE_OFFSET]
-
-  mov   edx, [rax + EXEC_BYTECODE_INFO_FRAME_SIZE_OFFSET]
-  mov   r8d, edx
-  add   rdx, rsp // add frame size to locate saved registers
-
-  mov   rsi, QWORD PTR [rax + EXEC_BYTECODE_INFO_SAVED_IREGS_OFFSET]
-  xor   rsi, rdx
-  xor   rsi, r8
+  LOAD_BYTECODE rax
+  lea   rdx, [rbp - LOCAL_SLOTS_OFFSET] // start of saved registers area
 
   POP_REGS rcx, rdx, rax, rsi, rdi
 
@@ -774,7 +786,7 @@ engine_after_stack_grow:
   shl   rcx, 64 - I2N_VEC_COUNT_SHIFT
   shr   rcx, 64 - I2N_VEC_COUNT_SHIFT  // target C function
   mov   rdi, ECTYPE_REG                // ectype
-  mov   rsi, rsp                       // stack arguments pointer
+  FRAME_BOT rsi, r10, r10d // stack arguments pointer
   lea   r8, [rip + engine_c_abi_adapter]
   mov   r9, TLS_REG
   call  [rip + engine_i2n_stub] // the I2N stub calls engine_c_abi_adapter
@@ -786,7 +798,8 @@ engine_after_stack_grow:
 // TLS_REG can be changed after context-switch
 .Lthunk_op_I2ICall:
   // stack parameters are starting right at the top of the interpreted frame
-  mov   [ECTYPE_REG + TAIL_REG_OFFS], rsp
+  FRAME_BOT r10, rax, eax // callee stack parameters live at caller frame base
+  mov   [ECTYPE_REG + TAIL_REG_OFFS], r10
 
   call  perform_2i_call
   jmp   .Lrestart_interpretation
@@ -916,7 +929,7 @@ engine_after_stack_grow:
   // rdx: handle (CJThreadHandle already returned by engine_spawn_future in rdx).
   // rcx: outerTI (unused by this method, so pass null).
   mov   rsi, rax
-  mov   rdi, rsp
+  FRAME_BOT rdi, r10, r10d // sret storage lives in fixed caller frame
   xor   ecx, ecx
   call  [rip + engine_set_runtime_cjthread_handle_function]
   jmp  .Lrestart_interpretation
@@ -933,6 +946,42 @@ engine_after_stack_grow:
   // jumped from .Linterpreter_call without return address to return
   call  [rip + engine_implicit_exception_thrower]
   ud2 // should not return, as exception is thrown inside call
+
+.balign 16
+// expects: (ECTYPE_REG: ectype, TLS_REG: th, rdi: dst | sizeReg << 4 | alignLog << 8)
+// preserved: ECTYPE_REG, rbp
+.Lthunk_op_Alloca:
+  mov   r10d, edi
+  shr   r10d, 8                         // alignLog (arg < 0x1000)
+  mov   r11d, edi
+  and   r11d, 0xf                       // dst
+  shr   edi, 4
+  and   edi, 0xf                        // sizeReg
+  mov   rax, [ECTYPE_REG + ECTYPE_IREGS_OFFSET + ECTYPE_REG_SIZE * rdi] // size
+
+  mov   ecx, 4                          // min alignment 16 = 1 << 4
+  cmp   r10d, ecx
+  cmova ecx, r10d                       // alignLog is 4 bits: no shift overflow
+  mov   r9, -1
+  shl   r9, cl                          // mask = -(1 << alignLog)
+
+  mov   rcx, [TLS_REG + TLS_STACK_BORDER_OFFSET]
+  add   rcx, ADDITIONAL_STACK_SPACE     // stack limit
+  mov   rdx, rsp
+  sub   rdx, rax
+  jc    .Lalloca_fail                   // size > rsp (wraparound)
+  and   rdx, r9                         // newRsp = align_down(rsp - size)
+  cmp   rdx, rcx
+  jbe   .Lalloca_fail                   // newRsp <= limit (also catches rsp <= limit)
+
+  mov   rsp, rdx
+  mov   [ECTYPE_REG + ECTYPE_IREGS_OFFSET + ECTYPE_REG_SIZE * r11], rdx
+  jmp   .Lrestart_interpretation
+
+.Lalloca_fail:
+  mov   edi, 0x20                       // same size hint as stack grow stub
+  call  [rip + engine_throw_stack_overflow_function]
+  ud2
 
 // TREAT SYMBOLS ABOVE AS PART OF perform_2i_call
 FUNC_END perform_2i_call
@@ -955,6 +1004,7 @@ engine_interpreted_end:
   THUNK_OP_ENTRY(HandleException)
   THUNK_OP_ENTRY(ThrowImplicit)
   THUNK_OP_ENTRY(I2NCall)
+  THUNK_OP_ENTRY(Alloca)
 #undef THUNK_OP_ENTRY
 .Lthunk_ops_table_end:
 .if ((.Lthunk_ops_table_end - .Lthunk_ops_table) / 4) != THUNK_OP_COUNT
@@ -1017,10 +1067,8 @@ engine_soe_landing_pad:
 
 .Lunwind_top_frame:
   // Restore spilled non-volatile regs before clearing the frame
-  mov   rax, QWORD PTR [rbp - FUH_SLOT_OFFSET]
-  mov   rax, [rax + FUNCTION_HANDLE_BYTECODE_OFFSET]
-  mov   edx, [rax + EXEC_BYTECODE_INFO_FRAME_SIZE_OFFSET]
-  add   rdx, rsp // start of saved regs area
+  LOAD_BYTECODE rax
+  lea   rdx, [rbp - LOCAL_SLOTS_OFFSET] // start of saved regs area
 
   POP_REGS rcx, rdx, rax, rsi, rdi
 

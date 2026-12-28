@@ -210,4 +210,5 @@
     X(RetRef)                                                                                                          \
     X(NullCheck)                                                                                                       \
     X(FRet16)                                                                                                          \
+    X(Alloca)                                                                                                          \
     X(_END)

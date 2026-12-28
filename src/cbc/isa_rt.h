@@ -457,7 +457,8 @@ using CheckedCastOp = CastCode<CheckedCasts>;
     X(STORE_FRAME_IMM_4, StoreFrameImm, "st.frame.imm.4 $0stk $1U32 $2U32")                                            \
     X(STORE_FRAME_IMM_8, StoreFrameImm, "st.frame.imm.8 $0stk $1U64 $2U32")                                            \
     X(TYPESIZE, B2rr, "size.g $0ir $1ir")                                                                              \
-    X(TYPEALIGN, B2rr, "align.g $0ir $1ir")
+    X(TYPEALIGN, B2rr, "align.g $0ir $1ir")                                                                            \
+    X(ALLOCA, B3xrrr, "alloca $1ir $2ir $0U8")
 
 namespace Cbc {
 namespace RT {

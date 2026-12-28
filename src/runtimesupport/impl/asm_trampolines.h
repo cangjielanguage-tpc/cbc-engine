@@ -43,6 +43,7 @@ extern void (*engine_get_published_unwind_context)(DYN_UnwindContext* context);
 extern void (*engine_set_published_unwind_context)(void* fa, void* pc, DYN_UnwindState state);
 extern void (*engine_set_stack_grow)(bool enable);
 extern void (*engine_implicit_exception_thrower)(int kind);
+extern void (*engine_throw_stack_overflow_function)(uint32_t size);
 extern void* engine_future_execute_function;
 extern void* engine_set_runtime_cjthread_handle_function;
 extern void (*engine_throw_out_of_interpreter)(DYN_ObjRef exception);

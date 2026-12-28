@@ -20,8 +20,9 @@ enum class ThunkOp : uint8_t {
     HandleException,
     ThrowImplicit,
     I2NCall,
+    Alloca,
 };
-static_assert((uint8_t) ThunkOp::I2NCall + 1 == THUNK_OP_COUNT);
+static_assert((uint8_t) ThunkOp::Alloca + 1 == THUNK_OP_COUNT);
 static_assert(sizeof(ThunkOp) == 1, "ThunkOp must fit in a single byte");
 
 /// Some operations could not be called from c++ directly, because of it the interpretation loop is divided by:

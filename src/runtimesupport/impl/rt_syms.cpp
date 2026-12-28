@@ -27,6 +27,11 @@ void InstallReadWeakRef(void* symbol)
     ReadWeakRef = reinterpret_cast<DYN_ReadWeakRefFn>(symbol);
 }
 
+void InstallStackOverflowThrower(void* symbol)
+{
+    Asm::engine_throw_stack_overflow_function = reinterpret_cast<void (*)(uint32_t)>(symbol);
+}
+
 void InstallIsTupleTypeOf(void* symbol)
 {
     IsTupleTypeOf = reinterpret_cast<DYN_IsTupleTypeOfFn>(symbol);

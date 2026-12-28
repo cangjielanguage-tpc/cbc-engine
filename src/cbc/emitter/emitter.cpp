@@ -1245,6 +1245,15 @@ void Emitter::NullCheck(IReg r)
     Encode(segment, RT::B2xr { .opc = RT::Opcode::NULLCHECK, .xr = { .imm = 0, .r = r } });
 }
 
+void Emitter::Alloca(IReg dst, IReg sizeReg, uint8_t alignLog)
+{
+    Encode(segment, RT::B3xrrr {
+        .opc = RT::Opcode::ALLOCA,
+        .xr  = { .imm = alignLog, .r = dst },
+        .rr  = { .x = sizeReg, .y = 0 },
+    });
+}
+
 void Emitter::ArrayIndexCheck(IReg length, IReg index)
 {
     Encode(segment, RT::B2rr { .opc = RT::Opcode::ARRAY_INDEX_CHECK, .rr = { .x = length, .y = index } });
