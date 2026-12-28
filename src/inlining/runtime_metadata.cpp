@@ -259,39 +259,35 @@ std::optional<InlineContext> BuildInlineContext(
     return context;
 }
 
-Interpretation::InlineInfo BuildInlineInfo(const RelocatedMetadata& metadata)
+void PopulateInlineRegisterSaves(RelocatedMetadata& metadata)
 {
-    Interpretation::InlineInfo inlineInfo;
-    inlineInfo.positionalInfo.reserve(metadata.gcInfo.positionalInfo.Size());
-    for (const auto& map : metadata.gcInfo.positionalInfo) {
-        Interpretation::InlinePositionalInfo point { .rewrittenPos = map.rewrittenPos };
+    for (auto& map : metadata.gcInfo.positionalInfo) {
+        map.inlineIRegSaveOffsets.clear();
         auto owner = map.rewrittenPos == 0 ? std::nullopt : metadata.inlineContext.FindOwner(map.rewrittenPos - 1);
         while (owner) {
             const auto& frame = metadata.inlineContext.Get(*owner);
-            point.saves.push_back(frame.saves);
+            map.inlineIRegSaveOffsets.push_back(frame.saves.iRegSaveOffsets);
             owner = frame.parent;
         }
-        inlineInfo.positionalInfo.push_back(std::move(point));
     }
-    return inlineInfo;
 }
 
 // Deduplicate by physical location, following the same save chain as stack expansion.
 void DeduplicateStackPointerMaps(
-    Interpretation::StackPtrsInfo& stackPtrsInfo, const Interpretation::InlineInfo& inlineInfo, uint32_t staticFrameSize
+    Interpretation::StackPtrsInfo& stackPtrsInfo, const Interpretation::GcInfo& gcInfo, uint32_t staticFrameSize
 )
 {
-    auto point = inlineInfo.positionalInfo.begin();
+    auto point = gcInfo.positionalInfo.begin();
     for (auto& map : stackPtrsInfo.positionalInfo) {
-        while (point != inlineInfo.positionalInfo.end() && point->rewrittenPos < map.rewrittenPos) {
+        while (point != gcInfo.positionalInfo.end() && point->rewrittenPos < map.rewrittenPos) {
             ++point;
         }
         const auto levelCount = map.resourcesByLevel.Size();
         if (levelCount <= 1) {
             continue;
         }
-        ASSERT(point != inlineInfo.positionalInfo.end() && point->rewrittenPos == map.rewrittenPos &&
-               point->saves.size() == levelCount - 1);
+        ASSERT(point != gcInfo.positionalInfo.end() && point->rewrittenPos == map.rewrittenPos &&
+               point->inlineIRegSaveOffsets.size() == levelCount - 1);
         uint32_t registerLocations[IReg::COUNT_ISA_ONLY];
         for (uint32_t reg = 0; reg < IReg::COUNT_ISA_ONLY; ++reg) {
             registerLocations[reg] = reg;
@@ -307,7 +303,7 @@ void DeduplicateStackPointerMaps(
                 resources.Resize(end - resources.begin());
             }
             if (depth + 1 < levelCount) {
-                const auto& offsets = point->saves[depth].iRegSaveOffsets;
+                const auto& offsets = point->inlineIRegSaveOffsets[depth];
                 for (size_t reg = 0; reg < offsets.size(); ++reg) {
                     if (offsets[reg] != 0) {
                         const auto offset = static_cast<int64_t>(staticFrameSize) + offsets[reg];
@@ -453,8 +449,8 @@ std::optional<RelocatedMetadata> RelocateMetadata(
     }
 
     metadata.traceFrames = std::move(traceFrames);
-    metadata.inlineInfo = BuildInlineInfo(metadata);
-    DeduplicateStackPointerMaps(metadata.stackPtrsInfo, metadata.inlineInfo, layout.staticFrameSize);
+    PopulateInlineRegisterSaves(metadata);
+    DeduplicateStackPointerMaps(metadata.stackPtrsInfo, metadata.gcInfo, layout.staticFrameSize);
     return metadata;
 }
 

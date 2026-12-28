@@ -9,9 +9,6 @@
 
 #include <bitset>
 #include <cstdint>
-#ifdef CBC_ENGINE_ENABLE_INLINER
-#include <algorithm>
-#endif
 
 namespace GCSupport {
 
@@ -42,21 +39,17 @@ Placeholder GetResourceLocation(Interpretation::Resource resource, uint8_t* slot
 // The result describes register locations at the outermost logical level.
 template <typename Visitor>
 RegistersTable VisitLogicalRegisterLevels(
-    const Interpretation::InlineInfo& info, uint32_t position, size_t levelCount,
-    uint8_t* frameTop, RegistersTable table, Visitor visit
+    const Interpretation::GCPositionalInfo& point, uint8_t* frameTop, RegistersTable table, Visitor visit
 )
 {
-    const auto point = std::lower_bound(info.positionalInfo.begin(), info.positionalInfo.end(), position,
-        [](const auto& entry, uint32_t pos) { return entry.rewrittenPos < pos; });
-    ASSERTION(levelCount != 0 &&
-              (levelCount == 1 || (point != info.positionalInfo.end() && point->rewrittenPos == position &&
-                                  point->saves.size() == levelCount - 1)),
+    const auto levelCount = point.levels.Size();
+    ASSERTION(levelCount != 0 && point.inlineIRegSaveOffsets.size() == levelCount - 1,
               "Missing inline register saves for GC levels");
     for (size_t depth = 0; depth < levelCount; ++depth) {
         const auto level = levelCount - 1 - depth;
         visit(level, &table);
         if (level != 0) {
-            const auto& offsets = point->saves[depth].iRegSaveOffsets;
+            const auto& offsets = point.inlineIRegSaveOffsets[depth];
             for (size_t reg = 0; reg < offsets.size(); ++reg) {
                 if (offsets[reg] != 0) {
                     table.UpdateRegLocation(Cbc::IReg::From(reg), reinterpret_cast<Placeholder>(frameTop + offsets[reg]));

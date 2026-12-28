@@ -147,7 +147,7 @@ void VisitGCFrameRoots(
                 }
             }
         };
-        VisitLogicalRegisterLevels(bc->inlineInfo, curPos, positionalInfo->levels.Size(), slotsStartAddr,
+        VisitLogicalRegisterLevels(*positionalInfo, slotsStartAddr,
                                    *regsLocationTable, visitPairs);
 #else
         for (auto& pair : positionalInfo->mutPairs) {
@@ -193,7 +193,7 @@ void VisitGCFrameRoots(
     {
         auto visitReg = [&](Placeholder ph) { VisitRoot(rootVisitor, ph); };
         *regsLocationTable = VisitLogicalRegisterLevels(
-            bc->inlineInfo, curPos, positionalInfo->levels.Size(), slotsStartAddr, *regsLocationTable,
+            *positionalInfo, slotsStartAddr, *regsLocationTable,
             [&](size_t level, RegistersTable* regTable) {
                 const auto aliveRegs = std::bitset<ECTYPE_IREGS_COUNT>(positionalInfo->levels[level].regMask);
                 LOG_TRACE(

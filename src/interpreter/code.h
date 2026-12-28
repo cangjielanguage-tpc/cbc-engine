@@ -61,6 +61,9 @@ struct GCLevelInfo {
 struct GCPositionalInfo {
     uint32_t rewrittenPos;
     Utils::Vector<GCLevelInfo> levels { GCLevelInfo {} };
+    // One I-register offset table per inline boundary, innermost first.
+    // Offsets are relative to frame.start; zero means no save.
+    std::vector<std::vector<int32_t>> inlineIRegSaveOffsets;
 
     // Registers still live in the physical register table, across all levels.
     uint16_t LiveRegisterMask() const
@@ -225,16 +228,6 @@ struct InlineRegisterSaves {
     std::vector<int32_t> fRegSaveOffsets;
 };
 
-struct InlinePositionalInfo {
-    uint32_t rewrittenPos;
-    // Innermost inline entry first; physical-frame saves are separate.
-    std::vector<InlineRegisterSaves> saves;
-};
-
-struct InlineInfo {
-    std::vector<InlinePositionalInfo> positionalInfo;
-};
-
 struct StackCallSite {
     uint32_t setupBegin;
     uint32_t callPos;
@@ -257,7 +250,6 @@ struct ExecBytecodeInfo {
 #ifdef CBC_ENGINE_ENABLE_INLINER
     std::vector<Image::ExceptionRegion> exceptionRegions;
     std::vector<InlineTraceFrame> inlineTraceFrames;
-    InlineInfo inlineInfo;
     uint32_t inlineAreaSize = 0;
     std::vector<StackCallSite> stackCallSites;
 
