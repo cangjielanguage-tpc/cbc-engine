@@ -306,7 +306,7 @@ struct MethodTableBuilder {
         return left.method == right.method && left.genericContext == right.genericContext;
     }
 
-    enum class ProviderPriority { INTERFACE_DEFAULT, AOT_IMPORT, IMPLEMENTATION };
+    enum class ProviderPriority { INTERFACE_DEFAULT, IMPORT, IMPLEMENTATION };
 
     ProviderPriority ImplementationPriority(Entry const& entry)
     {
@@ -314,10 +314,10 @@ struct MethodTableBuilder {
             Decode::Read(session, ExtractTypeDefIdentifier(entry.genericContext)).GetFlags().Is(TypeKind::INTERFACE)) {
             return ProviderPriority::INTERFACE_DEFAULT;
         }
-        // In CBC-only mode the same slot can have both an AOT import and a
-        // CBC implementation. Only the latter supplies the executable body.
+        // In CBC-only mode, prefer a method definition over an import for the same slot.
+        // In CBC+AOT mode, imported native method can itself be the implementation.
         if (useCbcOnlyTypeInfo && Decode::Read(session, entry.method).GetFlags().Is(MethodFlag::CJN_AOT)) {
-            return ProviderPriority::AOT_IMPORT;
+            return ProviderPriority::IMPORT;
         }
         return ProviderPriority::IMPLEMENTATION;
     }
