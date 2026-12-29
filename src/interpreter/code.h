@@ -135,11 +135,6 @@ struct RtExceptionRegion {
     uint32_t target;
 };
 
-struct RtSourceLine {
-    uint32_t cursorOffset;
-    uint32_t lineNumber;
-};
-
 struct ExecBytecodeInfo {
     Code code;
     NonVolatileRegs savedIRegs;
@@ -151,7 +146,7 @@ struct ExecBytecodeInfo {
     GcInfo gcInfo;
     StackPtrsInfo stackPtrsInfo;
     std::vector<RtExceptionRegion> exceptionRegions;
-    std::vector<RtSourceLine> sourceLines;
+    std::vector<std::pair<uint32_t, uint32_t>> bcPositionsForExceptions;
 
     friend Stream::Output& operator<<(Stream::Output& out, const ExecBytecodeInfo& bc);
 };
