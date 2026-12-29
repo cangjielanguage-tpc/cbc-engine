@@ -32,8 +32,6 @@
 ///     // or fill `CjBuiltins` manually (e.g. from CBC queries) and call
 ///     // engine_lib_initialize_builtins(&builtins).
 ///     // This stage is mandatory and must complete before any CBC code runs.
-///     // In CBC-only mode it also finalizes the builtin type infos created as
-///     // placeholders by `engine_load`.
 ///
 ///     // Obtain the entrypoint and run it through the runtime task API.
 ///     CbcFunction main;
