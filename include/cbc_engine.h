@@ -71,16 +71,16 @@ typedef enum CbcStatus {
 
 /// Keys for build-specific constants. Don`t renumber or reuse a key.
 enum {
-    EXPORT_END = 0,
-    EXPORT_FUH_BC_OFFSET = 1,
-    EXPORT_FUH_METHOD_DEF_OFFSET = 2,
-    EXPORT_FUH_DEBUG_NAME_OFFSET = 3,
-    EXPORT_EXEC_BC_SIZE_OFFSET = 4,
-    EXPORT_EXEC_BC_START_OFFSET = 5,
-    EXPORT_EXEC_BC_FRAME_SIZE_OFFSET = 6,
-    EXPORT_EXEC_BC_STATIC_FRAME_SIZE_OFFSET = 7,
-    EXPORT_FRAME_FUH_SLOT_OFFSET = 8,
-    EXPORT_FRAME_CURSOR_SLOT_OFFSET = 9,
+    CBC_EXPORT_END = 0,
+    CBC_EXPORT_FUH_BC_OFFSET = 1,
+    CBC_EXPORT_FUH_METHOD_DEF_OFFSET = 2,
+    CBC_EXPORT_FUH_DEBUG_NAME_OFFSET = 3,
+    CBC_EXPORT_EXEC_BC_SIZE_OFFSET = 4,
+    CBC_EXPORT_EXEC_BC_START_OFFSET = 5,
+    CBC_EXPORT_EXEC_BC_FRAME_SIZE_OFFSET = 6,
+    CBC_EXPORT_EXEC_BC_STATIC_FRAME_SIZE_OFFSET = 7,
+    CBC_EXPORT_FRAME_FUH_SLOT_OFFSET = 8,
+    CBC_EXPORT_FRAME_CURSOR_SLOT_OFFSET = 9,
 };
 
 typedef struct Export {
@@ -88,12 +88,10 @@ typedef struct Export {
     uint64_t value;
 } Export;
 
-#ifdef __cplusplus
 /// Highest tag ever assigned; do not decrease it when removing a tag.
-static constexpr uint64_t EXPORT_LAST_USED_TAG = 9;
-#endif
+#define CBC_EXPORT_LAST_USED_TAG 9
 
-/// Read-only table, available without engine initialization. Scan until EXPORT_END,
+/// Read-only table, available without engine initialization. Scan until CBC_EXPORT_END,
 /// skipping unknown keys. A missing key is distinct from a present key with value zero.
 extern __attribute__((visibility("default"))) const Export engine_exported_constants[];
 
