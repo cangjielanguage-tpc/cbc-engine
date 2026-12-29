@@ -541,7 +541,6 @@ MethodTable const* TypeEnvironment::Build(Node* node)
     }
     node->buildState = BuildState::BUILDING;
     MethodTableBuilder builder { *this, session, {}, session.Allocator() };
-    bool primitive = static_cast<uint16_t>(node->type.GetKind()) < FIRST_NON_PRIMITIVE;
 
     for (auto kind : { EdgeKind::SUPERCLASS, EdgeKind::SUPERINTERFACE, EdgeKind::EXTEND_INTERFACE }) {
         for (auto* edge = node->edges; edge; edge = edge->next) {
@@ -558,7 +557,7 @@ MethodTable const* TypeEnvironment::Build(Node* node)
     }
     if (node->type.GetKind() == TermKind::NIL) {
         node->table = arena.New<MethodTable>();
-    } else if (HasTypeDefinition(node->type) || primitive) {
+    } else {
         node->table = builder.Finish(node->type);
     }
     node->buildState = BuildState::FINISHED;
