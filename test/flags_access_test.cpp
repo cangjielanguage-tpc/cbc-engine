@@ -38,4 +38,12 @@ TEST(FlagsAccess, MethodAndTypeFlagsWithSetAccessKind)
     ASSERT_TRUE(TypeFlags {}.With(AccessKind::PROTECTED).Is(AccessKind::PROTECTED));
 }
 
+TEST(FlagsAccess, FieldFlagsPrintOnlySetBits)
+{
+    auto flags = FieldFlags {}.Or(Image::FieldFlag::FINAL);
+    EXPECT_NE(flags.ToString().find("FINAL"), std::string::npos);
+    EXPECT_EQ(flags.ToString().find("CJN_AOT"), std::string::npos);
+    EXPECT_EQ(flags.ToString().find("STATIC"), std::string::npos);
+}
+
 } // namespace

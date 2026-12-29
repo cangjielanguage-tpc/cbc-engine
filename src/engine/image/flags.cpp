@@ -39,7 +39,9 @@ Stream::Output& operator<<(Stream::Output& stream, FieldFlags flags)
 {
     stream << flags.GetAccessKind();
     for (FieldFlag flag : FieldFlag::values) {
-        stream << " " << flag;
+        if (flags.Is(flag)) {
+            stream << " " << flag;
+        }
     }
     return stream;
 }
