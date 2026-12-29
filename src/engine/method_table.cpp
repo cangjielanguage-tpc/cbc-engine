@@ -2,7 +2,6 @@
 #include "engine/decode/reader.h"
 #include "engine/image/cbc_file.h"
 #include "engine/image/flags.h"
-#include "engine/options.h"
 #include "engine/resolving_output.h"
 #include "engine/terms.h"
 #include "utils/assertion.h"
@@ -306,20 +305,10 @@ struct MethodTableBuilder {
         return left.method == right.method && left.genericContext == right.genericContext;
     }
 
-    enum class ProviderPriority { INTERFACE_DEFAULT, IMPORT, IMPLEMENTATION };
-
-    ProviderPriority ImplementationPriority(Entry const& entry)
+    bool IsInterfaceDefault(Entry const& entry)
     {
-        if (HasTypeDefinition(entry.genericContext) &&
-            Decode::Read(session, ExtractTypeDefIdentifier(entry.genericContext)).GetFlags().Is(TypeKind::INTERFACE)) {
-            return ProviderPriority::INTERFACE_DEFAULT;
-        }
-        // In CBC-only mode, prefer a method definition over an import for the same slot.
-        // In CBC+AOT mode, imported native method can itself be the implementation.
-        if (useCbcOnlyTypeInfo && Decode::Read(session, entry.method).GetFlags().Is(MethodFlag::CJN_AOT)) {
-            return ProviderPriority::IMPORT;
-        }
-        return ProviderPriority::IMPLEMENTATION;
+        return HasTypeDefinition(entry.genericContext) &&
+               Decode::Read(session, ExtractTypeDefIdentifier(entry.genericContext)).GetFlags().Is(TypeKind::INTERFACE);
     }
 
     Entry MakeEntry(Identifier<MethodDefinition> identifier, Term context)
@@ -391,11 +380,11 @@ struct MethodTableBuilder {
                         Bind(target, incoming);
                     } else if (incoming.state != State::ABSTRACT &&
                                (incoming.state == State::COLLISION || !SameBody(target, incoming))) {
-                        auto currentPriority  = ImplementationPriority(target);
-                        auto incomingPriority = ImplementationPriority(incoming);
-                        if (incomingPriority > currentPriority) {
+                        bool targetDefault   = IsInterfaceDefault(target);
+                        bool incomingDefault = IsInterfaceDefault(incoming);
+                        if (targetDefault && !incomingDefault) {
                             Bind(target, incoming);
-                        } else if (incomingPriority == currentPriority) {
+                        } else if (targetDefault == incomingDefault) {
                             target.state = State::COLLISION;
                         }
                     }
